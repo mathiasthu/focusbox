@@ -78,6 +78,16 @@ describe("normalizeOwnerRecord", () => {
     expect(normalizeOwnerRecord({ tag: 42 })?.tag).toBe(UNKNOWN_OWNER_TAG);
   });
 
+  it("keeps stash entries with and without habits (records from before habits synced)", () => {
+    const habit = { id: "h", name: "H", order: 0, created_at: 1, updated_at: 1, meta_at: 1, days: {} };
+    const rec = normalizeOwnerRecord({
+      tag: "abc",
+      stash: { old: stashed(1), now: { ...stashed(2), habits: [habit] } },
+    });
+    expect(rec?.stash.old.habits ?? []).toEqual([]);
+    expect(rec?.stash.now.habits).toEqual([habit]);
+  });
+
   it("keeps a usable stash even when the tag is unreadable", () => {
     const rec = normalizeOwnerRecord({ tag: 42, stash: { keepme: stashed(9) } });
     expect(rec?.stash.keepme).toEqual(stashed(9));

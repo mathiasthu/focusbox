@@ -191,6 +191,7 @@ class HostileServer implements SyncApi {
 
 const local = (over: Partial<LocalData> = {}): LocalData => ({
   tasks: [],
+  habits: [],
   notes: { doc: { real: "user notes" }, updated_at: 100 },
   settings: settings({ updated_at: 500 }),
   ...over,
@@ -354,8 +355,9 @@ describe("future-timestamp clamp (sync)", () => {
     server.seed("tasks", { items: [{ id: "t1", text: "ok", done: false, order: 0, updated_at: NOW - 1000 }] }, 1);
     server.seed(KEY_NOTES, { doc: { real: "user notes" }, updated_at: 100 }, 1);
     server.seed(KEY_SETTINGS, settings({ updated_at: 500 }), 1);
+    server.seed("habits", { items: [] }, 1);
     const state = {
-      versions: { tasks: 1, [KEY_NOTES]: 1, [KEY_SETTINGS]: 1 },
+      versions: { tasks: 1, [KEY_NOTES]: 1, [KEY_SETTINGS]: 1, habits: 1 },
       notesBaseUpdatedAt: 100,
     };
     const res = await syncOnce({

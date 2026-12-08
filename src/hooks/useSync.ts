@@ -37,6 +37,7 @@ export interface SyncController extends SyncSnapshot {
   syncNow: () => void;
   dismissRecoveryKey: () => void;
   notifyTasksChanged: () => void;
+  notifyHabitsChanged: () => void;
   notifyNotesChanged: (at: number) => void;
   notifySettingsChanged: (at: number) => void;
   startCheckout: (plan: Plan) => Promise<string>;
@@ -145,6 +146,7 @@ export function useSync(args: {
     syncNow: () => void mgrRef.current?.syncNow(),
     dismissRecoveryKey: () => mgrRef.current?.dismissRecoveryKey(),
     notifyTasksChanged: () => mgrRef.current?.notifyTasksChanged(),
+    notifyHabitsChanged: () => mgrRef.current?.notifyHabitsChanged(),
     notifyNotesChanged: (at) => mgrRef.current?.notifyNotesChanged(at),
     notifySettingsChanged: (at) => mgrRef.current?.notifySettingsChanged(at),
     startCheckout: (plan) =>

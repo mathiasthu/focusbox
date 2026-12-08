@@ -1,5 +1,6 @@
 import { isTauri, storeGet, storeSet } from "./store";
 import type { SyncedTask } from "./syncTypes";
+import type { Habit } from "./habits";
 
 /**
  * Which cloud account the local app data belongs to, and any data set aside for other
@@ -13,7 +14,7 @@ import type { SyncedTask } from "./syncTypes";
  * `tag` is derived from the account's ADK (see ownerTagFromAdk), so this record never
  * stores an email and can't be brute-forced back to an identity.
  *
- * The stash holds a departing account's tasks/notes verbatim rather than deleting them:
+ * The stash holds a departing account's tasks/notes/habits verbatim rather than deleting them:
  * a co-user signing in must never destroy work the other person hasn't synced. It is
  * plaintext on disk — no worse than the working data it was taken from, which already
  * sits in the same store.
@@ -21,11 +22,13 @@ import type { SyncedTask } from "./syncTypes";
 export interface OwnerStash {
   tasks: SyncedTask[];
   notesDoc: Record<string, unknown> | null;
+  /** Absent in records written before habits synced: always read as `habits ?? []`. */
+  habits?: Habit[];
   savedAt: number;
 }
 
 export interface OwnerRecord {
-  /** owner tag of the account the CURRENT working tasks/notes belong to (null = unowned) */
+  /** owner tag of the account the CURRENT working tasks/notes/habits belong to (null = unowned) */
   tag: string | null;
   /** owner tag → that account's set-aside working data */
   stash: Record<string, OwnerStash>;

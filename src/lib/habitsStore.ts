@@ -1,12 +1,19 @@
-// Habit persistence, device-local (never synced; see habitsVisibility.ts).
+// Habit persistence on this device. The habits also sync across devices (App.tsx hands
+// them to the sync manager, which merges them with mergeHabits); this file is only the
+// local copy, and merged results are written back through saveHabits like local edits.
 // Desktop: the app store (focusbox.json) under the key "habits", alongside tasks and
 // notesDoc. Browser: localStorage. Demo: nothing is read or written.
+//
+// The `loadOk` gate: if the stored value can't be read, saving stays off for the session
+// so it is never overwritten. App only enables sync after loadHabits has resolved, so a
+// merged result can't arrive before the local list was read.
 //
 // Like saveState in store.ts the save is debounced (500ms); flushHabits() runs a pending
 // save at once and is called on pagehide and when the page becomes hidden.
 import { isDemo } from "./demo";
 import { isTauri, storeGet, storeSet } from "./store";
 import { normalizeHabits, type Habit } from "./habits";
+import { clampStamp } from "./syncTypes";
 
 const LS_KEY = "focusbox-habits";
 const LS_BACKUP_KEY = "focusbox-habits-backup";
@@ -42,7 +49,9 @@ export async function loadHabits(): Promise<Habit[]> {
       console.error("Focusbox: stored habits are not a list, not saving over them.", raw);
       return [];
     }
-    const habits = normalizeHabits(raw, now);
+    // Far-future stamps are clamped on load, as tasks are (migrateTasks): otherwise a
+    // skewed-clock or hand-edited stamp would win every sync merge and be re-pushed forever.
+    const habits = normalizeHabits(raw, now, (t) => clampStamp(t, now, now));
     if (habits.length < raw.length) backupRaw = stored;
     loadOk = true;
     return habits;

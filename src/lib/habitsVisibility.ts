@@ -1,9 +1,10 @@
 // "Habit tracker" preference (Settings toggle): shows/hides the habits column to the
 // left of the timer in App.tsx (it only appears when the window is wide enough, see
 // the .app--habits rules in styles.css). Default OFF, so nobody sees a new column
-// until they switch it on.
+// until they switch it on. It only hides the column: the habits themselves sync across
+// devices (their own "habits" blob) whether the column is on or off.
 //
-// Device-local on purpose, unlike showTasks (tasksVisibility.ts): this value does NOT
+// The switch is device-local on purpose, unlike showTasks (tasksVisibility.ts): it does NOT
 // flow through the settings sync blob. The settings blob is whole-object last-writer-
 // wins, so a field an older client doesn't know about gets dropped the next time that
 // client writes settings, and the sync server rejects unknown blob keys. Keeping the

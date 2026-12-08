@@ -26,6 +26,7 @@ import {
 import type { SyncPersist } from "./syncStore";
 import type { OwnerRecord } from "./syncOwner";
 import type { SyncedTask } from "./syncTypes";
+import { toggleDay, type Habit } from "./habits";
 
 // A single shared backend implementing auth + per-user encrypted blob storage,
 // mirroring the real server's optimistic-concurrency semantics.
@@ -261,6 +262,7 @@ function makeInstall(local?: Partial<LocalSnapshot>): Install {
     state: {
       tasks: [],
       notesDoc: null,
+      habits: [],
       settings: { theme: "system", accent: "clay", spotifyEnabled: true, showTasks: true, menubarTimer: true, chime: false, chimeSound: "bell" },
       ...local,
     },
@@ -308,6 +310,7 @@ function makeDevice(
     onMerged: (m: MergedSnapshot) => {
       state.tasks = m.tasks;
       state.notesDoc = m.notesDoc;
+      state.habits = m.habits;
       state.settings = m.settings;
     },
     onChange: () => {},
@@ -524,6 +527,7 @@ describe("SyncManager", () => {
     const committed: LocalSnapshot = {
       tasks: [],
       notesDoc: { v: "current" },
+      habits: [],
       settings: { theme: "system", accent: "clay", spotifyEnabled: true, showTasks: true, menubarTimer: true, chime: false, chimeSound: "bell" },
     };
     let applied: MergedSnapshot | null = null;
@@ -1249,5 +1253,247 @@ describe("SyncManager — signing out mid-cycle must not corrupt the account", (
     await b.mgr.login("midflight@example.com", "pw");
     expect(b.mgr.snapshot().lastError).toBeNull();
     expect(b.mgr.snapshot().status).toBe("idle");
+  });
+});
+
+// Habits travel everywhere tasks do: the same blob-per-account sync, the same owner
+// marker and stash. Each leak test below mirrors a task one above; the first test is the
+// positive control that habits DO reach another device of the same account, so the "C
+// sees nothing" assertions can't pass just because habits never sync at all.
+describe("SyncManager — habits", () => {
+  const habit = (id: string, over: Partial<Habit> = {}): Habit => {
+    const t = now();
+    return { id, name: id, order: 0, created_at: t, updated_at: t, meta_at: t, days: {}, ...over };
+  };
+  const live = (hs: Habit[]) => hs.filter((h) => !h.deleted).map((h) => h.id).sort();
+
+  it("signup pushes local habits and a second device of the same account gets them", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { habits: [toggleDay(habit("gym"), "2026-12-08", now())] });
+    await a.mgr.signup("habits@example.com", "pw");
+    const b = makeDevice(api, "B");
+    await b.mgr.login("habits@example.com", "pw");
+    expect(live(b.local.habits)).toEqual(["gym"]);
+    expect(b.local.habits[0].days["2026-12-08"]?.done).toBe(true);
+  });
+
+  it("a habit change notified on device B reaches device A", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { habits: [habit("gym")] });
+    await a.mgr.signup("habits2@example.com", "pw");
+    const b = makeDevice(api, "B");
+    await b.mgr.login("habits2@example.com", "pw");
+
+    b.local.habits = [toggleDay(b.local.habits[0], "2026-12-08", now()), habit("read", { order: 1 })];
+    b.mgr.notifyHabitsChanged();
+    await b.mgr.syncNow();
+    await a.mgr.syncNow();
+    expect(live(a.local.habits)).toEqual(["gym", "read"]);
+    expect(a.local.habits.find((h) => h.id === "gym")?.days["2026-12-08"]?.done).toBe(true);
+  });
+
+  it("a habit added during an in-flight sync is not reverted by the completing cycle", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const a = makeDevice(api, "A", { habits: [habit("h1")] }, fk.scheduler);
+    await a.mgr.signup("habit-race@e.com", "pw");
+
+    let release!: () => void;
+    api.gate = new Promise<void>((r) => (release = r));
+    const p = a.mgr.syncNow();
+    await flush();
+    a.local.habits = [...a.local.habits, habit("h2", { order: 1 })];
+    a.mgr.notifyHabitsChanged();
+    api.gate = null;
+    release();
+    await p;
+    expect(live(a.local.habits)).toEqual(["h1", "h2"]);
+  });
+
+  it("does not push the previous account's habits into a newly created account", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ habits: [habit("alice-habit")] });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("alice@example.com", "pw");
+    await a.mgr.logout();
+
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("bob@example.com", "pw");
+    expect(live(install.state.habits)).toEqual([]);
+    expect(b.mgr.snapshot().dataSetAsideThisSession).toBe(true);
+
+    const c = makeDevice(api, "C");
+    await c.mgr.login("bob@example.com", "pw");
+    expect(c.local.habits).toEqual([]);
+  });
+
+  it("does not push the previous account's habits into an existing account on login", async () => {
+    const api = new FakeBackend();
+    const bobsPhone = makeDevice(api, "phone", { habits: [habit("bob-habit")] });
+    await bobsPhone.mgr.signup("bob@example.com", "pw");
+
+    const install = makeInstall({ habits: [habit("alice-habit")] });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("alice@example.com", "pw");
+    await a.mgr.logout();
+
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.login("bob@example.com", "pw");
+    expect(live(install.state.habits)).toEqual(["bob-habit"]);
+
+    const c = makeDevice(api, "C");
+    await c.mgr.login("bob@example.com", "pw");
+    expect(live(c.local.habits)).toEqual(["bob-habit"]);
+  });
+
+  it("does not leak the previous account's habits through a password recovery", async () => {
+    const api = new FakeBackend();
+    const bobsPhone = makeDevice(api, "phone");
+    await bobsPhone.mgr.signup("bob@example.com", "pw");
+    const recoveryKey = bobsPhone.mgr.snapshot().recoveryKey!;
+
+    const install = makeInstall({ habits: [habit("alice-habit")] });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("alice@example.com", "pw");
+    await a.mgr.logout();
+
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.recover("bob@example.com", recoveryKey, "newpw");
+
+    const c = makeDevice(api, "C");
+    await c.mgr.login("bob@example.com", "newpw");
+    expect(c.local.habits).toEqual([]);
+  });
+
+  it("preserves the previous account's unsynced habits and gives them back on re-login", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ habits: [habit("alice-1")] });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("alice@example.com", "pw");
+    await a.mgr.logout();
+    install.state.habits = [...install.state.habits, habit("alice-offline", { order: 1 })];
+
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("bob@example.com", "pw");
+    await b.mgr.logout();
+
+    const a2 = makeDevice(api, "A2", undefined, undefined, install);
+    await a2.mgr.login("alice@example.com", "pw");
+    expect(live(install.state.habits)).toEqual(["alice-1", "alice-offline"]);
+  });
+
+  it("a malformed owner marker sets habits aside and adopts none of them", async () => {
+    const api = new FakeBackend();
+    const bobsPhone = makeDevice(api, "phone");
+    await bobsPhone.mgr.signup("bob@example.com", "pw");
+
+    const install = makeInstall({ habits: [habit("alice-habit")] });
+    install.owner.value = { garbage: true } as unknown as OwnerRecord;
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.login("bob@example.com", "pw");
+
+    const stashed = Object.values(install.owner.value!.stash).flatMap((s) => s.habits ?? []);
+    expect(stashed.map((h) => h.id)).toEqual(["alice-habit"]);
+    const c = makeDevice(api, "C");
+    await c.mgr.login("bob@example.com", "pw");
+    expect(c.local.habits).toEqual([]);
+  });
+
+  it("an install holding only habits and no owner marker is set aside as unknown-owner (L7)", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ habits: [habit("someone-elses")] });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.init();
+    expect(install.owner.value?.tag).toBe("unknown-owner");
+
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("newcomer@example.com", "pw");
+    expect(live(install.state.habits)).toEqual([]);
+    expect(b.mgr.snapshot().stashedOwners[0].habitCount).toBe(1);
+    expect(b.mgr.snapshot().dataSetAsideReason).toBe("unknown");
+
+    const c = makeDevice(api, "C");
+    await c.mgr.login("newcomer@example.com", "pw");
+    expect(c.local.habits).toEqual([]);
+  });
+
+  it("restoreStash brings habits back, pushes them to the signed-in account, and parks the current ones", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ habits: [habit("mine")] });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("me@example.com", "pw");
+    await a.mgr.deleteAccount();
+
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("me@example.com", "pw");
+    install.state.habits = [habit("new-account-habit")];
+    b.mgr.notifyHabitsChanged();
+    const [old] = b.mgr.snapshot().stashedOwners;
+    expect(old.habitCount).toBe(1);
+
+    await b.mgr.restoreStash(old.tag);
+    expect(live(install.state.habits)).toEqual(["mine"]);
+    await b.mgr.syncNow();
+    const c = makeDevice(api, "C");
+    await c.mgr.login("me@example.com", "pw");
+    // restoring merges into the account like tasks: both the restored and the one that
+    // had already synced to this account are there
+    expect(live(c.local.habits)).toContain("mine");
+
+    // what was on screen went into the stash, so the swap is reversible
+    const [parked] = b.mgr.snapshot().stashedOwners;
+    expect(parked.habitCount).toBe(1);
+  });
+
+  it("discardStash removes set-aside habits", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ habits: [habit("alice-habit")] });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("alice@example.com", "pw");
+    await a.mgr.logout();
+
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("bob@example.com", "pw");
+    const [alice] = b.mgr.snapshot().stashedOwners;
+    await b.mgr.discardStash(alice.tag);
+    expect(b.mgr.snapshot().stashedOwners).toEqual([]);
+    expect(JSON.stringify(install.owner.value)).not.toContain("alice-habit");
+  });
+
+  it("deleteAccount(alsoEraseLocal) erases habits too", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ habits: [habit("alice-habit")] });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("alice@example.com", "pw");
+    await a.mgr.logout();
+
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("bob@example.com", "pw");
+    install.state.habits = [habit("bob-habit")];
+    await b.mgr.deleteAccount(true);
+    expect(install.state.habits).toEqual([]);
+    expect(install.owner.value).toEqual({ tag: null, stash: {} });
+  });
+
+  it("a stash record written before habits synced (no habits key) still lists and restores", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall();
+    install.owner.value = {
+      tag: "unknown-owner",
+      stash: { "old-tag": { tasks: [task("legacy")], notesDoc: null, savedAt: 5 } },
+    };
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("legacy@example.com", "pw");
+    const old = b.mgr.snapshot().stashedOwners.find((s) => s.tag === "old-tag")!;
+    expect(old).toMatchObject({ taskCount: 1, habitCount: 0 });
+
+    install.state.habits = [habit("current")];
+    b.mgr.notifyHabitsChanged();
+    await b.mgr.restoreStash("old-tag");
+    expect(install.state.tasks.map((t) => t.id)).toEqual(["legacy"]);
+    expect(install.state.habits).toEqual([]);
+    // the habit that was on screen is parked, not lost
+    const parked = install.owner.value!.stash[install.owner.value!.tag!];
+    expect((parked.habits ?? []).map((h) => h.id)).toEqual(["current"]);
   });
 });

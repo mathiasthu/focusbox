@@ -1,5 +1,6 @@
 // The plaintext shapes that get encrypted into server blobs. Each carries the
-// metadata the merge engine needs (updated_at; tombstones for tasks).
+// metadata the merge engine needs (updated_at; tombstones for tasks and habits).
+import type { Habit } from "./habits";
 
 /** epoch milliseconds */
 export type Millis = number;
@@ -45,6 +46,11 @@ export interface TasksBlob {
   items: SyncedTask[];
 }
 
+/** Habits travel as their own blob, merged per habit and per day (see mergeHabits). */
+export interface HabitsBlob {
+  items: Habit[];
+}
+
 export interface NotesValue {
   doc: Record<string, unknown> | null;
   updated_at: Millis;
@@ -65,11 +71,12 @@ export interface SettingsValue {
 export const KEY_TASKS = "tasks";
 export const KEY_NOTES = "notes";
 export const KEY_SETTINGS = "settings";
+export const KEY_HABITS = "habits";
 export const notesConflictKey = (id: string) => `notes_conflict:${id}`;
 
 /** The keys whose server version must never move backwards. Conflict copies are excluded:
  * they are write-once and deleted on restore/discard, so they have no version history. */
-export const VERSIONED_KEYS = [KEY_TASKS, KEY_NOTES, KEY_SETTINGS] as const;
+export const VERSIONED_KEYS = [KEY_TASKS, KEY_NOTES, KEY_SETTINGS, KEY_HABITS] as const;
 
 /**
  * A fresh conflict-copy key with no structure in it.

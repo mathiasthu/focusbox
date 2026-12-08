@@ -109,9 +109,11 @@ export default function App() {
   const [accent, setAccent] = useState<AccentId>(getStoredAccent);
   const [playerVisible, setPlayerVisible] = useState<boolean>(getPlayerVisible);
   const [showTasks, setShowTasks] = useState<boolean>(getShowTasks);
-  // Habit tracker: device-local like the guard prefs, deliberately NOT in the sync blob
-  // (see habitsVisibility.ts / habitsStore.ts). `today` is the local day key, refreshed
-  // below so the column rolls over at midnight while the app stays open.
+  // Habit tracker. The habits themselves sync like tasks (their own "habits" blob, see
+  // mergeHabits), whether or not the column is shown; only the on/off switch is
+  // device-local (habitsVisibility.ts), and it is NOT in the settings blob. `habits` is
+  // the full list including tombstones. `today` is the local day key, refreshed below so
+  // the column rolls over at midnight while the app stays open.
   const [habitsEnabled, setHabitsEnabled] = useState<boolean>(getHabitsEnabled);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [today, setToday] = useState(() => dayKey(new Date()));
@@ -166,6 +168,7 @@ export default function App() {
     getLocal: () => ({
       tasks,
       notesDoc,
+      habits,
       settings: { theme: themeMode, accent, spotifyEnabled: playerVisible, showTasks, menubarTimer, chime, chimeSound },
     }),
     onMerged: (m) => {
@@ -178,6 +181,15 @@ export default function App() {
       if (JSON.stringify(m.notesDoc) !== JSON.stringify(notesDoc)) {
         setNotesDoc(m.notesDoc);
         saveState({ notesDoc: m.notesDoc });
+      }
+      // Raw setter + save, no notify (no sync loop). Safe against habitsStore's loadOk
+      // gate: sync is only enabled once `loaded` is set, which waits for loadHabits, so a
+      // merge can't land before the local list was read and folded into getLocal. If that
+      // load failed, saveHabits stays a no-op and the unreadable stored value is left as
+      // it is; the merged list is shown for this session but not written.
+      if (JSON.stringify(m.habits) !== JSON.stringify(habits)) {
+        setHabits(m.habits);
+        saveHabits(m.habits);
       }
       // Apply merged settings via the RAW setters (no notify → no sync loop).
       if (m.settings.theme !== themeMode) setThemeMode(m.settings.theme as ThemeMode);
@@ -579,10 +591,11 @@ export default function App() {
     sync.notifySettingsChanged(Date.now());
   }
   // Saved from here, not from an effect on `habits`: an effect would also write the
-  // empty initial value.
+  // empty initial value. Notifies sync like updateTasks does.
   function updateHabits(next: Habit[]) {
     setHabits(next);
     saveHabits(next);
+    sync.notifyHabitsChanged();
   }
   function changeShowTasks(visible: boolean) {
     setShowTasks(visible);

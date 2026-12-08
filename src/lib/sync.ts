@@ -1,12 +1,15 @@
 import { decryptBlob, encryptBlob } from "./crypto";
-import { mergeSettings, mergeTasks, resolveNotes } from "./merge";
+import { mergeHabits, mergeSettings, mergeTasks, resolveNotes } from "./merge";
+import { normalizeHabits, type Habit } from "./habits";
 import {
+  KEY_HABITS,
   KEY_NOTES,
   KEY_SETTINGS,
   KEY_TASKS,
   VERSIONED_KEYS,
   clampStamp,
   newNotesConflictKey,
+  type HabitsBlob,
   type NotesValue,
   type SettingsValue,
   type SyncedTask,
@@ -18,6 +21,7 @@ export interface LocalData {
   tasks: SyncedTask[];
   notes: NotesValue;
   settings: SettingsValue;
+  habits: Habit[];
 }
 
 export interface SyncState {
@@ -81,6 +85,19 @@ function normalizeTask(t: SyncedTask, now: number, n: Normalization): SyncedTask
   // NaN !== NaN, so a garbage value counts as rewritten too — which is what we want.
   if (updated_at !== t.updated_at || order !== t.order) n.rewrote = true;
   return { ...t, updated_at, order };
+}
+
+/**
+ * Remote habits through the same parse as a local load (malformed entries dropped, fields
+ * coerced, tombstones kept) with every timestamp — updated_at, meta_at, created_at and
+ * each day's `at` — through the skew clamp. Anything the parse changed, dropped or
+ * defaulted counts as a rewrite, so the repaired value is pushed back once (see
+ * Normalization). Our own pushes are already canonical, so they come back unchanged.
+ */
+function normalizeRemoteHabits(raw: unknown, now: number, n: Normalization): Habit[] {
+  const out = normalizeHabits(raw, now, (t) => clampStamp(t, 0, now));
+  if (JSON.stringify(out) !== JSON.stringify(raw)) n.rewrote = true;
+  return out;
 }
 
 function normalizeStamp(raw: unknown, now: number, n: Normalization): number {
@@ -295,6 +312,41 @@ export async function syncOnce(opts: {
         local.notes = res.current;
         state.versions[KEY_NOTES] = v;
         state.notesBaseUpdatedAt = res.current.updated_at;
+        break;
+      } catch (e) {
+        if (e instanceof ConflictError) {
+          serverV = e.currentVersion;
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+
+  // ---- habits: per-habit metadata LWW + per-day LWW union, tombstones ----
+  // Same shape as the tasks block. Last, so a server that doesn't know this key yet can't
+  // hold up the tasks/settings/notes pushes above it in the same cycle.
+  {
+    let serverV = serverVersionFor(KEY_HABITS, mv, opts.state.versions);
+    for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
+      let remote: Habit[] = [];
+      let baseV = 0;
+      const norm: Normalization = { rewrote: false };
+      if (serverV > 0) {
+        const pr = await pull<HabitsBlob>(api, token, adk, KEY_HABITS);
+        remote = normalizeRemoteHabits(pr.value?.items ?? [], now, norm);
+        baseV = pr.version;
+      }
+      const merged = mergeHabits(local.habits, remote);
+      if (serverV > 0 && !norm.rewrote && stableEq(merged, remote)) {
+        local.habits = merged;
+        state.versions[KEY_HABITS] = serverV;
+        break;
+      }
+      try {
+        const v = await pushValue(api, token, adk, KEY_HABITS, { items: merged } as HabitsBlob, baseV);
+        local.habits = merged;
+        state.versions[KEY_HABITS] = v;
         break;
       } catch (e) {
         if (e instanceof ConflictError) {

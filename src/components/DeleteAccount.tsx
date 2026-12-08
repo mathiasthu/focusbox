@@ -32,10 +32,10 @@ export default function DeleteAccount({ sync }: { sync: SyncController }) {
   return (
     <div className="account__danger">
       <span className="setting__hint">
-        This permanently deletes your synced data and cancels your subscription. Your tasks and
-        notes stay on this device — if you later create another account here they'll be set
-        aside for it, listed under "Data from other accounts on this device", and restorable
-        in one click. Type your email to confirm.
+        This permanently deletes your synced data and cancels your subscription. Your tasks,
+        notes and habits stay on this device — if you later create another account here
+        they'll be set aside for it, listed under "Data from other accounts on this device",
+        and restorable in one click. Type your email to confirm.
       </span>
       <input
         className="account__input"
@@ -53,7 +53,7 @@ export default function DeleteAccount({ sync }: { sync: SyncController }) {
           onChange={(e) => setEraseLocal(e.target.checked)}
           disabled={busy}
         />
-        Also erase my tasks and notes on this device
+        Also erase my tasks, notes and habits on this device
       </label>
       {error && <span className="account__error">{error}</span>}
       <div className="account__row">

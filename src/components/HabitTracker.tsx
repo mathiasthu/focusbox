@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
   dayKey,
   dayLabel,
+  deleteHabit,
   isDone,
   lastSevenDays,
+  liveHabits,
   newHabit,
   renameHabit,
   streak,
@@ -14,6 +16,8 @@ import {
 } from "../lib/habits";
 
 interface Props {
+  /** The full list, tombstones included; only live habits are shown. onChange gets the
+   * full list back, so a delete stays as a tombstone and syncs to the other devices. */
   habits: Habit[];
   onChange: (habits: Habit[]) => void;
   /** Today's day key ("YYYY-MM-DD"); App keeps it current across midnight. */
@@ -40,9 +44,11 @@ export default function HabitTracker({ habits, onChange, today }: Props) {
   }
 
   function remove(id: string) {
-    onChange(habits.filter((h) => h.id !== id));
+    const now = Date.now();
+    onChange(habits.map((h) => (h.id === id ? deleteHabit(h, now) : h)));
   }
 
+  const visible = liveHabits(habits);
   const { done, total } = todayProgress(habits, today);
   const rate = weekRate(habits, today);
   const week = lastSevenDays(today);
@@ -76,7 +82,7 @@ export default function HabitTracker({ habits, onChange, today }: Props) {
       )}
 
       <ul className="habits__list">
-        {habits.map((habit) => (
+        {visible.map((habit) => (
           <HabitRow
             key={habit.id}
             habit={habit}
@@ -86,7 +92,7 @@ export default function HabitTracker({ habits, onChange, today }: Props) {
             onDelete={() => remove(habit.id)}
           />
         ))}
-        {habits.length === 0 && (
+        {visible.length === 0 && (
           <li className="habits__empty">
             No habits yet. Add one and tick it off each day to build a streak.
           </li>
@@ -129,10 +135,12 @@ interface RowProps {
 
 function HabitRow({ habit, today, week, onUpdate, onDelete }: RowProps) {
   const [editing, setEditing] = useState(false);
-  // The habit as it was just before the latest plain click on this row. A double-click
-  // is two clicks plus a dblclick: click 1 ticks (below), click 2 is ignored, and
-  // dblclick puts this snapshot back untouched (no extra timestamp bump) and renames.
-  const beforeClick = useRef<Habit | null>(null);
+  // What the latest plain click on this row changed. A double-click is two clicks plus a
+  // dblclick: click 1 ticks (below), click 2 is ignored, and dblclick undoes click 1 and
+  // renames. The undo is a NEW, later write on the current habit (not a restore of an old
+  // object): click 1 may already have synced, and per-day last-write-wins would otherwise
+  // let it come back on every device.
+  const lastClick = useRef<{ key: string; prevDone: boolean; at: number } | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const refocusToggle = useRef(false);
 
@@ -154,13 +162,18 @@ function HabitRow({ habit, today, week, onUpdate, onDelete }: RowProps) {
     // e.detail is the click count: 1 for a normal click, 2+ for the follow-up clicks of
     // a double-click, 0 for keyboard activation (which must still tick).
     if (e.detail > 1) return;
-    beforeClick.current = habit;
-    onUpdate(toggleDay(habit, dayKey(new Date()), Date.now()));
+    const key = dayKey(new Date());
+    const at = Date.now();
+    lastClick.current = { key, prevDone: isDone(habit, key), at };
+    onUpdate(toggleDay(habit, key, at));
   }
 
   function onToggleDoubleClick() {
-    if (beforeClick.current) onUpdate(beforeClick.current);
-    beforeClick.current = null;
+    const c = lastClick.current;
+    lastClick.current = null;
+    if (c && isDone(habit, c.key) !== c.prevDone) {
+      onUpdate(toggleDay(habit, c.key, Math.max(Date.now(), c.at + 1)));
+    }
     setEditing(true);
   }
 

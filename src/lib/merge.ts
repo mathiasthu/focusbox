@@ -1,4 +1,5 @@
 import type { NotesValue, SettingsValue, SyncedTask } from "./syncTypes";
+import { canonicalHabit, sortHabits, type Habit, type HabitDay } from "./habits";
 
 /** Per-item last-write-wins union with tombstones. Pure; commutative; idempotent. */
 export function mergeTasks(local: SyncedTask[], remote: SyncedTask[]): SyncedTask[] {
@@ -20,6 +21,66 @@ export function mergeTasks(local: SyncedTask[], remote: SyncedTask[]): SyncedTas
   return [...byId.values()].sort(
     (a, b) => a.order - b.order || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
+}
+
+/** The fields decided as one unit by the metadata merge. */
+function habitMeta(h: Habit): string {
+  return JSON.stringify([h.name, h.order, h.created_at, h.deleted === true]);
+}
+
+/** Which copy's metadata (name, order, created_at, deleted) wins. A total order, so the
+ * merge is a max and therefore commutative, associative and idempotent:
+ *  1. a tombstone always wins (ids are random UUIDs and there's no undelete, so a delete
+ *     is final; this is also what keeps "a tombstone has no days" associative),
+ *  2. then the later `meta_at` (create/rename/delete stamp; ticks don't move it),
+ *  3. then the larger serialized metadata, so both devices pick the same side. */
+function habitMetaWinner(a: Habit, b: Habit): Habit {
+  const ad = a.deleted === true;
+  const bd = b.deleted === true;
+  if (ad !== bd) return ad ? a : b;
+  if (a.meta_at !== b.meta_at) return a.meta_at > b.meta_at ? a : b;
+  return habitMeta(b) > habitMeta(a) ? b : a;
+}
+
+/** Per-day last-write-wins on `at`; on a tie done:false wins (an untick is the safer
+ * reading), so the choice never depends on argument order. */
+function dayWinner(a: HabitDay, b: HabitDay): HabitDay {
+  if (a.at !== b.at) return a.at > b.at ? a : b;
+  return a.done ? b : a;
+}
+
+function mergeHabit(a: Habit, b: Habit): Habit {
+  const meta = habitMetaWinner(a, b);
+  const days: Record<string, HabitDay> = {};
+  if (!meta.deleted) {
+    for (const [k, v] of Object.entries(a.days)) days[k] = v;
+    for (const [k, v] of Object.entries(b.days)) days[k] = days[k] ? dayWinner(days[k], v) : v;
+  }
+  return canonicalHabit({
+    ...meta,
+    updated_at: Math.max(a.updated_at, b.updated_at),
+    meta_at: meta.meta_at,
+    days,
+  });
+}
+
+/**
+ * Habits: per-habit merge with tombstones. Pure; commutative, idempotent, associative.
+ *
+ * Metadata (name, order, created_at, deleted) comes whole from one side, see
+ * habitMetaWinner. `days` is a union by day key with per-day LWW on `at`, so a tick on
+ * one device and a tick (or untick) of another day on another device both survive. A
+ * tombstone carries no days. `updated_at` is the later of the two. Output is canonical
+ * (sorted by order then id, day keys sorted, fixed key order) so comparing it against the
+ * remote is stable and an unchanged cycle doesn't re-push.
+ */
+export function mergeHabits(local: Habit[], remote: Habit[]): Habit[] {
+  const byId = new Map<string, Habit>();
+  for (const item of [...local, ...remote]) {
+    const cur = byId.get(item.id);
+    byId.set(item.id, cur === undefined ? canonicalHabit(item) : mergeHabit(cur, item));
+  }
+  return sortHabits([...byId.values()]);
 }
 
 /**

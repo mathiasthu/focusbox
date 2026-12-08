@@ -3,8 +3,10 @@ import {
   addDays,
   dayKey,
   dayLabel,
+  deleteHabit,
   isDone,
   lastSevenDays,
+  liveHabits,
   newHabit,
   normalizeHabits,
   renameHabit,
@@ -30,6 +32,7 @@ const habit = (id: string, doneKeys: string[] = [], over: Partial<Habit> = {}): 
   order: 0,
   created_at: local(2026, 1, 1),
   updated_at: 1,
+  meta_at: local(2026, 1, 1),
   days: Object.fromEntries(doneKeys.map((k) => [k, { done: true, at: 1 }])),
   ...over,
 });
@@ -360,5 +363,57 @@ describe("normalizeHabits", () => {
       habit("b", [ago(2)], { order: 1 }),
     ];
     expect(normalizeHabits(JSON.parse(JSON.stringify(hs)), NOW)).toEqual(hs);
+  });
+});
+
+describe("tombstones and the metadata stamp", () => {
+  it("deleteHabit keeps a tombstone with no days, stamped now", () => {
+    const h = habit("a", [TODAY, ago(1)]);
+    const out = deleteHabit(h, NOW);
+    expect(out).toMatchObject({ id: "a", deleted: true, updated_at: NOW, meta_at: NOW, days: {} });
+    expect(h.deleted).toBeUndefined(); // input untouched
+  });
+
+  it("rename moves meta_at; a tick moves only updated_at and the day's stamp", () => {
+    const h = habit("a", [], { name: "Gym" });
+    expect(renameHabit(h, "Run", NOW)).toMatchObject({ updated_at: NOW, meta_at: NOW });
+    const ticked = toggleDay(h, TODAY, NOW);
+    expect(ticked.updated_at).toBe(NOW);
+    expect(ticked.meta_at).toBe(h.meta_at);
+    expect(newHabit("x", 0, NOW).meta_at).toBe(NOW);
+  });
+
+  it("liveHabits, todayProgress and weekRate ignore tombstones", () => {
+    const live = habit("a", [TODAY]);
+    const gone = deleteHabit(habit("b", [TODAY]), NOW);
+    expect(liveHabits([live, gone]).map((h) => h.id)).toEqual(["a"]);
+    expect(todayProgress([live, gone], TODAY)).toEqual({ done: 1, total: 1 });
+    expect(todayProgress([gone], TODAY)).toEqual({ done: 0, total: 0 });
+    expect(weekRate([gone], TODAY)).toBeNull();
+    expect(weekRate([live, gone], TODAY)).toBeCloseTo(1 / 7);
+  });
+
+  it("normalizeHabits keeps tombstones (without days) and defaults meta_at to created_at", () => {
+    const out = normalizeHabits(
+      [
+        { id: "gone", name: "Gone", order: 0, deleted: true, days: { [TODAY]: { done: true, at: 1 } } },
+        { id: "old", name: "Old", order: 1, created_at: 7, updated_at: 9 },
+      ],
+      NOW,
+    );
+    expect(out[0]).toMatchObject({ id: "gone", deleted: true, days: {} });
+    expect(out[1].meta_at).toBe(7);
+    expect(out[1].deleted).toBeUndefined();
+    expect(Object.keys(out[1])).not.toContain("deleted"); // canonical: absent, not false
+  });
+
+  it("normalizeHabits applies the stamp function to every timestamp", () => {
+    const [h] = normalizeHabits(
+      [{ id: "a", name: "A", created_at: 50, updated_at: 60, meta_at: 55, days: { [TODAY]: { done: true, at: 70 } } }],
+      NOW,
+      (t) => Math.min(t, 52),
+    );
+    expect(h).toMatchObject({ created_at: 50, updated_at: 52, meta_at: 52 });
+    expect(h.days[TODAY].at).toBe(52);
   });
 });

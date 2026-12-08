@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { mergeTasks, mergeSettings, resolveNotes, sameDoc } from "./merge";
+import { mergeHabits, mergeTasks, mergeSettings, resolveNotes, sameDoc } from "./merge";
 import type { SyncedTask, NotesValue, SettingsValue } from "./syncTypes";
+import { deleteHabit, renameHabit, toggleDay, type Habit } from "./habits";
 
 const t = (id: string, over: Partial<SyncedTask> = {}): SyncedTask => ({
   id,
@@ -142,5 +143,152 @@ describe("resolveNotes (LWW + conflict-copy)", () => {
     const r = resolveNotes(n(null, 100), n({ v: "remote" }, 100), 100);
     expect(r.current.doc).toEqual({ v: "remote" });
     expect(r.conflict).toBeUndefined();
+  });
+});
+
+describe("mergeHabits (metadata LWW on meta_at, per-day LWW union, tombstones)", () => {
+  const D1 = "2026-12-07";
+  const D2 = "2026-12-08";
+  const h = (id: string, over: Partial<Habit> = {}): Habit => ({
+    id,
+    name: id,
+    order: 0,
+    created_at: 1,
+    updated_at: 1,
+    meta_at: 1,
+    days: {},
+    ...over,
+  });
+  const json = (x: unknown) => JSON.stringify(x);
+
+  it("is commutative and idempotent (byte-for-byte)", () => {
+    const a = [
+      toggleDay(h("x"), D1, 10),
+      renameHabit(h("y", { order: 1 }), "Run", 12),
+      h("z", { order: 2 }),
+    ];
+    const b = [
+      toggleDay(toggleDay(h("x"), D2, 11), D1, 9),
+      toggleDay(h("y", { order: 1 }), D2, 13),
+      deleteHabit(h("z", { order: 2 }), 5),
+      h("w", { order: 3 }),
+    ];
+    const ab = mergeHabits(a, b);
+    expect(json(ab)).toBe(json(mergeHabits(b, a)));
+    expect(json(mergeHabits(ab, ab))).toBe(json(ab));
+    expect(json(mergeHabits(ab, a))).toBe(json(ab));
+    expect(json(mergeHabits(ab, b))).toBe(json(ab));
+  });
+
+  it("is associative, including a tombstone between two live copies", () => {
+    // old live copy with a day, a delete at t=5, a later live edit (another day) at t=6
+    const a = [toggleDay(h("x"), D1, 2)];
+    const b = [deleteHabit(h("x"), 5)];
+    const c = [toggleDay(h("x"), D2, 6)];
+    const left = mergeHabits(mergeHabits(a, b), c);
+    const right = mergeHabits(a, mergeHabits(b, c));
+    expect(json(left)).toBe(json(right));
+    expect(left[0].deleted).toBe(true);
+    expect(left[0].days).toEqual({});
+  });
+
+  it("folds many copies of one habit to the same result in every order and grouping", () => {
+    const base = toggleDay(h("x", { name: "Gym" }), D1, 2);
+    const copies: Habit[] = [
+      base,
+      renameHabit(base, "Lift", 5),
+      { ...renameHabit(base, "Run", 5) }, // same meta_at as the rename above: a tie
+      toggleDay(base, D2, 7),
+      toggleDay(toggleDay(base, D1, 3), D2, 8),
+    ];
+    const withDelete = [...copies, deleteHabit(base, 6)];
+    for (const set of [copies, withDelete]) {
+      const perms = (xs: Habit[]): Habit[][] =>
+        xs.length <= 1 ? [xs] : xs.flatMap((x, i) => perms([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
+      const results = new Set<string>();
+      for (const order of perms(set)) {
+        // left fold and right fold, one copy per "device"
+        results.add(json(order.reduce<Habit[]>((acc, c) => mergeHabits(acc, [c]), [])));
+        results.add(json(order.reduceRight<Habit[]>((acc, c) => mergeHabits([c], acc), [])));
+      }
+      expect(results.size).toBe(1);
+    }
+  });
+
+  it("a tick on device A and a tick on another day on device B both survive", () => {
+    const base = h("x");
+    const out = mergeHabits([toggleDay(base, D1, 10)], [toggleDay(base, D2, 11)]);
+    expect(out[0].days).toEqual({ [D1]: { done: true, at: 10 }, [D2]: { done: true, at: 11 } });
+    expect(out[0].updated_at).toBe(11);
+  });
+
+  it("a later untick beats an earlier tick of the same day", () => {
+    const ticked = toggleDay(h("x"), D1, 10);
+    const unticked = toggleDay(ticked, D1, 20);
+    expect(mergeHabits([ticked], [unticked])[0].days[D1]).toEqual({ done: false, at: 20 });
+    expect(mergeHabits([unticked], [ticked])[0].days[D1]).toEqual({ done: false, at: 20 });
+  });
+
+  it("a rename on A and a tick on B both survive, whichever happened later", () => {
+    const base = h("x", { name: "Gym" });
+    for (const [renameAt, tickAt] of [
+      [10, 20], // tick after the rename: the tick's newer updated_at must not undo the name
+      [20, 10],
+    ]) {
+      const a = renameHabit(base, "Lift", renameAt);
+      const b = toggleDay(base, D1, tickAt);
+      for (const out of [mergeHabits([a], [b]), mergeHabits([b], [a])]) {
+        expect(out[0].name).toBe("Lift");
+        expect(out[0].days[D1]).toEqual({ done: true, at: tickAt });
+        expect(out[0].updated_at).toBe(20);
+      }
+    }
+  });
+
+  it("a delete beats an older rename and drops the days", () => {
+    const base = toggleDay(h("x"), D1, 2);
+    const renamed = renameHabit(base, "Renamed", 5);
+    const deleted = deleteHabit(base, 9);
+    const out = mergeHabits([renamed], [deleted]);
+    expect(out[0].deleted).toBe(true);
+    expect(out[0].days).toEqual({});
+    expect(json(out)).toBe(json(mergeHabits([deleted], [renamed])));
+  });
+
+  it("a delete is final: a later rename or tick from a device that missed it doesn't resurrect", () => {
+    const base = h("x");
+    const deleted = deleteHabit(base, 5);
+    const later = toggleDay(renameHabit(base, "Later", 8), D1, 9);
+    const out = mergeHabits([later], [deleted]);
+    expect(out[0].deleted).toBe(true);
+    expect(out[0].days).toEqual({});
+    expect(out[0].updated_at).toBe(9);
+  });
+
+  it("breaks metadata ties deterministically, the same way on both devices", () => {
+    const a = h("x", { name: "Alpha", meta_at: 7, updated_at: 7 });
+    const b = h("x", { name: "Beta", meta_at: 7, updated_at: 7 });
+    const ab = mergeHabits([a], [b]);
+    expect(json(ab)).toBe(json(mergeHabits([b], [a])));
+    // and a tombstone wins a same-stamp tie
+    const del = { ...a, deleted: true };
+    expect(mergeHabits([b], [del])[0].deleted).toBe(true);
+    expect(mergeHabits([del], [b])[0].deleted).toBe(true);
+  });
+
+  it("breaks a same-stamp day tie deterministically (done:false wins)", () => {
+    const a = h("x", { days: { [D1]: { done: true, at: 5 } } });
+    const b = h("x", { days: { [D1]: { done: false, at: 5 } } });
+    expect(mergeHabits([a], [b])[0].days[D1]).toEqual({ done: false, at: 5 });
+    expect(mergeHabits([b], [a])[0].days[D1]).toEqual({ done: false, at: 5 });
+  });
+
+  it("outputs a canonical list: sorted by order then id, day keys sorted", () => {
+    const out = mergeHabits(
+      [h("b", { order: 1, days: { [D2]: { done: true, at: 3 } } }), h("c", { order: 0 })],
+      [h("a", { order: 1, days: {} }), h("b", { order: 1, days: { [D1]: { done: true, at: 2 } } })],
+    );
+    expect(out.map((x) => x.id)).toEqual(["c", "a", "b"]);
+    expect(Object.keys(out[2].days)).toEqual([D1, D2]);
   });
 });

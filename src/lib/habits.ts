@@ -1,10 +1,13 @@
 // Habit tracker: pure logic (no DOM, no clock). Callers pass `now` (ms) and `today`
 // (a day key) in, so every function here is deterministic and testable.
 //
-// Habits are device-local for now (see habitsVisibility.ts / habitsStore.ts) but the
-// format is sync-ready: each day carries the timestamp of its last change, and an
-// untick writes `done:false` instead of deleting the entry, so a later per-day
-// last-writer-wins merge can tell "unticked" from "never ticked".
+// Habits sync across devices through the end-to-end-encrypted sync (blob key "habits",
+// merged by mergeHabits in merge.ts); only the on/off switch is device-local (see
+// habitsVisibility.ts). Each day carries the timestamp of its last change, and an untick
+// writes `done:false` instead of deleting the entry, so the per-day last-writer-wins
+// merge can tell "unticked" from "never ticked". A deleted habit stays in the list as a
+// tombstone (`deleted: true`, no days) so the delete reaches the other devices; every
+// list, count and stat here ignores tombstones.
 import { newTaskId } from "./taskMap";
 
 /** One day of one habit. `at` = ms timestamp of the last change to this day. */
@@ -18,7 +21,16 @@ export interface Habit {
   name: string;
   order: number;
   created_at: number;
+  /** Last change of any kind (create, rename, delete or a tick). */
   updated_at: number;
+  /**
+   * Last change to the habit's own fields (create, rename, delete), NOT bumped by a tick.
+   * The merge decides name/order/deleted on this stamp, so a tick made on one device
+   * after an unsynced rename on another can't carry the old name back over the new one.
+   */
+  meta_at: number;
+  /** Tombstone: the habit was deleted. Kept (with no days) so the delete syncs. */
+  deleted?: boolean;
   /** Keyed by local calendar day, "YYYY-MM-DD". Keys are kept sorted when written. */
   days: Record<string, HabitDay>;
 }
@@ -53,8 +65,31 @@ export function isDone(h: Habit, key: string): boolean {
 
 function sortDays(days: Record<string, HabitDay>): Record<string, HabitDay> {
   const out: Record<string, HabitDay> = {};
-  for (const k of Object.keys(days).sort()) out[k] = days[k];
+  for (const k of Object.keys(days).sort()) out[k] = { done: days[k].done, at: days[k].at };
   return out;
+}
+
+/**
+ * The one canonical shape of a habit: fixed key order, `deleted` present only when true,
+ * no days on a tombstone, day keys sorted. Everything that feeds the sync comparison
+ * (normalizeHabits, mergeHabits) builds habits through this, so two equal habits always
+ * serialize to the same JSON and a no-change sync cycle doesn't re-push.
+ */
+export function canonicalHabit(h: Habit): Habit {
+  const base = {
+    id: h.id,
+    name: h.name,
+    order: h.order,
+    created_at: h.created_at,
+    updated_at: h.updated_at,
+    meta_at: h.meta_at,
+  };
+  return h.deleted === true ? { ...base, deleted: true, days: {} } : { ...base, days: sortDays(h.days ?? {}) };
+}
+
+/** The habits the user can see: everything except tombstones. */
+export function liveHabits(habits: Habit[]): Habit[] {
+  return habits.filter((h) => !h.deleted);
 }
 
 /** Flip a day's done state. An untick keeps the entry with done:false (never deletes). */
@@ -71,14 +106,27 @@ export function newHabit(name: string, order: number, now: number): Habit {
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
       : newTaskId();
-  return { id, name: name.trim(), order, created_at: now, updated_at: now, days: {} };
+  return {
+    id,
+    name: name.trim(),
+    order,
+    created_at: now,
+    updated_at: now,
+    meta_at: now,
+    days: {},
+  };
 }
 
 /** Returns `h` itself when the name is empty or unchanged, so callers can skip a write. */
 export function renameHabit(h: Habit, name: string, now: number): Habit {
   const next = name.trim();
   if (!next || next === h.name) return h;
-  return { ...h, name: next, updated_at: now };
+  return { ...h, name: next, updated_at: now, meta_at: now };
+}
+
+/** Delete as a tombstone: kept in the list so the delete syncs, with its days dropped. */
+export function deleteHabit(h: Habit, now: number): Habit {
+  return canonicalHabit({ ...h, deleted: true, updated_at: now, meta_at: now, days: {} });
 }
 
 /** Consecutive done days ending today if today is done, else ending yesterday (the day
@@ -104,7 +152,8 @@ export function lastSevenDays(today: string): { key: string; initial: string }[]
 }
 
 export function todayProgress(habits: Habit[], today: string): { done: number; total: number } {
-  return { done: habits.filter((h) => isDone(h, today)).length, total: habits.length };
+  const live = liveHabits(habits);
+  return { done: live.filter((h) => isDone(h, today)).length, total: live.length };
 }
 
 /** Ticks in the last 7 days over the days each habit could have been ticked (days on or
@@ -114,7 +163,7 @@ export function weekRate(habits: Habit[], today: string): number | null {
   const keys = lastSevenDays(today).map((d) => d.key);
   let done = 0;
   let eligible = 0;
-  for (const h of habits) {
+  for (const h of liveHabits(habits)) {
     const first = dayKey(new Date(h.created_at));
     for (const k of keys) {
       if (k < first) continue; // "YYYY-MM-DD" strings sort chronologically
@@ -150,9 +199,15 @@ function validDayKey(k: string): boolean {
   return DAY_RE.test(k) && dayKey(parseDayKey(k)) === k; // rejects 2026-02-31 and the like
 }
 
-/** Defensive parse of persisted data (a hand-edited file, an older or newer build, a
- * half-written value). Drops malformed entries, coerces what it can, never throws. */
-export function normalizeHabits(raw: unknown, now: number): Habit[] {
+/** Defensive parse of persisted or synced data (a hand-edited file, an older or newer
+ * build, a half-written value, a remote blob). Drops malformed entries, coerces what it
+ * can, never throws. Keeps tombstones. `stamp` is applied to every finite timestamp
+ * (the sync path passes the skew clamp; local loads leave them as they are). */
+export function normalizeHabits(
+  raw: unknown,
+  now: number,
+  stamp: (t: number) => number = (t) => t,
+): Habit[] {
   if (!Array.isArray(raw)) return [];
   const byId = new Map<string, Habit>();
   raw.forEach((item, index) => {
@@ -160,22 +215,27 @@ export function normalizeHabits(raw: unknown, now: number): Habit[] {
     const { id, name } = item;
     if (typeof id !== "string" || !id) return;
     if (typeof name !== "string" || !name.trim()) return;
-    const created_at = isNum(item.created_at) ? item.created_at : now;
+    const created_at = isNum(item.created_at) ? stamp(item.created_at) : now;
+    const updated_at = isNum(item.updated_at) ? stamp(item.updated_at) : created_at;
+    const deleted = item.deleted === true;
     const days: Record<string, HabitDay> = {};
-    if (isObj(item.days)) {
+    if (!deleted && isObj(item.days)) {
       for (const [k, v] of Object.entries(item.days)) {
         if (!validDayKey(k) || !isObj(v)) continue;
-        days[k] = { done: v.done === true, at: isNum(v.at) ? v.at : 0 };
+        days[k] = { done: v.done === true, at: isNum(v.at) ? stamp(v.at) : 0 };
       }
     }
-    const habit: Habit = {
+    const habit = canonicalHabit({
       id,
       name: name.trim(),
       order: isNum(item.order) ? item.order : index,
       created_at,
-      updated_at: isNum(item.updated_at) ? item.updated_at : created_at,
-      days: sortDays(days),
-    };
+      updated_at,
+      // Data from before this field existed: no known metadata change after creation.
+      meta_at: isNum(item.meta_at) ? stamp(item.meta_at) : created_at,
+      deleted,
+      days,
+    });
     const seen = byId.get(id);
     if (!seen || habit.updated_at > seen.updated_at) byId.set(id, habit); // duplicate id: newest wins
   });

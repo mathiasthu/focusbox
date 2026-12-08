@@ -9,6 +9,7 @@ import { SyncManager, type LocalSnapshot, type MergedSnapshot } from "./syncMana
 import type { SyncPersist } from "./syncStore";
 import type { OwnerRecord } from "./syncOwner";
 import type { SyncedTask } from "./syncTypes";
+import { deleteHabit, newHabit, renameHabit, toggleDay } from "./habits";
 
 const BASE = process.env.FOCUSBOX_SYNC_URL || "http://localhost:8645";
 const enabled = !!process.env.FOCUSBOX_E2E;
@@ -20,6 +21,7 @@ function makeDevice(name: string, local?: Partial<LocalSnapshot>) {
   const state: LocalSnapshot = {
     tasks: [],
     notesDoc: null,
+    habits: [],
     settings: { theme: "system", accent: "clay", spotifyEnabled: true, showTasks: true, menubarTimer: true, chime: false, chimeSound: "bell" },
     ...local,
   };
@@ -49,6 +51,7 @@ function makeDevice(name: string, local?: Partial<LocalSnapshot>) {
     onMerged: (m: MergedSnapshot) => {
       state.tasks = m.tasks;
       state.notesDoc = m.notesDoc;
+      state.habits = m.habits;
       state.settings = m.settings;
     },
     onChange: () => {},
@@ -102,6 +105,46 @@ describe.skipIf(!enabled)("e2e: createHttpApi + SyncManager <-> server", () => {
     expect(raw).not.toContain("from A");
     expect(raw).not.toContain("from B");
   }, 60_000); // many sequential round-trips + Argon2; generous timeout for a remote server
+
+  it("habits sync between devices: tick, rename, delete", async () => {
+    const email = `habits_${Date.now()}@example.com`;
+    const password = "correct horse battery staple 42";
+
+    const gym = toggleDay(newHabit("Gym", 0, now()), "2026-12-08", now());
+    const a = makeDevice("HA", { habits: [gym] });
+    await a.mgr.signup(email, password);
+
+    const b = makeDevice("HB");
+    await b.mgr.login(email, password);
+    expect(b.state.habits.map((h) => h.name)).toEqual(["Gym"]);
+    expect(b.state.habits[0].days["2026-12-08"]?.done).toBe(true);
+
+    // A renames while B ticks another day, both before syncing: both edits survive.
+    a.state.habits = a.state.habits.map((h) => renameHabit(h, "Gym 1h", now()));
+    a.mgr.notifyHabitsChanged();
+    b.state.habits = b.state.habits.map((h) => toggleDay(h, "2026-12-07", now()));
+    b.mgr.notifyHabitsChanged();
+    await a.mgr.syncNow();
+    await b.mgr.syncNow();
+    await a.mgr.syncNow();
+    for (const d of [a, b]) {
+      expect(d.state.habits[0].name).toBe("Gym 1h");
+      expect(d.state.habits[0].days["2026-12-07"]?.done).toBe(true);
+      expect(d.state.habits[0].days["2026-12-08"]?.done).toBe(true);
+    }
+
+    // B deletes; A sees the tombstone.
+    b.state.habits = b.state.habits.map((h) => deleteHabit(h, now()));
+    b.mgr.notifyHabitsChanged();
+    await b.mgr.syncNow();
+    await a.mgr.syncNow();
+    expect(a.state.habits.filter((h) => !h.deleted)).toEqual([]);
+
+    const token = b.persist.value!.accessToken;
+    const r = await fetch(`${BASE}/v1/sync/habits`, { headers: { Authorization: `Bearer ${token}` } });
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(await r.json())).not.toContain("Gym");
+  }, 60_000);
 
   it("recovers a forgotten password with the recovery key, then deletes the account", async () => {
     const email = `recover_${Date.now()}@example.com`;

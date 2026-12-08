@@ -49,8 +49,8 @@ export default function OwnerStash({ sync }: { sync: SyncController }) {
             ? // Don't claim the data belongs to someone else here — we genuinely don't know,
               // and the likeliest person reading this is someone who used Focusbox locally
               // for a long time and has only just made their first account.
-              "This device already had tasks and notes, and Focusbox couldn't tell which account they belonged to. Nothing was deleted — they've been set aside rather than added to this account. If they're yours, restore them below."
-            : "The tasks and notes that were here belong to a different account, so they've been set aside on this device — nothing was deleted. Restore them below if they're yours."}
+              "This device already had tasks, notes or habits, and Focusbox couldn't tell which account they belonged to. Nothing was deleted — they've been set aside rather than added to this account. If they're yours, restore them below."
+            : "The tasks, notes and habits that were here belong to a different account, so they've been set aside on this device — nothing was deleted. Restore them below if they're yours."}
         </span>
       )}
       <button className="account__link" onClick={() => setExpanded((v) => !v)}>
@@ -62,6 +62,7 @@ export default function OwnerStash({ sync }: { sync: SyncController }) {
             <li key={s.tag} className="account__stash-item">
               <span className="account__stash-meta">
                 {s.taskCount} {s.taskCount === 1 ? "task" : "tasks"}
+                {s.habitCount > 0 ? ` · ${s.habitCount} ${s.habitCount === 1 ? "habit" : "habits"}` : ""}
                 {s.savedAt ? ` · set aside ${formatWhen(s.savedAt)}` : ""}
               </span>
               <span className="account__stash-preview">{s.notePreview || "(no notes)"}</span>

@@ -241,7 +241,7 @@ export default function AccountSync({ sync }: Props) {
         <span className="setting__hint">
           {relogin
             ? "Your session expired. Log in again to keep syncing."
-            : "Optional end-to-end-encrypted sync of your tasks, notes, and settings across devices."}
+            : "Optional end-to-end-encrypted sync of your tasks, notes, habits, and settings across devices."}
         </span>
         <input
           className="account__input"
@@ -357,7 +357,7 @@ export default function AccountSync({ sync }: Props) {
         ) : (
           <div className="account__billing">
             <span className="setting__hint">
-              Sync your tasks, notes, and settings across devices — end-to-end encrypted.
+              Sync your tasks, notes, habits, and settings across devices — end-to-end encrypted.
               Cancel anytime.
             </span>
             <div className="account__row">

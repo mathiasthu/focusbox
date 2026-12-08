@@ -33,6 +33,7 @@ import {
 import { emptySyncState, syncOnce, SyncIntegrityError, type LocalData, type SyncState } from "./sync";
 import { KEY_NOTES, newNotesConflictKey, type NotesValue } from "./syncTypes";
 import type { SyncPersist } from "./syncStore";
+import type { Habit } from "./habits";
 import {
   emptyOwnerRecord,
   normalizeOwnerRecord,
@@ -51,6 +52,8 @@ export type { ConflictMeta, ConflictContent };
 export interface LocalSnapshot {
   tasks: LocalData["tasks"];
   notesDoc: Record<string, unknown> | null;
+  /** All habits including tombstones (the full synced list, not the visible one). */
+  habits: Habit[];
   settings: {
     theme: string;
     accent: string;
@@ -66,6 +69,7 @@ export interface LocalSnapshot {
 export interface MergedSnapshot {
   tasks: LocalData["tasks"];
   notesDoc: Record<string, unknown> | null;
+  habits: Habit[];
   settings: {
     theme: string;
     accent: string;
@@ -78,7 +82,7 @@ export interface MergedSnapshot {
 }
 
 /**
- * A previous account's tasks/notes, set aside on this install and still recoverable.
+ * A previous account's tasks/notes/habits, set aside on this install and still recoverable.
  *
  * Surfacing this is the whole point: the stash was invisible, so the sequence "delete
  * account → sign up again" emptied the app with no error, no notice, and no route back —
@@ -90,6 +94,8 @@ export interface StashedOwner {
   /** opaque owner tag; the UI never shows it, it only round-trips it back to restore/discard */
   tag: string;
   taskCount: number;
+  /** live (non-deleted) habits; 0 for records written before habits synced */
+  habitCount: number;
   notePreview: string;
   savedAt: number;
 }
@@ -167,6 +173,7 @@ function describeStash(stash: OwnerRecord["stash"]): StashedOwner[] {
     .map(([tag, s]) => ({
       tag,
       taskCount: (s.tasks ?? []).filter((t) => !t.deleted).length,
+      habitCount: (s.habits ?? []).filter((h) => !h.deleted).length,
       notePreview: notesPlainText(s.notesDoc ?? null, 60),
       savedAt: s.savedAt ?? 0,
     }))
@@ -204,8 +211,11 @@ export class SyncManager {
   // to detect a task edit that lands mid-cycle (same staleness guard as settings/notes).
   private tasksUpdatedAt = 0;
   private snapshotTasksUpdatedAt = 0;
+  // Same per-session clock for habits (they have no blob-level updated_at either).
+  private habitsUpdatedAt = 0;
+  private snapshotHabitsUpdatedAt = 0;
   /** Set when a sign-in swapped the working data because it belonged to another account.
-   * While it is set, getLocal() is NOT trusted for tasks/notes: the app applies onMerged
+   * While it is set, getLocal() is NOT trusted for tasks/notes/habits: the app applies onMerged
    * asynchronously, so a read could still return the previous owner's data and push it
    * into this account (the hazard restoreConflict() documents). Cleared by the first
    * user-driven local change, and kept in step with each cycle's applied result. */
@@ -311,7 +321,8 @@ export class SyncManager {
     try {
       if (normalizeOwnerRecord(await this.d.owner.load()) !== null) return; // already marked
       const local = this.d.getLocal();
-      const hasData = local.tasks.length > 0 || local.notesDoc !== null;
+      const hasData =
+        local.tasks.length > 0 || local.notesDoc !== null || (local.habits ?? []).length > 0;
       await this.d.owner.save({ tag: hasData ? UNKNOWN_OWNER_TAG : null, stash: {} });
     } catch (e) {
       console.error("Focusbox: couldn't record which account owns the local data.", e);
@@ -435,6 +446,8 @@ export class SyncManager {
     this.notesUpdatedAt = 0;
     this.tasksUpdatedAt = 0;
     this.snapshotTasksUpdatedAt = 0;
+    this.habitsUpdatedAt = 0;
+    this.snapshotHabitsUpdatedAt = 0;
     this.localOverride = null;
     // The owner record is deliberately NOT cleared: tasks/notes stay in the app after
     // sign-out, so the marker saying whose they are has to stay with them.
@@ -477,6 +490,12 @@ export class SyncManager {
   notifyTasksChanged(): void {
     this.tasksUpdatedAt = this.d.now();
     this.localOverride = null; // the app's state is live again: a user edit came from it
+    this.scheduleSync();
+  }
+  /** A local habit change (add, tick, rename, delete). Mirrors notifyTasksChanged. */
+  notifyHabitsChanged(): void {
+    this.habitsUpdatedAt = this.d.now();
+    this.localOverride = null;
     this.scheduleSync();
   }
   notifyNotesChanged(at: number): void {
@@ -700,6 +719,7 @@ export class SyncManager {
       stash[rec.tag] = {
         tasks: current.tasks,
         notesDoc: current.notesDoc,
+        habits: current.habits ?? [],
         savedAt: now,
       };
     }
@@ -708,6 +728,7 @@ export class SyncManager {
     const restored: LocalSnapshot = {
       tasks: entry.tasks,
       notesDoc: entry.notesDoc,
+      habits: entry.habits ?? [], // records from before habits synced have none
       settings: current.settings, // device-level; not part of the stash
     };
     // Treat the restored data as authoritative for the next cycle: onMerged is an async
@@ -721,6 +742,7 @@ export class SyncManager {
     // notesBaseUpdatedAt already equals the remote's updated_at, so remoteChanged is false
     // and no copy is written.
     this.tasksUpdatedAt = now;
+    this.habitsUpdatedAt = now;
     this.notesUpdatedAt = now;
     this.dataSetAsideThisSession = false;
     this.dataSetAsideReason = null;
@@ -739,13 +761,15 @@ export class SyncManager {
     await this.refreshStashes();
   }
 
-  /** Erase the tasks and notes on THIS device, including everything set aside. Used by the
-   * delete-account flow when the user asks for a clean slate. */
+  /** Erase the tasks, notes and habits on THIS device, including everything set aside.
+   * Used by the delete-account flow when the user asks for a clean slate. Habits are
+   * emptied like tasks (no tombstones: the account is gone, there is nothing to sync to). */
   async eraseLocalData(): Promise<void> {
     await this.d.owner.save({ tag: null, stash: {} });
     const cleared: LocalSnapshot = {
       tasks: [],
       notesDoc: null,
+      habits: [],
       settings: (this.localOverride ?? this.d.getLocal()).settings,
     };
     this.localOverride = null;
@@ -795,7 +819,12 @@ export class SyncManager {
     // server with it). pushNotes uses the explicit restored value instead.
     await this.pushNotes(notes);
     const local = this.d.getLocal();
-    this.d.onMerged({ tasks: local.tasks, notesDoc: notes.doc, settings: local.settings });
+    this.d.onMerged({
+      tasks: local.tasks,
+      notesDoc: notes.doc,
+      habits: local.habits,
+      settings: local.settings,
+    });
     await this.persistIdentity();
   }
 
@@ -866,10 +895,12 @@ export class SyncManager {
     // Freeze the tasks clock alongside this snapshot so applyResult can tell whether a
     // task edit landed after the snapshot but before the cycle applied its result.
     this.snapshotTasksUpdatedAt = this.tasksUpdatedAt;
+    this.snapshotHabitsUpdatedAt = this.habitsUpdatedAt;
     return {
       tasks: s.tasks,
       notes: { doc: s.notesDoc, updated_at: this.notesUpdatedAt },
       settings: { ...s.settings, updated_at: this.settingsUpdatedAt },
+      habits: s.habits ?? [],
     };
   }
 
@@ -924,6 +955,8 @@ export class SyncManager {
     // "add disappears / delete comes back" bug). Keep the current local list instead; the
     // change already scheduled a re-sync that reconciles it against the server.
     const tasksStale = this.snapshotTasksUpdatedAt < this.tasksUpdatedAt;
+    // Same for a habit tick/rename/add/delete made during the cycle.
+    const habitsStale = this.snapshotHabitsUpdatedAt < this.habitsUpdatedAt;
     this.notesUpdatedAt = Math.max(this.notesUpdatedAt, res.local.notes.updated_at);
     this.settingsUpdatedAt = Math.max(this.settingsUpdatedAt, res.local.settings.updated_at);
     if (res.conflicts.length) this.hadNotesConflict = true;
@@ -935,12 +968,13 @@ export class SyncManager {
     // owner's tasks/notes (onMerged hasn't flushed), so the staleness fallback must not
     // read it back — that read is exactly how the other account's data would return.
     const cur =
-      this.localOverride === null && (settingsStale || notesStale || tasksStale)
+      this.localOverride === null && (settingsStale || notesStale || tasksStale || habitsStale)
         ? this.d.getLocal()
         : null;
     const merged: MergedSnapshot = {
       tasks: tasksStale && cur ? cur.tasks : res.local.tasks,
       notesDoc: notesStale && cur ? cur.notesDoc : res.local.notes.doc,
+      habits: habitsStale && cur ? cur.habits : res.local.habits,
       settings:
         settingsStale && cur
           ? cur.settings
@@ -979,7 +1013,7 @@ export class SyncManager {
   }
 
   /**
-   * Decide who the local tasks/notes belong to, before this account syncs.
+   * Decide who the local tasks/notes/habits belong to, before this account syncs.
    *
    * logout() leaves tasks and notes in the app on purpose, so at sign-in time they may
    * belong to a *different* account. Adopting them would push one person's private data
@@ -1012,7 +1046,12 @@ export class SyncManager {
     const stash = trimStash(
       {
         ...rec.stash,
-        [rec.tag]: { tasks: local.tasks, notesDoc: local.notesDoc, savedAt: this.d.now() },
+        [rec.tag]: {
+          tasks: local.tasks,
+          notesDoc: local.notesDoc,
+          habits: local.habits ?? [],
+          savedAt: this.d.now(),
+        },
       },
       MAX_STASHED_OWNERS,
     );
@@ -1020,6 +1059,7 @@ export class SyncManager {
     const mySnapshot: LocalSnapshot = {
       tasks: mine?.tasks ?? [],
       notesDoc: mine?.notesDoc ?? null,
+      habits: mine?.habits ?? [],
       settings: local.settings, // device-level; the account's own settings win on sign-in
     };
     // Save the marker BEFORE anything is pushed: if this write fails the sign-in fails,
@@ -1028,7 +1068,8 @@ export class SyncManager {
     this.localOverride = mySnapshot;
     // The app is about to look empty (or to change under the user). Say so — silently
     // swapping the working data is what made this indistinguishable from data loss.
-    this.dataSetAsideThisSession = local.tasks.length > 0 || local.notesDoc !== null;
+    this.dataSetAsideThisSession =
+      local.tasks.length > 0 || local.notesDoc !== null || (local.habits ?? []).length > 0;
     this.dataSetAsideReason = rec.tag === UNKNOWN_OWNER_TAG ? "unknown" : "other-account";
     this.stashedOwners = describeStash(stash);
     this.d.onMerged(mySnapshot);
@@ -1052,6 +1093,8 @@ export class SyncManager {
     this.settingsUpdatedAt = times.settingsUpdatedAt;
     this.tasksUpdatedAt = 0;
     this.snapshotTasksUpdatedAt = 0;
+    this.habitsUpdatedAt = 0;
+    this.snapshotHabitsUpdatedAt = 0;
   }
 
   /** Persist for cross-launch resume, tolerating failure. Used where the in-memory
