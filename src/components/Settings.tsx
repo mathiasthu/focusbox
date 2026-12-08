@@ -147,8 +147,7 @@ export default function Settings({
           </button>
         </header>
 
-        {!demo && <AccountSync sync={sync} />}
-
+        <h3 className="settings__group">Look</h3>
         <div className="setting">
           <span className="setting__label">Appearance</span>
           <div className="segmented" role="group" aria-label="Theme">
@@ -183,9 +182,10 @@ export default function Settings({
           </div>
         </div>
 
+        <h3 className="settings__group">Panels</h3>
         <div className="setting">
-          <span className="setting__label">Show tasks</span>
-          <div className="segmented" role="group" aria-label="Show tasks">
+          <span className="setting__label">Tasks</span>
+          <div className="segmented" role="group" aria-label="Tasks">
             <button
               type="button"
               className={`segmented__opt${showTasks ? " segmented__opt--active" : ""}`}
@@ -230,9 +230,34 @@ export default function Settings({
           </div>
         )}
 
+        {isSpotifyAvailable && (
+          <div className="setting">
+            <span className="setting__label">Spotify player</span>
+            <div className="segmented" role="group" aria-label="Spotify player">
+              <button
+                type="button"
+                className={`segmented__opt${playerVisible ? " segmented__opt--active" : ""}`}
+                aria-pressed={playerVisible}
+                onClick={() => onPlayerVisibleChange(true)}
+              >
+                On
+              </button>
+              <button
+                type="button"
+                className={`segmented__opt${!playerVisible ? " segmented__opt--active" : ""}`}
+                aria-pressed={!playerVisible}
+                onClick={() => onPlayerVisibleChange(false)}
+              >
+                Off
+              </button>
+            </div>
+          </div>
+        )}
+
+        <h3 className="settings__group">Timer</h3>
         <div className="setting">
-          <span className="setting__label">Timer sound</span>
-          <div className="segmented" role="group" aria-label="Timer sound">
+          <span className="setting__label">Sound when done</span>
+          <div className="segmented" role="group" aria-label="Sound when done">
             <button
               type="button"
               className={`segmented__opt${chime ? " segmented__opt--active" : ""}`}
@@ -283,8 +308,8 @@ export default function Settings({
         {/* Device-local (localStorage), not synced. */}
         <div className="setting setting--col">
           <div className="setting__row">
-            <span className="setting__label">Remind me to start the timer</span>
-            <div className="segmented" role="group" aria-label="Remind me to start the timer">
+            <span className="setting__label">Remind me to start</span>
+            <div className="segmented" role="group" aria-label="Remind me to start">
               <button
                 type="button"
                 className={`segmented__opt${remindStart ? " segmented__opt--active" : ""}`}
@@ -312,8 +337,8 @@ export default function Settings({
 
         {isTrayAvailable && (
           <div className="setting">
-            <span className="setting__label">Menubar timer</span>
-            <div className="segmented" role="group" aria-label="Menubar timer">
+            <span className="setting__label">Timer in menu bar</span>
+            <div className="segmented" role="group" aria-label="Timer in menu bar">
               <button
                 type="button"
                 className={`segmented__opt${menubarTimer ? " segmented__opt--active" : ""}`}
@@ -334,7 +359,7 @@ export default function Settings({
           </div>
         )}
 
-        {/* Desktop only. Unlike the rows above, this one isn't synced — it registers
+        {/* Desktop only. Unlike most rows here, this one isn't synced — it registers
             a login item on THIS machine (see autostart.ts), hence the hint. */}
         {isAutostartAvailable && (
           <div className="setting setting--col">
@@ -365,6 +390,7 @@ export default function Settings({
           </div>
         )}
 
+        {guardAvailable && <h3 className="settings__group">Focus guard</h3>}
         {/* Device-local like "Start on login": stored in localStorage, never synced. */}
         {guardAvailable && (
           <FocusGuardSettings
@@ -376,30 +402,7 @@ export default function Settings({
           />
         )}
 
-        {isSpotifyAvailable && (
-          <div className="setting">
-            <span className="setting__label">Spotify player</span>
-            <div className="segmented" role="group" aria-label="Spotify player">
-              <button
-                type="button"
-                className={`segmented__opt${playerVisible ? " segmented__opt--active" : ""}`}
-                aria-pressed={playerVisible}
-                onClick={() => onPlayerVisibleChange(true)}
-              >
-                On
-              </button>
-              <button
-                type="button"
-                className={`segmented__opt${!playerVisible ? " segmented__opt--active" : ""}`}
-                aria-pressed={!playerVisible}
-                onClick={() => onPlayerVisibleChange(false)}
-              >
-                Off
-              </button>
-            </div>
-          </div>
-        )}
-
+        {!demo && <h3 className="settings__group">Help</h3>}
         {!demo && (
           <div className="setting setting--col">
             <span className="setting__label">Enjoying Focusbox?</span>
@@ -423,6 +426,9 @@ export default function Settings({
             </span>
           </div>
         )}
+
+        {!demo && <h3 className="settings__group">Account &amp; sync</h3>}
+        {!demo && <AccountSync sync={sync} />}
 
         <p className="modal__foot">Focusbox v{APP_VERSION}</p>
       </div>

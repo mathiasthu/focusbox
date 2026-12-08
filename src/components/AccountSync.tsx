@@ -98,6 +98,7 @@ export default function AccountSync({ sync }: Props) {
   // Only the signup path is gated. Existing accounts may have a password that predates
   // the policy and must still be able to log in — and then change it.
   const canSignup = !busy && !!email.trim() && pw.acceptable;
+  const loginDisabled = busy || !email.trim() || !password;
 
   useEffect(() => {
     return () => {
@@ -280,9 +281,11 @@ export default function AccountSync({ sync }: Props) {
             </button>
           )}
           <button
-            className="account__btn account__btn--primary"
+            // Disabled looks like the disabled "Create account" (plain grey .account__btn
+            // at half opacity), not the accent pill at half opacity.
+            className={`account__btn${loginDisabled ? "" : " account__btn--primary"}`}
             onClick={() => void run(sync.login)}
-            disabled={busy || !email.trim() || !password}
+            disabled={loginDisabled}
           >
             {busy ? "…" : "Log in"}
           </button>

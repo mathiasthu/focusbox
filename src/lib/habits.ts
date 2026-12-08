@@ -151,6 +151,51 @@ export function lastSevenDays(today: string): { key: string; initial: string }[]
   return out;
 }
 
+/** The longest run of consecutive done days ever recorded (0 if none). Consecutive means
+ * the next calendar day (addDays), so gaps, month ends and DST changes are handled. */
+export function bestStreak(h: Habit): number {
+  const keys = Object.keys(h.days)
+    .filter((k) => h.days[k].done)
+    .sort();
+  let best = 0;
+  let run = 0;
+  let prev: string | null = null;
+  for (const k of keys) {
+    run = prev !== null && addDays(prev, 1) === k ? run + 1 : 1;
+    if (run > best) best = run;
+    prev = k;
+  }
+  return best;
+}
+
+/** One square of the history calendar. */
+export interface HistoryCell {
+  key: string;
+  isToday: boolean;
+  /** After today: not yet ticked-able, drawn as an empty dashed square. */
+  isFuture: boolean;
+}
+
+/**
+ * The history calendar: `weeks` rows of 7 days, Monday first, the last row being the
+ * calendar week that contains `today` (so the days after today in that week are future
+ * cells). Built from addDays only, so month ends and DST changes can't skip or repeat a day.
+ */
+export function historyGrid(today: string, weeks = 5): HistoryCell[][] {
+  const mondayIndex = (parseDayKey(today).getDay() + 6) % 7; // Mon=0 … Sun=6
+  const firstMonday = addDays(today, -mondayIndex - 7 * (weeks - 1));
+  const rows: HistoryCell[][] = [];
+  for (let w = 0; w < weeks; w++) {
+    const row: HistoryCell[] = [];
+    for (let d = 0; d < 7; d++) {
+      const key = addDays(firstMonday, w * 7 + d);
+      row.push({ key, isToday: key === today, isFuture: key > today });
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
 export function todayProgress(habits: Habit[], today: string): { done: number; total: number } {
   const live = liveHabits(habits);
   return { done: live.filter((h) => isDone(h, today)).length, total: live.length };

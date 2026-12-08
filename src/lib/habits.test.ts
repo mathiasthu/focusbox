@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   addDays,
+  bestStreak,
   dayKey,
   dayLabel,
   deleteHabit,
+  historyGrid,
   isDone,
   lastSevenDays,
   liveHabits,
@@ -417,3 +419,114 @@ describe("tombstones and the metadata stamp", () => {
     expect(h.days[TODAY].at).toBe(52);
   });
 });
+
+describe("bestStreak", () => {
+  it("is 0 with no done days", () => {
+    expect(bestStreak(habit("a"))).toBe(0);
+  });
+
+  it("finds the longest run when there are gaps", () => {
+    const h = habit("a", [
+      "2026-11-01",
+      "2026-11-02", // run of 2
+      "2026-11-10",
+      "2026-11-11",
+      "2026-11-12",
+      "2026-11-13", // run of 4 (the best)
+      "2026-11-20", // run of 1
+      "2026-12-08",
+      "2026-12-07", // run of 2, written out of order
+    ]);
+    expect(bestStreak(h)).toBe(4);
+  });
+
+  it("ignores unticked entries (done:false) and counts across a month and a year end", () => {
+    const h = habit("a", ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"], {
+      days: {
+        "2026-12-29": { done: false, at: 5 },
+        "2026-12-30": { done: true, at: 1 },
+        "2026-12-31": { done: true, at: 1 },
+        "2027-01-01": { done: true, at: 1 },
+        "2027-01-02": { done: true, at: 1 },
+        "2027-01-03": { done: false, at: 5 },
+      },
+    });
+    expect(bestStreak(h)).toBe(4);
+  });
+
+  it("does not break a run on a DST change day", () => {
+    expect(bestStreak(habit("a", ["2026-03-28", "2026-03-29", "2026-03-30"]))).toBe(3);
+    expect(bestStreak(habit("a", ["2026-10-24", "2026-10-25", "2026-10-26"]))).toBe(3);
+    expect(bestStreak(habit("a", ["2026-11-01", "2026-11-02"]))).toBe(2);
+  });
+});
+
+describe("historyGrid", () => {
+  const flat = (g: ReturnType<typeof historyGrid>) => g.flat().map((c) => c.key);
+
+  it("is 5 rows of 7, Monday first, ending with the current week", () => {
+    const g = historyGrid(TODAY); // Tuesday 2026-12-08
+    expect(g).toHaveLength(5);
+    g.forEach((row) => expect(row).toHaveLength(7));
+    expect(g[0][0].key).toBe("2026-11-09"); // a Monday, 4 weeks before this week's Monday
+    expect(g[4][0].key).toBe("2026-12-07"); // this week's Monday
+    expect(g[4][1].key).toBe(TODAY);
+    expect(g[4][6].key).toBe("2026-12-13"); // Sunday
+    for (const row of g) expect(parseDay(row[0].key).getDay()).toBe(1);
+  });
+
+  it("marks today and the days after it, and nothing before", () => {
+    const g = historyGrid(TODAY);
+    const cells = g.flat();
+    expect(cells.filter((c) => c.isToday).map((c) => c.key)).toEqual([TODAY]);
+    expect(cells.filter((c) => c.isFuture).map((c) => c.key)).toEqual([
+      "2026-12-09",
+      "2026-12-10",
+      "2026-12-11",
+      "2026-12-12",
+      "2026-12-13",
+    ]);
+  });
+
+  it("on a Monday the last row is mostly future; on a Sunday it is entirely past", () => {
+    const mon = historyGrid("2026-12-07");
+    expect(mon[4][0]).toMatchObject({ key: "2026-12-07", isToday: true, isFuture: false });
+    expect(mon[4].slice(1).every((c) => c.isFuture)).toBe(true);
+    const sun = historyGrid("2026-12-13");
+    expect(sun[4][6]).toMatchObject({ key: "2026-12-13", isToday: true, isFuture: false });
+    expect(sun[4].some((c) => c.isFuture)).toBe(false);
+    expect(sun[4][0].key).toBe("2026-12-07");
+  });
+
+  it("walks across month and year ends without skipping or repeating a day", () => {
+    const g = historyGrid("2027-01-05"); // Tuesday
+    const keys = flat(g);
+    expect(keys[0]).toBe("2026-12-07"); // Monday
+    expect(keys).toContain("2026-12-31");
+    expect(keys).toContain("2027-01-01");
+    expect(new Set(keys).size).toBe(35);
+    keys.slice(1).forEach((k, i) => expect(k).toBe(addDays(keys[i], 1)));
+  });
+
+  it("stays a straight run of 35 days through DST changes (EU and US)", () => {
+    for (const t of ["2026-03-31", "2026-03-10", "2026-10-28", "2026-11-03"]) {
+      const keys = flat(historyGrid(t));
+      expect(new Set(keys).size).toBe(35);
+      keys.slice(1).forEach((k, i) => expect(k).toBe(addDays(keys[i], 1)));
+      expect(keys).toContain(t);
+    }
+    // EU spring-forward Sunday 2026-03-29 sits inside the grid for 2026-03-31.
+    expect(flat(historyGrid("2026-03-31"))).toContain("2026-03-29");
+  });
+
+  it("honours a different number of weeks", () => {
+    const g = historyGrid(TODAY, 2);
+    expect(g).toHaveLength(2);
+    expect(g[0][0].key).toBe("2026-11-30");
+  });
+});
+
+function parseDay(key: string): Date {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}

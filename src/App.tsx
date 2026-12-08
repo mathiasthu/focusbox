@@ -16,6 +16,9 @@ import {
 } from "./lib/timerPrompt";
 import TaskList from "./components/TaskList";
 import HabitTracker from "./components/HabitTracker";
+import HabitsPill from "./components/HabitsPill";
+import UndoToast from "./components/UndoToast";
+import { useHabitDelete } from "./hooks/useHabitDelete";
 import MobileNotesChecklist from "./components/MobileNotesChecklist";
 import Notes, { LINE_DRAG_MIME } from "./components/Notes";
 import FocusCard from "./components/FocusCard";
@@ -46,7 +49,7 @@ import {
 import { getPlayerVisible, storePlayerVisible, isSpotifyAvailable } from "./lib/spotify";
 import { getShowTasks, storeShowTasks } from "./lib/tasksVisibility";
 import { getHabitsEnabled, storeHabitsEnabled } from "./lib/habitsVisibility";
-import { loadHabits, saveHabits } from "./lib/habitsStore";
+import { flushHabits, loadHabits, saveHabits } from "./lib/habitsStore";
 import { dayKey, type Habit } from "./lib/habits";
 import { getMenubarTimer, storeMenubarTimer } from "./lib/trayVisibility";
 import {
@@ -597,6 +600,9 @@ export default function App() {
     saveHabits(next);
     sync.notifyHabitsChanged();
   }
+  // Undoable habit delete: the tombstone is only written once the 5s Undo window passes
+  // (or the page hides), because a tombstone is final in sync. See useHabitDelete.
+  const habitDelete = useHabitDelete(habits, updateHabits, () => void flushHabits());
   function changeShowTasks(visible: boolean) {
     setShowTasks(visible);
     sync.notifySettingsChanged(Date.now());
@@ -663,7 +669,13 @@ export default function App() {
     >
       {showHabits && (
         <section className="app__habits" aria-label="Habits">
-          <HabitTracker habits={habits} onChange={updateHabits} today={today} />
+          <HabitTracker
+            habits={habits}
+            onChange={updateHabits}
+            today={today}
+            pendingIds={habitDelete.pendingIds}
+            onRequestDelete={habitDelete.requestDelete}
+          />
         </section>
       )}
       {mobileWeb ? (
@@ -695,6 +707,14 @@ export default function App() {
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
         </button>
+        {showHabits && (
+          <HabitsPill
+            habits={habits}
+            onChange={updateHabits}
+            today={today}
+            pendingIds={habitDelete.pendingIds}
+          />
+        )}
         <Timer
           onTimeUpReset={handleTimeUpReset}
           onReset={handleTimerReset}
@@ -811,6 +831,15 @@ export default function App() {
             applyFocusLineAt(pos);
           }}
           onCancel={() => setNewTaskPrompt(null)}
+        />
+      )}
+
+      {habitDelete.pending && (
+        <UndoToast
+          message="Habit deleted"
+          actionLabel="Undo"
+          onAction={habitDelete.undo}
+          lifted={!!update && !updateDismissed}
         />
       )}
 

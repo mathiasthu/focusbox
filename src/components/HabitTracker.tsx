@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
 import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
+} from "react";
+import {
+  bestStreak,
   dayKey,
   dayLabel,
-  deleteHabit,
+  historyGrid,
   isDone,
   lastSevenDays,
   liveHabits,
@@ -22,12 +29,17 @@ interface Props {
   onChange: (habits: Habit[]) => void;
   /** Today's day key ("YYYY-MM-DD"); App keeps it current across midnight. */
   today: string;
+  /** Habits whose delete is waiting out the undo window: hidden here and left out of the
+   * counts, but still in `habits` (their tombstone is not written until the undo expires). */
+  pendingIds: ReadonlySet<string>;
+  /** Ask App to delete a habit (undoable); the tombstone is written later. */
+  onRequestDelete: (habit: Habit) => void;
 }
 
 const MAX_NAME = 80;
 
 /** The contents of the habits column (App.tsx supplies the <section> around it). */
-export default function HabitTracker({ habits, onChange, today }: Props) {
+export default function HabitTracker({ habits, onChange, today, pendingIds, onRequestDelete }: Props) {
   const [draft, setDraft] = useState("");
 
   function addHabit() {
@@ -43,14 +55,10 @@ export default function HabitTracker({ habits, onChange, today }: Props) {
     onChange(habits.map((h) => (h.id === next.id ? next : h)));
   }
 
-  function remove(id: string) {
-    const now = Date.now();
-    onChange(habits.map((h) => (h.id === id ? deleteHabit(h, now) : h)));
-  }
-
-  const visible = liveHabits(habits);
-  const { done, total } = todayProgress(habits, today);
-  const rate = weekRate(habits, today);
+  // Everything the user can see or count: no tombstones, no pending deletes.
+  const visible = liveHabits(habits).filter((h) => !pendingIds.has(h.id));
+  const { done, total } = todayProgress(visible, today);
+  const rate = weekRate(visible, today);
   const week = lastSevenDays(today);
 
   return (
@@ -63,10 +71,13 @@ export default function HabitTracker({ habits, onChange, today }: Props) {
       {total > 0 && (
         <div className="habits__progress">
           <div className="habits__progress-label">
-            <span>Today</span>
             <span>
-              {done} of {total}
+              Today{" "}
+              <span className="habits__progress-count">
+                {done} of {total}
+              </span>
             </span>
+            {rate !== null && <span>This week {Math.round(rate * 100)}%</span>}
           </div>
           <div
             className="habits__bar"
@@ -89,7 +100,7 @@ export default function HabitTracker({ habits, onChange, today }: Props) {
             today={today}
             week={week}
             onUpdate={update}
-            onDelete={() => remove(habit.id)}
+            onDelete={() => onRequestDelete(habit)}
           />
         ))}
         {visible.length === 0 && (
@@ -114,13 +125,6 @@ export default function HabitTracker({ habits, onChange, today }: Props) {
           }}
         />
       </div>
-
-      {rate !== null && (
-        <footer className="habits__foot">
-          <span>This week</span>
-          <span>{Math.round(rate * 100)}% done</span>
-        </footer>
-      )}
     </>
   );
 }
@@ -130,11 +134,19 @@ interface RowProps {
   today: string;
   week: { key: string; initial: string }[];
   onUpdate: (next: Habit) => void;
-  onDelete: () => void;
+  /** Absent in the compact row: no "…" menu, no rename, no history. */
+  onDelete?: () => void;
+  /** The narrow-window popover's row: check, name, streak on one line. */
+  compact?: boolean;
 }
 
-function HabitRow({ habit, today, week, onUpdate, onDelete }: RowProps) {
+const HISTORY_HEADS = ["M", "T", "W", "T", "F", "S", "S"];
+
+export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = false }: RowProps) {
   const [editing, setEditing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // "Show history" flips this row's dots to a 5-week calendar. Per row, not persisted.
+  const [historyOpen, setHistoryOpen] = useState(false);
   // What the latest plain click on this row changed. A double-click is two clicks plus a
   // dblclick: click 1 ticks (below), click 2 is ignored, and dblclick undoes click 1 and
   // renames. The undo is a NEW, later write on the current habit (not a restore of an old
@@ -142,6 +154,9 @@ function HabitRow({ habit, today, week, onUpdate, onDelete }: RowProps) {
   // let it come back on every device.
   const lastClick = useRef<{ key: string; prevDone: boolean; at: number } | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const moreWrapRef = useRef<HTMLDivElement>(null);
   const refocusToggle = useRef(false);
 
   useEffect(() => {
@@ -150,6 +165,21 @@ function HabitRow({ habit, today, week, onUpdate, onDelete }: RowProps) {
       toggleRef.current?.focus();
     }
   }, [editing]);
+
+  // Opening the menu moves focus to its first item.
+  useEffect(() => {
+    if (menuOpen) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [menuOpen]);
+
+  // A click outside the menu closes it (focus is left where the click put it).
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: globalThis.MouseEvent) => {
+      if (!moreWrapRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [menuOpen]);
 
   const doneToday = isDone(habit, today);
   const current = streak(habit, today);
@@ -188,6 +218,31 @@ function HabitRow({ habit, today, week, onUpdate, onDelete }: RowProps) {
     stopEditing(refocus);
   }
 
+  function closeMenu(refocus: boolean) {
+    setMenuOpen(false);
+    if (refocus) moreRef.current?.focus();
+  }
+
+  function onMenuKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [],
+    );
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const go = (i: number) => {
+      e.preventDefault();
+      items[(i + items.length) % items.length]?.focus();
+    };
+    if (e.key === "ArrowDown") go(at + 1);
+    else if (e.key === "ArrowUp") go(at - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(items.length - 1);
+    else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu(true);
+    } else if (e.key === "Tab") setMenuOpen(false);
+  }
+
   if (editing) {
     return (
       <li className={`habit habit--editing${doneToday ? " habit--done" : ""}`}>
@@ -196,18 +251,14 @@ function HabitRow({ habit, today, week, onUpdate, onDelete }: RowProps) {
     );
   }
 
-  return (
-    <li className={`habit${doneToday ? " habit--done" : ""}`}>
-      <button
-        ref={toggleRef}
-        type="button"
-        className="habit__toggle"
-        aria-pressed={doneToday}
-        aria-label={label}
-        title={doneToday ? "Done today, click to undo" : "Click to mark done today"}
-        onClick={onToggleClick}
-        onDoubleClick={onToggleDoubleClick}
-        onKeyDown={(e) => {
+  const streakText = current === 0 ? "no streak" : `${current} ${current === 1 ? "day" : "days"}`;
+  const streakClass = `habit__streak${current === 0 ? " habit__streak--none" : ""}`;
+
+  const toggleProps = compact
+    ? {}
+    : {
+        onDoubleClick: onToggleDoubleClick,
+        onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => {
           if (e.repeat && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
             return;
@@ -217,43 +268,163 @@ function HabitRow({ habit, today, week, onUpdate, onDelete }: RowProps) {
             e.preventDefault();
             setEditing(true);
           }
-        }}
+        },
+      };
+
+  return (
+    <li
+      className={`habit${doneToday ? " habit--done" : ""}${compact ? " habit--compact" : ""}${
+        menuOpen ? " habit--menu-open" : ""
+      }`}
+    >
+      <button
+        ref={toggleRef}
+        type="button"
+        className="habit__toggle"
+        aria-pressed={doneToday}
+        aria-label={label}
+        title={doneToday ? "Done today, click to undo" : "Click to mark done today"}
+        onClick={onToggleClick}
+        {...toggleProps}
       >
         <span className="habit__check" aria-hidden="true">
           {doneToday ? "✓" : ""}
         </span>
         <span className="habit__name">{habit.name}</span>
-        <span
-          className={`habit__streak${current === 0 ? " habit__streak--none" : ""}`}
-          aria-hidden="true"
-        >
-          {current === 0 ? "—" : `${current} ${current === 1 ? "day" : "days"}`}
-        </span>
-        <span className="habit__week" aria-hidden="true">
-          {week.map((d) => {
-            const dayDone = isDone(habit, d.key);
-            const cls =
-              "habit__day" +
-              (dayDone ? " habit__day--done" : "") +
-              (d.key === today && !dayDone ? " habit__day--today" : "");
-            return (
-              <span key={d.key} className={cls}>
-                <span className="habit__dot" />
-                {d.initial}
-              </span>
-            );
-          })}
-        </span>
+        {compact ? (
+          <span className={streakClass} aria-hidden="true">
+            {streakText}
+          </span>
+        ) : historyOpen ? (
+          <span className="habit__meta habit__meta--history" aria-hidden="true">
+            <span className="habit__history">
+              {HISTORY_HEADS.map((h, i) => (
+                <span key={i} className="habit__cell-head">
+                  {h}
+                </span>
+              ))}
+              {historyGrid(today).flatMap((row) =>
+                row.map((cell) => {
+                  const dayDone = !cell.isFuture && isDone(habit, cell.key);
+                  const cls =
+                    "habit__cell" +
+                    (dayDone ? " habit__cell--done" : "") +
+                    (cell.isFuture ? " habit__cell--future" : "") +
+                    (cell.isToday && !dayDone ? " habit__cell--today" : "");
+                  return <span key={cell.key} className={cls} />;
+                }),
+              )}
+            </span>
+            <span className="habit__meta-foot">
+              <BestStreak habit={habit} />
+              <span className={streakClass}>{streakText}</span>
+            </span>
+          </span>
+        ) : (
+          <span className="habit__meta" aria-hidden="true">
+            <span className="habit__week">
+              {week.map((d) => {
+                const dayDone = isDone(habit, d.key);
+                const cls =
+                  "habit__day" +
+                  (dayDone ? " habit__day--done" : "") +
+                  (d.key === today && !dayDone ? " habit__day--today" : "");
+                return (
+                  <span key={d.key} className={cls}>
+                    <span className="habit__dot" />
+                    {d.initial}
+                  </span>
+                );
+              })}
+            </span>
+            <span className={streakClass}>{streakText}</span>
+          </span>
+        )}
       </button>
-      <button
-        className="habit__delete"
-        aria-label={`Delete ${habit.name}`}
-        title="Delete habit"
-        onClick={onDelete}
-      >
-        ×
-      </button>
+      {!compact && onDelete && (
+        <div className="habit__more" ref={moreWrapRef}>
+          <button
+            ref={moreRef}
+            type="button"
+            className="habit__more-btn"
+            aria-label={`More actions for ${habit.name}`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((o) => !o)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" && !menuOpen) {
+                e.preventDefault();
+                setMenuOpen(true);
+              } else if (e.key === "Escape" && menuOpen) {
+                e.preventDefault();
+                setMenuOpen(false);
+              }
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+              <circle cx="2.5" cy="7" r="1.3" />
+              <circle cx="7" cy="7" r="1.3" />
+              <circle cx="11.5" cy="7" r="1.3" />
+            </svg>
+          </button>
+          {menuOpen && (
+            <div
+              ref={menuRef}
+              className="habit__menu"
+              role="menu"
+              aria-label={`Actions for ${habit.name}`}
+              onKeyDown={onMenuKeyDown}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="habit__menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setEditing(true);
+                }}
+              >
+                Rename
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="habit__menu-item"
+                onClick={() => {
+                  setHistoryOpen((o) => !o);
+                  closeMenu(true);
+                }}
+              >
+                {historyOpen ? "Hide history" : "Show history"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                className="habit__menu-item habit__menu-item--danger"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onDelete();
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </li>
+  );
+}
+
+function BestStreak({ habit }: { habit: Habit }) {
+  const best = bestStreak(habit);
+  return (
+    <span className="habit__best">
+      Best {best} {best === 1 ? "day" : "days"}
+    </span>
   );
 }
 

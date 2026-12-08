@@ -14,13 +14,18 @@
   --paper: #fbf7ef;
   --ink: #2a2520;
   --ink-soft: #6b6256;
-  --ink-faint: #a79c8c;
+  /* Readable quiet text: 4.6:1 on --bg, 5.2:1 on --paper (WCAG AA for small text). */
+  --ink-faint: #71665a;
+  /* The old, lighter grey, for purely decorative marks that must stay quiet (not text). */
+  --ink-decor: #a79c8c;
   --line: #ddd2bf;
   --line-strong: #c8bca6;
   --accent: #bf5a2f;       /* burnt clay */
   --accent-deep: #a3491f;
   --accent-soft: rgba(191, 90, 47, 0.14);
   --on-accent: #fdf7ef;
+  /* Action word on the dark undo toast (7.6:1 on --ink). */
+  --toast-action: #f0a77e;
   /* Left task-item fill (subtle outline + faint wash; brighter on hover). */
   --task-fill: rgba(0, 0, 0, 0.025);
   --task-fill-hover: rgba(0, 0, 0, 0.05);
@@ -35,13 +40,17 @@
   --paper: #221e1a;
   --ink: #ece4d6;
   --ink-soft: #b3a796;
-  --ink-faint: #6f6557;
+  /* 5.1:1 on --bg, 4.8:1 on --paper. */
+  --ink-faint: #938878;
+  --ink-decor: #6f6557;
   --line: #342e27;
   --line-strong: #443c33;
   --accent: #e08a52;
   --accent-deep: #c9743d;
   --accent-soft: rgba(224, 138, 82, 0.16);
   --on-accent: #1a120c;
+  /* Action word on the light undo toast in dark mode (5.6:1 on --ink). */
+  --toast-action: #8f431a;
   --task-fill: rgba(255, 255, 255, 0.04);
   --task-fill-hover: rgba(255, 255, 255, 0.08);
   --sage: #9aa882;
@@ -351,6 +360,24 @@ body::after {
   color: var(--ink-faint);
 }
 
+/* Small group headings in Settings, styled like .tasks__count. The first row under a
+   heading drops its top divider; the heading is the divider. */
+.settings__group {
+  margin: 22px 0 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.modal__head + .settings__group {
+  margin-top: 0;
+}
+.settings__group + .setting {
+  border-top: none;
+  padding-top: 10px;
+}
+
 .setting {
   display: flex;
   align-items: center;
@@ -477,11 +504,8 @@ body::after {
 }
 
 /* ---------- Account / cloud sync ---------- */
-.account {
-  /* it's the first setting in the modal — no top divider needed */
-  border-top: none;
-  padding-top: 0;
-}
+/* The sign-in / account block is the one row under the "Account & sync" heading, so it
+   needs no top divider (see .settings__group + .setting). */
 .account__input {
   width: 100%;
   box-sizing: border-box;
@@ -757,7 +781,7 @@ body::after {
 }
 
 .dial__colon {
-  color: var(--ink-faint);
+  color: var(--ink-decor);
   padding: 0 2px;
 }
 
@@ -944,8 +968,9 @@ body::after {
 }
 
 /* Each task is a clickable card: a subtle outline + faint wash, brighter on
-   hover. Clicking toggles the "marked" state (the only completed state — no
-   separate checkbox); marked cards get an accent border + brighter fill. */
+   hover. Clicking toggles the "marked" state (the only completed state). A marked
+   task reads as done the way a habit does: a filled tick circle on the left and a
+   struck-through, faint text; the card itself just loses its wash. */
 .task {
   display: flex;
   align-items: stretch;
@@ -960,11 +985,10 @@ body::after {
   background: var(--task-fill-hover);
 }
 .task--marked {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  background: transparent;
 }
 .task--marked:hover {
-  background: var(--accent-soft);
+  background: var(--task-fill-hover);
 }
 
 /* The full-width hit target. Padding lives here so the whole row is clickable. */
@@ -982,6 +1006,27 @@ body::after {
   color: inherit;
 }
 
+.task__check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-right: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.task--marked .task__check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
 .task__text {
   flex: 1;
   min-width: 0;
@@ -992,8 +1037,9 @@ body::after {
   transition: color 0.15s;
 }
 .task--marked .task__text {
-  color: var(--accent-deep);
-  font-weight: 500;
+  color: var(--ink-faint);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
 }
 
 .task__delete {
@@ -1082,6 +1128,10 @@ body::after {
   font-size: 12px;
   color: var(--ink-soft);
 }
+.habits__progress-count {
+  font-weight: 600;
+  color: var(--ink);
+}
 .habits__bar {
   height: 4px;
   border-radius: 999px;
@@ -1103,8 +1153,10 @@ body::after {
   gap: 6px;
 }
 
-/* Same card as .task: outline + faint wash, accent border and soft fill once done today. */
+/* Same card as .task: outline + faint wash. Done today = stronger border and no fill, so the
+   habits still to do are the ones that stand out (the filled tick and accent name say "done"). */
 .habit {
+  position: relative; /* anchors the absolutely placed "…" button */
   display: flex;
   align-items: stretch;
   border-radius: 10px;
@@ -1116,22 +1168,20 @@ body::after {
   background: var(--task-fill-hover);
 }
 .habit--done {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-.habit--done:hover {
-  background: var(--accent-soft);
+  border-color: var(--line-strong);
+  background: transparent;
 }
 .habit--editing {
   padding: 5px;
 }
 
-/* The full-width hit target. Row 1: check, name, streak. Row 2: the 7-day dots. */
+/* The full-width hit target. Left: the check circle. Right, row 1: the name (full width).
+   Row 2: the 7-day dots on the left, the streak right-aligned. */
 .habit__toggle {
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-columns: 22px minmax(0, 1fr);
   gap: 6px 12px;
   align-items: center;
   text-align: left;
@@ -1165,6 +1215,8 @@ body::after {
 }
 
 .habit__name {
+  grid-column: 2;
+  padding-right: 22px; /* room for the "…" button over the top-right corner */
   font-size: 14.5px;
   line-height: 1.4;
   word-break: break-word;
@@ -1174,6 +1226,33 @@ body::after {
 .habit--done .habit__name {
   color: var(--accent-deep);
   font-weight: 500;
+}
+
+.habit__meta {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.habit__meta--history {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.habit__meta-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.habit__best {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
 }
 
 .habit__streak {
@@ -1188,12 +1267,11 @@ body::after {
 }
 
 .habit__week {
-  grid-column: 2 / 4;
   display: flex;
-  gap: 5px;
+  gap: 4px;
 }
 .habit__day {
-  width: 18px;
+  width: 15px;
   text-align: center;
   font-size: 9px;
   line-height: 1;
@@ -1216,37 +1294,131 @@ body::after {
   border: 1.5px solid var(--accent);
 }
 
-.habit__delete {
-  flex: none;
-  align-self: stretch;
-  border: none;
-  background: transparent;
+/* "Show history": five Monday-first weeks. Done = accent fill, past and not done = outlined
+   paper, today (not done) = accent ring, future = dashed and empty. */
+.habit__history {
+  display: grid;
+  grid-template-columns: repeat(7, 18px);
+  gap: 5px;
+}
+.habit__cell-head {
+  height: 12px;
+  text-align: center;
+  font-size: 9.5px;
+  line-height: 12px;
   color: var(--ink-faint);
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  padding: 0 11px 0 5px;
-  transition: opacity 0.15s, color 0.15s;
 }
-.habit:hover .habit__delete,
-.habit:focus-within .habit__delete {
-  opacity: 1;
+.habit__cell {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--paper);
 }
-.habit__delete:hover {
-  color: var(--accent);
+.habit__cell--done {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.habit__cell--today {
+  border: 1.5px solid var(--accent);
+}
+.habit__cell--future {
+  border-style: dashed;
+  background: transparent;
 }
 
+/* The popover's compact row: check, name and streak on one line, no dots. */
+.habit--compact .habit__toggle {
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  padding: 9px 12px;
+}
+.habit--compact .habit__check {
+  grid-row: auto;
+  align-self: center;
+}
+.habit--compact .habit__name {
+  grid-column: auto;
+}
+
+/* The "…" button and its menu. The button is revealed like .task__delete: on hover and
+   while anything in the row has focus (and while its menu is open). */
+/* Absolutely placed so the hidden button doesn't take width from the name and the
+   dots/streak row (a long streak label like "no streak" overflowed the card). */
+.habit__more {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.habit__more-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: var(--task-fill-hover);
+  color: var(--ink-soft);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+.habit:hover .habit__more-btn,
+.habit:focus-within .habit__more-btn,
+.habit__more-btn[aria-expanded="true"] {
+  opacity: 1;
+}
+.habit__more-btn:hover {
+  color: var(--ink);
+}
+.habit__more-btn:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .habit__toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
   border-radius: 9px;
 }
-.habit__delete:focus-visible {
-  opacity: 1;
+
+.habit__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.habit__menu-item {
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  text-align: left;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.habit__menu-item:hover,
+.habit__menu-item:focus-visible {
+  background: var(--task-fill-hover);
+}
+.habit__menu-item:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -1px;
-  border-radius: 8px;
+  outline-offset: -2px;
+}
+.habit__menu-item--danger {
+  color: var(--accent-deep);
 }
 
 .habits__empty {
@@ -1280,14 +1452,121 @@ body::after {
   border-color: var(--accent);
 }
 
-.habits__foot {
-  display: flex;
-  justify-content: space-between;
-  margin-top: auto; /* pinned to the bottom of the column */
-  padding: 14px 20px;
-  border-top: 1px solid var(--line);
+/* Narrow windows (< 1100px, where the column is hidden): a "Habits 2/5" pill right of the
+   wordmark in the focus column's top bar, and the popover it opens. App only renders them
+   when the tracker is on. Same breakpoint as .app--habits above. */
+.habits-pill {
+  position: absolute;
+  top: 15px;
+  left: 190px; /* wordmark: left 24px + about 151px wide, then a 15px gap */
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  font-family: var(--font-ui);
   font-size: 12px;
-  color: var(--ink-faint);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.habits-pill:hover,
+.habits-pill[aria-expanded="true"] {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+.habits-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.habits-pill__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+@media (min-width: 1100px) {
+  .habits-pill {
+    display: none;
+  }
+}
+
+/* Fixed (not absolute): the focus column scrolls and would clip it. Placed by HabitsPill.tsx. */
+.habits-popover {
+  position: fixed;
+  z-index: 40;
+  width: 280px;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.habits-popover__list {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.habits-popover__foot {
+  margin: 0;
+  padding: 4px 14px 12px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+/* "Habit deleted · Undo" (UndoToast.tsx): bottom-centre, dark pill. */
+.undo-toast {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: var(--shadow);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  animation: toast-rise 0.3s ease;
+}
+.undo-toast--lifted {
+  bottom: 78px; /* clear of the update banner */
+}
+.undo-toast__btn {
+  padding: 2px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--toast-action);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.undo-toast__btn:hover {
+  text-decoration: underline;
+}
+.undo-toast__btn:focus-visible {
+  outline: 2px solid var(--toast-action);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .undo-toast {
+    animation: none;
+  }
 }
 
 /* The phone browser is a compact view of Notes list items, not the timer's Tasks. */
@@ -1806,7 +2085,7 @@ body::after {
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--ink-faint);
+  background: var(--ink-decor);
   background-clip: content-box;
 }
 

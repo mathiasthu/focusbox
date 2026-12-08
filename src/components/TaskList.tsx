@@ -60,6 +60,9 @@ export default function TaskList({ tasks, onChange }: Props) {
               onClick={() => toggle(task.id)}
               title={task.done ? "Marked — click to unmark" : "Click to mark"}
             >
+              <span className="task__check" aria-hidden="true">
+                {task.done ? "✓" : ""}
+              </span>
               <span className="task__text">{task.text}</span>
             </button>
             <button
