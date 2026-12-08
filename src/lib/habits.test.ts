@@ -1,0 +1,364 @@
+import { describe, expect, it } from "vitest";
+import {
+  addDays,
+  dayKey,
+  dayLabel,
+  isDone,
+  lastSevenDays,
+  newHabit,
+  normalizeHabits,
+  renameHabit,
+  sortHabits,
+  streak,
+  todayProgress,
+  toggleDay,
+  weekRate,
+  type Habit,
+} from "./habits";
+
+// Every timestamp below is built from LOCAL parts (new Date(y, m, d, h)), never from an
+// ISO string or Date.UTC, so the suite means the same thing in any timezone.
+const local = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
+
+const TODAY = "2026-12-08"; // a Tuesday
+const NOW = local(2026, 12, 8, 9);
+
+/** A habit created long before TODAY, done on exactly the given day keys. */
+const habit = (id: string, doneKeys: string[] = [], over: Partial<Habit> = {}): Habit => ({
+  id,
+  name: id,
+  order: 0,
+  created_at: local(2026, 1, 1),
+  updated_at: 1,
+  days: Object.fromEntries(doneKeys.map((k) => [k, { done: true, at: 1 }])),
+  ...over,
+});
+
+const ago = (n: number) => addDays(TODAY, -n);
+
+describe("dayKey", () => {
+  it("uses the local calendar day, even at 03:00 (before 07:00 at GMT+7)", () => {
+    expect(dayKey(new Date(2026, 11, 8, 3, 0))).toBe("2026-12-08");
+    expect(dayKey(new Date(2026, 0, 5, 0, 0, 1))).toBe("2026-01-05");
+    expect(dayKey(new Date(2026, 0, 5, 23, 59, 59))).toBe("2026-01-05");
+  });
+
+  it("zero-pads month and day", () => {
+    expect(dayKey(new Date(2026, 2, 4, 12))).toBe("2026-03-04");
+  });
+});
+
+describe("addDays", () => {
+  it("crosses a month end, a year end and a leap day", () => {
+    expect(addDays("2026-01-31", 1)).toBe("2026-02-01");
+    expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
+    expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
+    expect(addDays("2027-01-01", -1)).toBe("2026-12-31");
+    expect(addDays("2028-02-28", 1)).toBe("2028-02-29");
+  });
+
+  it("steps over DST changes without skipping or repeating a day", () => {
+    const sunday = dayKey(new Date(2026, 2, 29)); // EU spring-forward day
+    expect(sunday).toBe("2026-03-29");
+    expect(addDays(sunday, 1)).toBe("2026-03-30");
+    expect(addDays(sunday, -1)).toBe("2026-03-28");
+    expect(addDays("2026-03-08", 1)).toBe("2026-03-09"); // US spring-forward
+    expect(addDays("2026-11-01", 1)).toBe("2026-11-02"); // US fall-back
+    expect(addDays("2026-10-25", 1)).toBe("2026-10-26"); // EU fall-back
+  });
+
+  it("walks a whole year one day at a time, 365 distinct days", () => {
+    const seen = new Set<string>();
+    let k = "2026-01-01";
+    for (let i = 0; i < 365; i++) {
+      seen.add(k);
+      k = addDays(k, 1);
+    }
+    expect(k).toBe("2027-01-01");
+    expect(seen.size).toBe(365);
+  });
+
+  it("n = 0 is the same day", () => {
+    expect(addDays(TODAY, 0)).toBe(TODAY);
+  });
+});
+
+describe("toggleDay / isDone", () => {
+  it("ticks, stamps the day and the habit, and does not mutate the input", () => {
+    const h = habit("a");
+    const out = toggleDay(h, TODAY, NOW);
+    expect(isDone(out, TODAY)).toBe(true);
+    expect(out.days[TODAY]).toEqual({ done: true, at: NOW });
+    expect(out.updated_at).toBe(NOW);
+    expect(out).not.toBe(h);
+    expect(h.days).toEqual({});
+  });
+
+  it("an untick keeps the entry as done:false with a newer stamp", () => {
+    const ticked = toggleDay(habit("a"), TODAY, NOW);
+    const unticked = toggleDay(ticked, TODAY, NOW + 5);
+    expect(isDone(unticked, TODAY)).toBe(false);
+    expect(unticked.days[TODAY]).toEqual({ done: false, at: NOW + 5 });
+    expect(Object.keys(unticked.days)).toEqual([TODAY]);
+  });
+
+  it("keeps day keys sorted however they are written", () => {
+    let h = habit("a");
+    h = toggleDay(h, "2026-12-08", 1);
+    h = toggleDay(h, "2026-12-01", 2);
+    h = toggleDay(h, "2026-12-05", 3);
+    expect(Object.keys(h.days)).toEqual(["2026-12-01", "2026-12-05", "2026-12-08"]);
+  });
+
+  it("isDone is false for a day with no entry", () => {
+    expect(isDone(habit("a"), TODAY)).toBe(false);
+  });
+});
+
+describe("streak", () => {
+  it("counts back from today when today is done", () => {
+    expect(streak(habit("a", [TODAY, ago(1), ago(2)]), TODAY)).toBe(3);
+    expect(streak(habit("a", [TODAY]), TODAY)).toBe(1);
+  });
+
+  it("counts back from yesterday when only today is still open", () => {
+    expect(streak(habit("a", [ago(1)]), TODAY)).toBe(1);
+    expect(streak(habit("a", [ago(1), ago(2), ago(3)]), TODAY)).toBe(3);
+  });
+
+  it("stops at a gap", () => {
+    expect(streak(habit("a", [TODAY, ago(1), ago(3), ago(4)]), TODAY)).toBe(2);
+  });
+
+  it("is 0 when neither today nor yesterday is done", () => {
+    expect(streak(habit("a"), TODAY)).toBe(0);
+    expect(streak(habit("a", [ago(2), ago(3)]), TODAY)).toBe(0);
+  });
+
+  it("an untick (done:false) breaks the streak at that day", () => {
+    const h = habit("a", [TODAY, ago(1), ago(2)]);
+    expect(streak(h, TODAY)).toBe(3);
+    const broken = toggleDay(h, ago(1), NOW);
+    expect(broken.days[ago(1)]).toEqual({ done: false, at: NOW });
+    expect(streak(broken, TODAY)).toBe(1);
+  });
+
+  it("unticking the only done day, today, leaves 0", () => {
+    const h = toggleDay(habit("a", [TODAY]), TODAY, NOW);
+    expect(streak(h, TODAY)).toBe(0);
+  });
+
+  it("runs across a month and year boundary", () => {
+    const h = habit("a", ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+    expect(streak(h, "2027-01-02")).toBe(4);
+  });
+});
+
+describe("todayProgress", () => {
+  it("counts habits done today out of all habits", () => {
+    const hs = [habit("a", [TODAY]), habit("b", [ago(1)]), habit("c", [TODAY, ago(1)])];
+    expect(todayProgress(hs, TODAY)).toEqual({ done: 2, total: 3 });
+  });
+
+  it("an unticked day counts as not done; no habits is 0 of 0", () => {
+    expect(todayProgress([toggleDay(habit("a", [TODAY]), TODAY, NOW)], TODAY)).toEqual({
+      done: 0,
+      total: 1,
+    });
+    expect(todayProgress([], TODAY)).toEqual({ done: 0, total: 0 });
+  });
+});
+
+describe("lastSevenDays", () => {
+  it("runs oldest to today with weekday initials", () => {
+    const days = lastSevenDays(TODAY);
+    expect(days.map((d) => d.key)).toEqual([
+      "2026-12-02",
+      "2026-12-03",
+      "2026-12-04",
+      "2026-12-05",
+      "2026-12-06",
+      "2026-12-07",
+      "2026-12-08",
+    ]);
+    // Wed Thu Fri Sat Sun Mon Tue
+    expect(days.map((d) => d.initial).join("")).toBe("WTFSSMT");
+  });
+
+  it("crosses a month boundary", () => {
+    const days = lastSevenDays("2027-01-03");
+    expect(days[0].key).toBe("2026-12-28");
+    expect(days[6].key).toBe("2027-01-03");
+  });
+});
+
+describe("weekRate", () => {
+  it("is done ticks over habits x 7 days for habits that existed all week", () => {
+    const a = habit("a", [TODAY, ago(1), ago(2), ago(3)]); // 4
+    const b = habit("b", [TODAY, ago(5), ago(6)]); // 3
+    expect(weekRate([a, b], TODAY)).toBeCloseTo(7 / 14);
+  });
+
+  it("only counts days from the one a habit was created (mid-week habit)", () => {
+    // created Sun 6 Dec: eligible Sun, Mon, Tue = 3 days; ticked Mon and Tue
+    const fresh = habit("fresh", [ago(1), TODAY], { created_at: local(2026, 12, 6, 15) });
+    expect(weekRate([fresh], TODAY)).toBeCloseTo(2 / 3);
+    // next to a habit that has existed all week and was never ticked: 2 / (3 + 7)
+    expect(weekRate([fresh, habit("old")], TODAY)).toBeCloseTo(2 / 10);
+  });
+
+  it("a habit created today has one eligible day", () => {
+    const h = habit("a", [], { created_at: local(2026, 12, 8, 8) });
+    expect(weekRate([h], TODAY)).toBe(0);
+    expect(weekRate([toggleDay(h, TODAY, NOW)], TODAY)).toBe(1);
+  });
+
+  it("ignores ticks from before the habit existed, so it never passes 100%", () => {
+    const h = habit("a", [ago(3), TODAY], { created_at: local(2026, 12, 8, 8) });
+    expect(weekRate([h], TODAY)).toBe(1);
+  });
+
+  it("ignores ticks older than 7 days", () => {
+    expect(weekRate([habit("a", [ago(7), ago(8)])], TODAY)).toBe(0);
+  });
+
+  it("is null when there is nothing to divide by", () => {
+    expect(weekRate([], TODAY)).toBeNull();
+    const future = habit("a", [], { created_at: local(2026, 12, 20) });
+    expect(weekRate([future], TODAY)).toBeNull();
+  });
+});
+
+describe("dayLabel", () => {
+  it("is the uppercase weekday, day and month with no comma", () => {
+    expect(dayLabel("2026-12-08")).toBe("TUE 8 DEC");
+    expect(dayLabel("2027-01-03")).toBe("SUN 3 JAN");
+  });
+});
+
+describe("newHabit / renameHabit / sortHabits", () => {
+  it("newHabit trims the name, starts with no days and gets a fresh id", () => {
+    const a = newHabit("  Gym  ", 2, NOW);
+    const b = newHabit("Gym", 3, NOW);
+    expect(a).toMatchObject({ name: "Gym", order: 2, created_at: NOW, updated_at: NOW, days: {} });
+    expect(a.id).toBeTruthy();
+    expect(a.id).not.toBe(b.id);
+  });
+
+  it("renameHabit trims and stamps; empty or unchanged names return the same object", () => {
+    const h = habit("a", [], { name: "Gym" });
+    const out = renameHabit(h, "  Run  ", NOW);
+    expect(out).toMatchObject({ name: "Run", updated_at: NOW });
+    expect(renameHabit(h, "   ", NOW)).toBe(h);
+    expect(renameHabit(h, "Gym", NOW)).toBe(h);
+    expect(h.name).toBe("Gym");
+  });
+
+  it("sortHabits orders by order then id, without mutating", () => {
+    const input = [
+      habit("b", [], { order: 1 }),
+      habit("a", [], { order: 1 }),
+      habit("c", [], { order: 0 }),
+    ];
+    expect(sortHabits(input).map((h) => h.id)).toEqual(["c", "a", "b"]);
+    expect(input.map((h) => h.id)).toEqual(["b", "a", "c"]);
+  });
+});
+
+describe("normalizeHabits", () => {
+  it("returns [] for anything that is not an array", () => {
+    for (const raw of [null, undefined, "x", 5, true, {}, { habits: [] }]) {
+      expect(normalizeHabits(raw, NOW)).toEqual([]);
+    }
+  });
+
+  it("drops malformed entries and keeps the good one", () => {
+    const out = normalizeHabits(
+      [
+        null,
+        5,
+        "x",
+        [],
+        { id: 1, name: "numeric id" },
+        { id: "", name: "empty id" },
+        { id: "noname" },
+        { id: "blank", name: "   " },
+        { id: "ok", name: "Gym" },
+      ],
+      NOW,
+    );
+    expect(out.map((h) => h.id)).toEqual(["ok"]);
+  });
+
+  it("coerces bad fields and cleans the days", () => {
+    const [h] = normalizeHabits(
+      [
+        {
+          id: "a",
+          name: " Gym ",
+          order: "3", // wrong type -> falls back to its position
+          created_at: Number.NaN,
+          updated_at: undefined,
+          days: {
+            "2026-12-08": { done: "yes", at: 5 }, // not literally true -> false
+            "2026-12-07": { done: true, at: 9 },
+            "2026-12-06": 5, // not an object
+            "2026-12-05": { done: true }, // no stamp -> 0
+            "2026-02-31": { done: true, at: 1 }, // not a real day
+            "12/04/2026": { done: true, at: 1 }, // not a day key
+            ["__proto__"]: { done: true, at: 1 }, // an own key by that name
+          },
+        },
+      ],
+      NOW,
+    );
+    expect(h.name).toBe("Gym");
+    expect(h.order).toBe(0);
+    expect(h.created_at).toBe(NOW);
+    expect(h.updated_at).toBe(NOW);
+    expect(Object.keys(h.days)).toEqual(["2026-12-05", "2026-12-07", "2026-12-08"]);
+    expect(h.days["2026-12-05"]).toEqual({ done: true, at: 0 });
+    expect(h.days["2026-12-07"]).toEqual({ done: true, at: 9 });
+    expect(h.days["2026-12-08"]).toEqual({ done: false, at: 5 });
+  });
+
+  it("days that is not an object becomes empty", () => {
+    for (const days of [null, "x", 3, [], undefined]) {
+      const [h] = normalizeHabits([{ id: "a", name: "A", days }], NOW);
+      expect(h.days).toEqual({});
+    }
+  });
+
+  it("sorts by order then id", () => {
+    const out = normalizeHabits(
+      [
+        { id: "b", name: "B", order: 1 },
+        { id: "a", name: "A", order: 1 },
+        { id: "c", name: "C", order: 0 },
+      ],
+      NOW,
+    );
+    expect(out.map((h) => h.id)).toEqual(["c", "a", "b"]);
+  });
+
+  it("a repeated id keeps the most recently updated copy", () => {
+    const out = normalizeHabits(
+      [
+        { id: "d", name: "old", updated_at: 1 },
+        { id: "d", name: "new", updated_at: 5 },
+        { id: "d", name: "older", updated_at: 3 },
+      ],
+      NOW,
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0].name).toBe("new");
+  });
+
+  it("round-trips well-formed data through JSON unchanged", () => {
+    const hs = [
+      toggleDay(toggleDay(habit("a", [], { order: 0 }), ago(1), 10), TODAY, 20),
+      habit("b", [ago(2)], { order: 1 }),
+    ];
+    expect(normalizeHabits(JSON.parse(JSON.stringify(hs)), NOW)).toEqual(hs);
+  });
+});

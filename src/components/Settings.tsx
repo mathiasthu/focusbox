@@ -64,6 +64,9 @@ interface Props {
   onPlayerVisibleChange: (visible: boolean) => void;
   showTasks: boolean;
   onShowTasksChange: (visible: boolean) => void;
+  /** "Habit tracker" column (device-local, not synced; hidden in the demo). */
+  habitsEnabled: boolean;
+  onHabitsEnabledChange: (on: boolean) => void;
   menubarTimer: boolean;
   onMenubarTimerChange: (visible: boolean) => void;
   chime: boolean;
@@ -97,6 +100,8 @@ export default function Settings({
   onPlayerVisibleChange,
   showTasks,
   onShowTasksChange,
+  habitsEnabled,
+  onHabitsEnabledChange,
   menubarTimer,
   onMenubarTimerChange,
   chime,
@@ -199,6 +204,31 @@ export default function Settings({
             </button>
           </div>
         </div>
+
+        {/* Device-local (localStorage), not synced. The column needs a window at least 1100px wide. */}
+        {!demo && (
+          <div className="setting">
+            <span className="setting__label">Habit tracker</span>
+            <div className="segmented" role="group" aria-label="Habit tracker">
+              <button
+                type="button"
+                className={`segmented__opt${habitsEnabled ? " segmented__opt--active" : ""}`}
+                aria-pressed={habitsEnabled}
+                onClick={() => onHabitsEnabledChange(true)}
+              >
+                On
+              </button>
+              <button
+                type="button"
+                className={`segmented__opt${!habitsEnabled ? " segmented__opt--active" : ""}`}
+                aria-pressed={!habitsEnabled}
+                onClick={() => onHabitsEnabledChange(false)}
+              >
+                Off
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="setting">
           <span className="setting__label">Timer sound</span>

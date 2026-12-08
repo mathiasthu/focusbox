@@ -186,6 +186,20 @@ body::after {
   }
 }
 
+/* Habit tracker (HabitTracker.tsx): a third column LEFT of the timer, only on wide
+   windows. App.tsx adds .app--habits when the switch is on; below 1100px the column
+   stays display:none (see .app__habits further down) and the layout is exactly the
+   two-column one above. 1100px = 280px habits + two columns of 410px, which is what
+   the timer column needs (its dial is clamp(210px, 24vw, 300px), 264px at 1100px). */
+@media (min-width: 1100px) {
+  .app--habits {
+    grid-template-columns: 280px 1fr 1fr;
+  }
+  .app--habits .app__habits {
+    display: flex;
+  }
+}
+
 .app__focus {
   position: relative;
   display: flex;
@@ -1023,6 +1037,257 @@ body::after {
   font-size: 13.5px;
   font-style: italic;
   padding: 10px 8px;
+}
+
+/* ---------- Habits (left column, wide windows only) ---------- */
+.app__habits {
+  display: none; /* shown by the @media rule next to .app */
+  flex-direction: column;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+}
+
+.habits__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  min-height: 59px; /* the notes .toolbar renders 59px tall (13px padding x2 + 32px buttons + 1px border); match it so both bottom borders line up */
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.habits__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 19px;
+  color: var(--ink);
+}
+.habits__date {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.habits__progress {
+  padding: 16px 20px 6px;
+}
+.habits__progress-label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.habits__bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.habits__bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.habits__list {
+  list-style: none;
+  margin: 0;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Same card as .task: outline + faint wash, accent border and soft fill once done today. */
+.habit {
+  display: flex;
+  align-items: stretch;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--task-fill);
+  transition: background 0.15s, border-color 0.15s;
+}
+.habit:hover {
+  background: var(--task-fill-hover);
+}
+.habit--done {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.habit--done:hover {
+  background: var(--accent-soft);
+}
+.habit--editing {
+  padding: 5px;
+}
+
+/* The full-width hit target. Row 1: check, name, streak. Row 2: the 7-day dots. */
+.habit__toggle {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+  text-align: left;
+  font-family: inherit;
+  background: none;
+  border: none;
+  padding: 10px 12px;
+  cursor: pointer;
+  color: inherit;
+}
+
+.habit__check {
+  grid-row: span 2;
+  align-self: start;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.habit--done .habit__check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.habit__name {
+  font-size: 14.5px;
+  line-height: 1.4;
+  word-break: break-word;
+  color: var(--ink);
+  transition: color 0.15s;
+}
+.habit--done .habit__name {
+  color: var(--accent-deep);
+  font-weight: 500;
+}
+
+.habit__streak {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--accent);
+}
+.habit__streak--none {
+  font-weight: 500;
+  color: var(--ink-faint);
+}
+
+.habit__week {
+  grid-column: 2 / 4;
+  display: flex;
+  gap: 5px;
+}
+.habit__day {
+  width: 18px;
+  text-align: center;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--ink-faint);
+}
+.habit__dot {
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin: 0 auto 3px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  transition: background 0.15s, border-color 0.15s;
+}
+.habit__day--done .habit__dot {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.habit__day--today .habit__dot {
+  border: 1.5px solid var(--accent);
+}
+
+.habit__delete {
+  flex: none;
+  align-self: stretch;
+  border: none;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  padding: 0 11px 0 5px;
+  transition: opacity 0.15s, color 0.15s;
+}
+.habit:hover .habit__delete,
+.habit:focus-within .habit__delete {
+  opacity: 1;
+}
+.habit__delete:hover {
+  color: var(--accent);
+}
+
+.habit__toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 9px;
+}
+.habit__delete:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-radius: 8px;
+}
+
+.habits__empty {
+  list-style: none;
+  color: var(--ink-faint);
+  font-size: 13.5px;
+  font-style: italic;
+  padding: 10px 8px;
+}
+
+.habits__add {
+  margin: 4px 12px;
+}
+/* Shared by the add field and the inline rename field (same look as .tasks__input). */
+.habits__input {
+  width: 100%;
+  font-family: var(--font-ui);
+  font-size: 14.5px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  transition: border-color 0.18s;
+}
+.habits__input::placeholder {
+  color: var(--ink-faint);
+}
+.habits__input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.habits__foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: auto; /* pinned to the bottom of the column */
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-faint);
 }
 
 /* The phone browser is a compact view of Notes list items, not the timer's Tasks. */

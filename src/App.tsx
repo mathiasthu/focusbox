@@ -15,6 +15,7 @@ import {
   type IdleSince,
 } from "./lib/timerPrompt";
 import TaskList from "./components/TaskList";
+import HabitTracker from "./components/HabitTracker";
 import MobileNotesChecklist from "./components/MobileNotesChecklist";
 import Notes, { LINE_DRAG_MIME } from "./components/Notes";
 import FocusCard from "./components/FocusCard";
@@ -44,6 +45,9 @@ import {
 } from "./lib/accent";
 import { getPlayerVisible, storePlayerVisible, isSpotifyAvailable } from "./lib/spotify";
 import { getShowTasks, storeShowTasks } from "./lib/tasksVisibility";
+import { getHabitsEnabled, storeHabitsEnabled } from "./lib/habitsVisibility";
+import { loadHabits, saveHabits } from "./lib/habitsStore";
+import { dayKey, type Habit } from "./lib/habits";
 import { getMenubarTimer, storeMenubarTimer } from "./lib/trayVisibility";
 import {
   getChime,
@@ -105,6 +109,12 @@ export default function App() {
   const [accent, setAccent] = useState<AccentId>(getStoredAccent);
   const [playerVisible, setPlayerVisible] = useState<boolean>(getPlayerVisible);
   const [showTasks, setShowTasks] = useState<boolean>(getShowTasks);
+  // Habit tracker: device-local like the guard prefs, deliberately NOT in the sync blob
+  // (see habitsVisibility.ts / habitsStore.ts). `today` is the local day key, refreshed
+  // below so the column rolls over at midnight while the app stays open.
+  const [habitsEnabled, setHabitsEnabled] = useState<boolean>(getHabitsEnabled);
+  const [habits, setHabits] = useState<Habit[]>([]);
+  const [today, setToday] = useState(() => dayKey(new Date()));
   const [menubarTimer, setMenubarTimer] = useState<boolean>(getMenubarTimer);
   const [chime, setChime] = useState<boolean>(getChime);
   const [chimeSound, setChimeSound] = useState<SoundId>(getChimeSound);
@@ -183,10 +193,13 @@ export default function App() {
   // Hydrate persisted state once on mount.
   useEffect(() => {
     let active = true;
-    loadState().then((state) => {
+    // Habits load with the rest (never rejects), so `loaded` also means the habit list is
+    // in state and a later change can't be saved over data that hadn't been read yet.
+    Promise.all([loadState(), loadHabits()]).then(([state, savedHabits]) => {
       if (!active) return;
       setTasks(state.tasks);
       setNotesDoc(state.notesDoc);
+      setHabits(savedHabits);
       setLoaded(true);
     });
     return () => {
@@ -230,6 +243,26 @@ export default function App() {
   useEffect(() => {
     storeShowTasks(showTasks);
   }, [showTasks]);
+
+  // Persist the "habit tracker" preference.
+  useEffect(() => {
+    storeHabitsEnabled(habitsEnabled);
+  }, [habitsEnabled]);
+
+  // Keep `today` right while the app stays open for days: re-check every minute and
+  // whenever the window regains focus. Same-string updates are no-ops, so this is cheap.
+  // Only runs while the tracker is on.
+  useEffect(() => {
+    if (!habitsEnabled || demo) return;
+    const refresh = () => setToday(dayKey(new Date()));
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [habitsEnabled, demo]);
 
   // Persist the "menubar timer" preference.
   useEffect(() => {
@@ -545,6 +578,12 @@ export default function App() {
     setPlayerVisible(visible);
     sync.notifySettingsChanged(Date.now());
   }
+  // Saved from here, not from an effect on `habits`: an effect would also write the
+  // empty initial value.
+  function updateHabits(next: Habit[]) {
+    setHabits(next);
+    saveHabits(next);
+  }
   function changeShowTasks(visible: boolean) {
     setShowTasks(visible);
     sync.notifySettingsChanged(Date.now());
@@ -599,8 +638,21 @@ export default function App() {
     return <div className="loading">Loading…</div>;
   }
 
+  // The habits column: desktop/wide-browser layout only (CSS hides it below 1100px),
+  // never on the phone view and never in the demo.
+  const showHabits = habitsEnabled && !mobileWeb && !demo;
+
   return (
-    <div className={mobileWeb ? "mobile-notes-app" : "app"}>
+    <div
+      className={
+        mobileWeb ? "mobile-notes-app" : `app${showHabits ? " app--habits" : ""}`
+      }
+    >
+      {showHabits && (
+        <section className="app__habits" aria-label="Habits">
+          <HabitTracker habits={habits} onChange={updateHabits} today={today} />
+        </section>
+      )}
       {mobileWeb ? (
         <MobileNotesChecklist
           doc={notesDoc}
@@ -687,6 +739,8 @@ export default function App() {
         onPlayerVisibleChange={changePlayerVisible}
         showTasks={showTasks}
         onShowTasksChange={changeShowTasks}
+        habitsEnabled={habitsEnabled}
+        onHabitsEnabledChange={setHabitsEnabled}
         menubarTimer={menubarTimer}
         onMenubarTimerChange={changeMenubarTimer}
         chime={chime}
