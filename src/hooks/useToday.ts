@@ -11,7 +11,7 @@
 // Nothing here runs while the feature is off: no Keychain read, no call, no timer.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dayKey } from "../lib/habits";
-import { errorText, getBridge, newRequestId, type TodayStatus } from "../lib/todayBridge";
+import { errorText, getBridge, newRequestId, statusAfterEventsError, type TodayStatus } from "../lib/todayBridge";
 import { dayWindow, type CalEvent } from "../lib/todayCalendar";
 import { RANK_SCHEMA, rankSystemPrompt, rankUserPrompt, rankWithFallback, tasksForAi } from "../lib/todayAi";
 import { localRank, skipTask, type RankedTask, type TodayTask } from "../lib/todayRank";
@@ -168,9 +168,9 @@ export function useToday(enabled: boolean, model: TodayModel) {
       setEventsError(null);
     } catch (e) {
       setEventsError(String(e));
-      if (String(e) === "reconnect" || String(e) === "not_connected") {
-        setStatus((s) => (s ? { ...s, google: "client" } : s));
-      }
+      // Google refused the stored sign-in: show Reconnect. Other errors (offline, an
+      // outage) keep the connection.
+      setStatus((s) => statusAfterEventsError(s, String(e)));
     }
   }, []);
 

@@ -17,6 +17,8 @@ dist-ssr
 
 # Local-only deploy target config (host/port/path) — never commit
 .deploy-web.env
+# Google sign-in client for dev builds (read by src-tauri/build.rs; format in its comment).
+src-tauri/.env.google
 
 # Local-only ops script — keeps infra shape (paths/SSH/Apache) out of the public repo.
 # The fillable template stays public as .deploy-web.env.example.

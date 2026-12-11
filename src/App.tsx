@@ -661,18 +661,14 @@ export default function App() {
   }
 
   async function connectCalendar() {
-    if (todayView.status?.google === "none") {
-      setSettingsOpen(true);
-      return;
-    }
+    if (todayView.status?.google === "unavailable") return;
     const my = ++calConnectSeq.current;
     setCalConnecting(true);
     try {
       const b = await getBridge();
       const r = await b.googleConnect();
       if (my !== calConnectSeq.current || r === "cancelled") return;
-      if (r === "no_client") setSettingsOpen(true);
-      if (r === "ok") await todayView.refreshGoogle();
+      if (r === "ok" || r === "no_client") await todayView.refreshGoogle();
     } catch {
       /* the column keeps its Connect button */
     } finally {

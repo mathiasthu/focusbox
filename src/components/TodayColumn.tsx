@@ -12,6 +12,7 @@ import {
   clockLabel,
 } from "../lib/todayCalendar";
 import type { LeftTab } from "../lib/todaySettings";
+import { GOOGLE_UNAVAILABLE } from "../lib/todayBridge";
 import type { RankedTask } from "../lib/todayRank";
 
 interface Props {
@@ -107,12 +108,23 @@ function DayCalendar({
   if (!today.status) return null;
 
   if (!connected) {
-    const reconnect = today.eventsError === "reconnect";
+    const state = today.status.google;
+    const reconnect = state === "reconnect";
+    if (state === "unavailable") {
+      return (
+        <div className="today-cal__empty">
+          <p className="today-cal__empty-text">See today's events here, next to what's up next.</p>
+          <button type="button" className="btn today-cal__connect today-cal__connect--off" disabled>
+            {GOOGLE_UNAVAILABLE}
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="today-cal__empty">
         <p className="today-cal__empty-text">
           {reconnect
-            ? "Google asked Focusbox to connect again."
+            ? "Google signed Focusbox out. Sign in again to see today's events."
             : "See today's events here, next to what's up next."}
         </p>
         <button type="button" className="btn btn--primary today-cal__connect" onClick={onConnect}>

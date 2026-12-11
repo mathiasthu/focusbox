@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { errorText, getBridge, type TodayStatus } from "../lib/todayBridge";
+import { errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
 import type { Placement, TodayModel } from "../lib/todaySettings";
 
 interface Props {
@@ -136,30 +136,27 @@ function KeyField({
 function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kind: "google") => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [clientId, setClientId] = useState("");
-  const [secret, setSecret] = useState("");
-  const [showClient, setShowClient] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const connectSeq = useRef(0);
 
-  // Not blocked while waiting: if the consent tab was closed, Connect again opens a new
+  // Not blocked while waiting: if the sign-in tab was closed, Connect again opens a new
   // one and the old wait ends ("cancelled", ignored here).
   async function connect() {
     const my = ++connectSeq.current;
     setWaiting(true);
-    setMessage("Finish signing in in your browser…");
+    setMessage("Finish signing in to Google in your browser…");
     try {
       const b = await getBridge();
       const r = await b.googleConnect();
       if (my !== connectSeq.current || r === "cancelled") return;
       setMessage(
         r === "ok"
-          ? "Connected"
+          ? null
           : r === "denied"
             ? "Google access wasn't given"
             : r === "timeout"
               ? "Timed out. Try again"
-              : "Add the OAuth client first",
+              : GOOGLE_UNAVAILABLE,
       );
       onChanged("google");
     } catch (e) {
@@ -183,82 +180,35 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
     }
   }
 
-  async function saveClient() {
-    setBusy(true);
-    try {
-      const b = await getBridge();
-      await b.googleSetClient(clientId, secret);
-      setClientId("");
-      setSecret("");
-      setShowClient(false);
-      setMessage("OAuth client saved");
-      onChanged("google");
-    } catch {
-      setMessage("That doesn't look like a Google OAuth client ID");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const connected = status.google === "connected";
-  const needsClient = status.google === "none";
+  const state = status.google;
+  const hint =
+    state === "reconnect"
+      ? "Google signed Focusbox out. Sign in again to see today's events."
+      : "Today's events in the day column. Read-only.";
 
   return (
     <div className="today-settings__row">
       <div className="today-settings__text">
         <span className="setting__label">Google Calendar</span>
-        <span className="setting__hint">Today's events in the day column. Read-only.</span>
+        <span className="setting__hint">{hint}</span>
       </div>
-      {connected ? (
+      {state === "connected" ? (
         <div className="today-settings__actions">
-          <span className="today-settings__ok">Connected</span>
+          <span className="today-settings__ok today-settings__account">
+            {status.googleEmail ? `Connected as ${status.googleEmail}` : "Connected"}
+          </span>
           <button type="button" className="account__btn" disabled={busy} onClick={() => void disconnect()}>
             Disconnect
           </button>
         </div>
-      ) : needsClient ? (
-        <button type="button" className="account__btn account__btn--primary" disabled={busy} onClick={() => setShowClient((s) => !s)}>
-          Connect
+      ) : state === "unavailable" ? (
+        <button type="button" className="account__btn today-settings__unavailable" disabled>
+          {GOOGLE_UNAVAILABLE}
         </button>
       ) : (
         <button type="button" className="account__btn account__btn--primary" disabled={busy} onClick={() => void connect()}>
-          {waiting ? "Open Google again" : "Connect"}
+          {waiting ? "Open Google again" : state === "reconnect" ? "Reconnect" : "Connect"}
         </button>
-      )}
-      {showClient && needsClient && (
-        <div className="today-settings__client">
-          <span className="setting__hint">
-            This build has no Google sign-in client yet. Paste the Desktop app OAuth client from Google Cloud
-            (testing mode). It is kept in your Keychain.
-          </span>
-          <input
-            className="account__input"
-            placeholder="Client ID (…apps.googleusercontent.com)"
-            value={clientId}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => setClientId(e.target.value)}
-            aria-label="Google OAuth client ID"
-          />
-          <input
-            className="account__input"
-            type="password"
-            placeholder="Client secret"
-            value={secret}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => setSecret(e.target.value)}
-            aria-label="Google OAuth client secret"
-          />
-          <button
-            type="button"
-            className="account__btn account__btn--primary"
-            disabled={busy || !clientId.trim() || !secret.trim()}
-            onClick={() => void saveClient()}
-          >
-            Save client
-          </button>
-        </div>
       )}
       {message && <span className="account__status today-settings__msg">{message}</span>}
     </div>

@@ -2,12 +2,15 @@
 // Today view can be checked headless in a browser without Todoist, Claude or Google.
 // Never part of a real build: todayBridge.ts imports this only when MODE === "mock".
 // Sentinel for the dist check: FOCUSBOX_TODAY_MOCK_BUILD
-import type { TodayBridge, TodayStatus } from "./todayBridge";
+import type { GoogleState, TodayBridge, TodayStatus } from "./todayBridge";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
 
 const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
-const noGoogle = params.get("google") === "0";
+// ?google=0 (not connected), ?google=reconnect, ?google=unavailable (no client in the build).
+const googleParam = params.get("google");
+const initialGoogle: GoogleState =
+  googleParam === "0" ? "disconnected" : googleParam === "reconnect" ? "reconnect" : googleParam === "unavailable" ? "unavailable" : "connected";
 
 function day(offset: number): string {
   const d = new Date();
@@ -43,7 +46,14 @@ const events = (): CalEvent[] => [
   { id: "e8", title: "Free", start: at(20, 0), end: at(22, 0), allDay: false, busy: false, calendar: 3 },
 ];
 
-const status: TodayStatus = { todoist: true, claude: true, google: noGoogle ? "client" : "connected", googleBuiltinClient: true };
+// A placeholder account: this repo is public.
+const MOCK_EMAIL = "you@example.com";
+const status: TodayStatus = {
+  todoist: true,
+  claude: true,
+  google: initialGoogle,
+  googleEmail: initialGoogle === "connected" ? MOCK_EMAIL : null,
+};
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -86,12 +96,23 @@ export const mockBridge: TodayBridge = {
       }),
     };
   },
-  events: async () => (noGoogle ? Promise.reject("not_connected") : events()),
+  events: async () =>
+    status.google === "connected"
+      ? events()
+      : Promise.reject(status.google === "reconnect" ? "reconnect" : "not_connected"),
   todoistSetToken: async () => "ok",
   todoistClearToken: async () => {},
   claudeSetKey: async () => "ok",
   claudeClearKey: async () => {},
-  googleSetClient: async () => {},
-  googleConnect: async () => "ok",
-  googleDisconnect: async () => {},
+  googleConnect: async () => {
+    if (status.google === "unavailable") return "no_client";
+    await wait(600);
+    status.google = "connected";
+    status.googleEmail = MOCK_EMAIL;
+    return "ok";
+  },
+  googleDisconnect: async () => {
+    status.google = "disconnected";
+    status.googleEmail = null;
+  },
 };

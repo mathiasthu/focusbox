@@ -37,7 +37,6 @@ macro_rules! app_commands {
             crate::today::claude_set_key,
             crate::today::claude_clear_key,
             crate::today::claude_complete,
-            crate::today::google_set_client,
             crate::today::google_connect,
             crate::today::google_disconnect,
             crate::today::google_events
@@ -224,7 +223,6 @@ mod acl_tests {
             "today_add_subtasks",
             "claude_set_key",
             "claude_complete",
-            "google_set_client",
             "google_events",
         ] {
             let r = call(&main, cmd);
@@ -262,7 +260,6 @@ mod acl_tests {
             "claude_set_key",
             "claude_clear_key",
             "claude_complete",
-            "google_set_client",
             "google_connect",
             "google_disconnect",
             "google_events",
@@ -302,7 +299,6 @@ mod acl_tests {
             "claude_set_key",
             "claude_clear_key",
             "claude_complete",
-            "google_set_client",
             "google_connect",
             "google_disconnect",
             "google_events",

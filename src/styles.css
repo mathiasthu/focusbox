@@ -2980,6 +2980,11 @@ body::after {
 .today-cal__connect {
   padding-inline: 18px;
 }
+.today-cal__connect--off {
+  white-space: normal;
+  cursor: default;
+  opacity: 0.7;
+}
 
 /* ---- Up next card ---- */
 .upnext {
@@ -3418,24 +3423,32 @@ body::after {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  flex: 1;
+  /* A floor, so a wide action (an email, a long notice) wraps below the label instead of
+     squeezing it into a thin column. */
+  flex: 1 1 200px;
   min-width: 0;
 }
 .today-settings__actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  max-width: 100%;
 }
 .today-settings__ok {
   font-size: 13px;
   font-weight: 600;
   color: var(--sage);
 }
-.today-settings__client {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
+.today-settings__account {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* "Google sign-in isn't set up in this build": an explanation, not an action. */
+.today-settings__unavailable {
+  white-space: normal;
+  text-align: left;
+  cursor: default;
 }
 .today-settings__msg {
   width: 100%;

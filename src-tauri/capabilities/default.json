@@ -46,7 +46,6 @@
     "allow-claude-set-key",
     "allow-claude-clear-key",
     "allow-claude-complete",
-    "allow-google-set-client",
     "allow-google-connect",
     "allow-google-disconnect",
     "allow-google-events"

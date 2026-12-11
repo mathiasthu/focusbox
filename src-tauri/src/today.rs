@@ -6,9 +6,13 @@
 //! store (macOS Keychain), never in localStorage, the sync blob, logs or git:
 //! - the Todoist token: the same item the focus guard uses (todoist.rs owns it);
 //! - the Claude API key: `com.mathiass.focusbox.anthropic` / `api-key`;
-//! - Google: one item `com.mathiass.focusbox.google` / `oauth` holding the OAuth client
-//!   (unless built in at compile time) and the refresh token as JSON, so a signature change
-//!   after an update costs at most one Keychain prompt for Google, not three.
+//! - Google: one item `com.mathiass.focusbox.google` / `oauth` holding the refresh token,
+//!   the account's email (shown in Settings) and a "Google signed you out" flag, as JSON.
+//!   The OAuth client itself (a "Desktop app" client, whose secret Google treats as
+//!   non-confidential) is built in at compile time from FOCUSBOX_GOOGLE_CLIENT_ID /
+//!   FOCUSBOX_GOOGLE_CLIENT_SECRET: from `src-tauri/.env.google` in dev (gitignored, read by
+//!   build.rs) and from GitHub Actions secrets in release builds. Without them the build
+//!   simply has no Google sign-in.
 //!
 //! Every item is read lazily, on the first command that needs it, and cached for the run.
 //! With the Today view switched off the frontend calls none of these commands, so the app
@@ -55,17 +59,24 @@ const MAX_OUTPUT_TOKENS: u32 = 16_000;
 const MAX_TASK_PAGES: usize = 25;
 const OAUTH_WAIT: Duration = Duration::from_secs(300);
 
-// An OAuth client can be baked in at build time (never committed): a "Desktop app" client
-// from Google Cloud, in testing mode. Without one, Settings asks for it once and keeps it in
-// the Keychain item above.
+// The OAuth client, baked in at build time (never committed). build.rs passes the two
+// variables through from the environment or from src-tauri/.env.google.
 const BUILTIN_CLIENT_ID: Option<&str> = option_env!("FOCUSBOX_GOOGLE_CLIENT_ID");
 const BUILTIN_CLIENT_SECRET: Option<&str> = option_env!("FOCUSBOX_GOOGLE_CLIENT_SECRET");
+
+/// The build's OAuth client, or None when either half is missing or blank (an unset GitHub
+/// secret arrives as an empty string). Pure, so the "not set up" case is tested directly.
+pub fn builtin_client(id: Option<&str>, secret: Option<&str>) -> Option<(String, String)> {
+    let id = id.map(str::trim).filter(|s| !s.is_empty())?;
+    let secret = secret.map(str::trim).filter(|s| !s.is_empty())?;
+    Some((id.to_string(), secret.to_string()))
+}
 
 // ---------------------------------------------------------------------------------------
 // Credential store
 // ---------------------------------------------------------------------------------------
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
 mod vault {
     fn entry(service: &str, user: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new(service, user).map_err(|e| e.to_string())
@@ -88,7 +99,7 @@ mod vault {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(not(any(target_os = "macos", target_os = "windows")), not(test)))]
 mod vault {
     pub fn get(_s: &str, _u: &str) -> Result<Option<String>, String> {
         Ok(None)
@@ -101,26 +112,63 @@ mod vault {
     }
 }
 
-/// What the Google Keychain item holds.
+/// Tests never touch the real Keychain: an in-memory store stands in for it.
+#[cfg(test)]
+mod vault {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static STORE: Mutex<Option<HashMap<(String, String), String>>> = Mutex::new(None);
+    fn with<T>(f: impl FnOnce(&mut HashMap<(String, String), String>) -> T) -> T {
+        let mut g = STORE.lock().unwrap_or_else(|e| e.into_inner());
+        f(g.get_or_insert_with(HashMap::new))
+    }
+    pub fn get(s: &str, u: &str) -> Result<Option<String>, String> {
+        Ok(with(|m| m.get(&(s.to_string(), u.to_string())).cloned()))
+    }
+    pub fn set(s: &str, u: &str, v: &str) -> Result<(), String> {
+        with(|m| m.insert((s.to_string(), u.to_string()), v.to_string()));
+        Ok(())
+    }
+    pub fn clear(s: &str, u: &str) -> Result<(), String> {
+        with(|m| m.remove(&(s.to_string(), u.to_string())));
+        Ok(())
+    }
+}
+
+/// What the Google Keychain item holds. Items written by earlier builds also carried a
+/// pasted client id and secret; serde skips those fields now.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
 pub struct GoogleBundle {
     #[serde(default)]
-    pub client_id: String,
-    #[serde(default)]
-    pub client_secret: String,
-    #[serde(default)]
     pub refresh_token: String,
+    /// The account, for "Connected as …". From the primary calendar's id, so no scope
+    /// beyond calendar.readonly is needed. Empty when unknown.
+    #[serde(default)]
+    pub email: String,
+    /// Google refused the refresh token (revoked, or expired in testing mode): Settings and
+    /// the calendar show Reconnect instead of Connect. Cleared by Connect and Disconnect.
+    #[serde(default)]
+    pub needs_reconnect: bool,
 }
 
-impl GoogleBundle {
-    /// The client to use: the built-in one wins over a pasted one.
-    fn client(&self) -> Option<(String, String)> {
-        match (BUILTIN_CLIENT_ID, BUILTIN_CLIENT_SECRET) {
-            (Some(id), Some(secret)) if !id.is_empty() => Some((id.to_string(), secret.to_string())),
-            _ if !self.client_id.is_empty() => Some((self.client_id.clone(), self.client_secret.clone())),
-            _ => None,
-        }
+/// "unavailable": this build has no OAuth client · "disconnected" · "connected" ·
+/// "reconnect": Google signed Focusbox out and the user has to sign in again.
+pub fn google_state(has_client: bool, b: &GoogleBundle) -> &'static str {
+    if !has_client {
+        "unavailable"
+    } else if !b.refresh_token.is_empty() {
+        "connected"
+    } else if b.needs_reconnect {
+        "reconnect"
+    } else {
+        "disconnected"
     }
+}
+
+/// Only something shaped like an address is shown as the account.
+fn looks_like_email(s: &str) -> bool {
+    let s = s.trim();
+    s.len() <= 254 && s.contains('@') && !s.starts_with('@') && !s.ends_with('@') && !s.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// A once-per-run cache of one credential-store item. `None` = not read yet.
@@ -150,6 +198,12 @@ pub struct Today {
     slow: reqwest::Client,
     claude_key: Cached<Option<String>>,
     google: Cached<GoogleBundle>,
+    /// The build's OAuth client (None: Google sign-in isn't set up in this build).
+    google_client: Option<(String, String)>,
+    /// Google's token endpoint and Calendar API base. Fields, not constants, so the tests
+    /// can point them at a local server.
+    token_url: String,
+    cal_url: String,
     /// Google access token and when it stops being usable.
     access: Mutex<Option<(String, Instant)>>,
     /// Bumped by every Connect. A sign-in still waiting from an earlier Connect sees the
@@ -165,6 +219,9 @@ impl Default for Today {
             slow: reqwest::Client::builder().timeout(Duration::from_secs(120)).build().unwrap_or_default(),
             claude_key: Cached::default(),
             google: Cached::default(),
+            google_client: builtin_client(BUILTIN_CLIENT_ID, BUILTIN_CLIENT_SECRET),
+            token_url: GOOGLE_TOKEN.to_string(),
+            cal_url: GOOGLE_CAL.to_string(),
             access: Mutex::new(None),
             oauth_gen: AtomicU64::new(0),
             keychain_gate: Mutex::new(()),
@@ -225,10 +282,28 @@ impl Today {
         .await
         .map_err(|e| e.to_string())??;
         self.google.put(b);
+        self.forget_access();
+        Ok(())
+    }
+
+    fn forget_access(&self) {
         if let Ok(mut a) = self.access.lock() {
             *a = None;
         }
-        Ok(())
+    }
+
+    fn remember_access(&self, token: &str, expires_in: u64) {
+        if let Ok(mut slot) = self.access.lock() {
+            *slot = Some((token.to_string(), Instant::now() + Duration::from_secs(expires_in.saturating_sub(60))));
+        }
+    }
+
+    /// Google's state and the account email, for Settings and the calendar column.
+    async fn google_status(self: &Arc<Self>) -> (String, Option<String>) {
+        let b = self.google().await.unwrap_or_default();
+        let state = google_state(self.google_client.is_some(), &b);
+        let email = (state == "connected" && looks_like_email(&b.email)).then(|| b.email.clone());
+        (state.to_string(), email)
     }
 }
 
@@ -268,10 +343,10 @@ fn valid_request_id(id: &str) -> bool {
 pub struct TodayStatus {
     pub todoist: bool,
     pub claude: bool,
-    /// "none" (no OAuth client yet), "client" (client known, not connected) or "connected".
+    /// See `google_state`: "unavailable", "disconnected", "connected" or "reconnect".
     pub google: String,
-    /// True when the OAuth client is built into the app, so Settings needn't ask for one.
-    pub google_builtin_client: bool,
+    /// The connected account, when known.
+    pub google_email: Option<String>,
 }
 
 #[tauri::command]
@@ -279,20 +354,8 @@ pub async fn today_status(td: State<'_, Arc<Todoist>>, t: State<'_, Arc<Today>>)
     let t = t.inner().clone();
     let todoist = td.inner().clone().token_async().await.is_some();
     let claude = t.claude_key().await.unwrap_or(None).is_some();
-    let g = t.google().await.unwrap_or_default();
-    let google = if g.client().is_none() {
-        "none"
-    } else if g.refresh_token.is_empty() {
-        "client"
-    } else {
-        "connected"
-    };
-    Ok(TodayStatus {
-        todoist,
-        claude,
-        google: google.into(),
-        google_builtin_client: matches!(BUILTIN_CLIENT_ID, Some(id) if !id.is_empty()),
-    })
+    let (google, google_email) = t.google_status().await;
+    Ok(TodayStatus { todoist, claude, google, google_email })
 }
 
 // ---------------------------------------------------------------------------------------
@@ -608,25 +671,6 @@ pub async fn claude_complete(
 // Google Calendar (read-only)
 // ---------------------------------------------------------------------------------------
 
-/// Save a pasted OAuth client (only asked for when none is built in).
-#[tauri::command]
-pub async fn google_set_client(t: State<'_, Arc<Today>>, client_id: String, client_secret: String) -> Result<(), String> {
-    let id = client_id.trim().to_string();
-    let secret = client_secret.trim().to_string();
-    let ok = |s: &str, max: usize| s.len() <= max && !s.chars().any(|c| c.is_control() || c.is_whitespace());
-    if id.is_empty() || !id.ends_with(".apps.googleusercontent.com") || !ok(&id, 200) || !ok(&secret, 200) {
-        return Err("invalid".into());
-    }
-    let t = t.inner().clone();
-    let mut b = t.google().await?;
-    if b.client_id != id {
-        b.refresh_token.clear();
-    }
-    b.client_id = id;
-    b.client_secret = secret;
-    t.save_google(b).await
-}
-
 /// PKCE: a verifier of 96 hex chars (three v4 UUIDs, 366 random bits) and its S256 challenge.
 pub fn pkce_pair() -> (String, String) {
     use base64::Engine as _;
@@ -752,10 +796,13 @@ fn form(pairs: &[(&str, &str)]) -> String {
     s.finish()
 }
 
+/// POST to Google's token endpoint. `invalid_grant` comes back as its own error: for a
+/// refresh it means Google no longer honours the token (revoked, or the 7-day limit of an
+/// app in testing mode), so the caller asks the user to reconnect.
 async fn token_call(t: &Today, body: String) -> Result<Value, String> {
     let r = t
         .client
-        .post(GOOGLE_TOKEN)
+        .post(&t.token_url)
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(body)
         .send()
@@ -766,22 +813,32 @@ async fn token_call(t: &Today, body: String) -> Result<Value, String> {
     if (200..300).contains(&status) {
         return Ok(v);
     }
-    // A refresh token Google no longer honours (revoked, or the 7-day limit of an app in
-    // testing mode): the user has to connect again.
     if v.get("error").and_then(Value::as_str) == Some("invalid_grant") {
-        return Err("reconnect".into());
+        return Err("invalid_grant".into());
     }
     Err(status_error(status))
 }
 
-/// Connect: open Google's consent page in the browser and wait for the loopback redirect.
-/// Returns "ok", "denied", "timeout", "cancelled" (a newer Connect took over) or "no_client".
+/// The account's address: the primary calendar's id is the signed-in email. Best effort.
+async fn primary_email(t: &Today, access: &str) -> Option<String> {
+    let r = t.client.get(format!("{}/calendars/primary", t.cal_url)).bearer_auth(access).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&r.text().await.ok()?).ok()?;
+    let id = v.get("id").and_then(Value::as_str)?;
+    looks_like_email(id).then(|| id.trim().to_string())
+}
+
+/// Connect: open Google's sign-in in the browser and wait for the loopback redirect.
+/// Returns "ok", "denied", "timeout", "cancelled" (a newer Connect took over) or
+/// "no_client" (this build has no Google sign-in).
 #[tauri::command]
 pub async fn google_connect<R: Runtime>(app: AppHandle<R>, t: State<'_, Arc<Today>>) -> Result<String, String> {
     use tauri_plugin_opener::OpenerExt;
     let t = t.inner().clone();
     let mut bundle = t.google().await?;
-    let Some((client_id, client_secret)) = bundle.client() else {
+    let Some((client_id, client_secret)) = t.google_client.clone() else {
         return Ok("no_client".into());
     };
     let my_gen = t.oauth_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -818,22 +875,25 @@ pub async fn google_connect<R: Runtime>(app: AppHandle<R>, t: State<'_, Arc<Toda
         ]),
     )
     .await?;
+    // Kept on purpose: `access_type=offline` + `prompt=consent` in the auth URL make Google
+    // send a refresh token on every sign-in, including a reconnect.
     let refresh = v.get("refresh_token").and_then(Value::as_str).ok_or("bad_response")?;
+    let access = v.get("access_token").and_then(Value::as_str).unwrap_or("").to_string();
     bundle.refresh_token = refresh.to_string();
+    bundle.needs_reconnect = false;
+    bundle.email = if access.is_empty() { String::new() } else { primary_email(&t, &access).await.unwrap_or_default() };
     t.save_google(bundle).await?;
-    if let (Some(a), Some(exp)) = (v.get("access_token").and_then(Value::as_str), v.get("expires_in").and_then(Value::as_u64)) {
-        if let Ok(mut slot) = t.access.lock() {
-            *slot = Some((a.to_string(), Instant::now() + Duration::from_secs(exp.saturating_sub(60))));
-        }
+    if !access.is_empty() {
+        t.remember_access(&access, v.get("expires_in").and_then(Value::as_u64).unwrap_or(3600));
     }
     Ok("ok".into())
 }
 
-/// Disconnect: revoke the token at Google (best effort) and forget it. Keeps a pasted client.
+/// Disconnect: revoke the token at Google (best effort) and forget it and the account.
 #[tauri::command]
 pub async fn google_disconnect(t: State<'_, Arc<Today>>) -> Result<(), String> {
     let t = t.inner().clone();
-    let mut b = t.google().await?;
+    let b = t.google().await?;
     if !b.refresh_token.is_empty() {
         let _ = t
             .client
@@ -843,10 +903,12 @@ pub async fn google_disconnect(t: State<'_, Arc<Today>>) -> Result<(), String> {
             .send()
             .await;
     }
-    b.refresh_token.clear();
-    t.save_google(b).await
+    t.save_google(GoogleBundle::default()).await
 }
 
+/// A usable access token, refreshed silently from the stored refresh token when the cached
+/// one has run out. Only Google refusing the refresh token itself (`invalid_grant`) signs
+/// the user out ("reconnect"); being offline or a Google outage keeps the connection.
 async fn access_token(t: &Arc<Today>) -> Result<String, String> {
     if let Ok(slot) = t.access.lock() {
         if let Some((a, until)) = &*slot {
@@ -855,12 +917,12 @@ async fn access_token(t: &Arc<Today>) -> Result<String, String> {
             }
         }
     }
-    let mut b = t.google().await?;
-    let Some((id, secret)) = b.client() else {
+    let Some((id, secret)) = t.google_client.clone() else {
         return Err("not_connected".into());
     };
+    let mut b = t.google().await?;
     if b.refresh_token.is_empty() {
-        return Err("not_connected".into());
+        return Err(if b.needs_reconnect { "reconnect" } else { "not_connected" }.into());
     }
     let v = match token_call(
         t,
@@ -874,18 +936,16 @@ async fn access_token(t: &Arc<Today>) -> Result<String, String> {
     .await
     {
         Ok(v) => v,
-        Err(e) if e == "reconnect" => {
+        Err(e) if e == "invalid_grant" => {
             b.refresh_token.clear();
-            let _ = t.save_google(b).await;
-            return Err(e);
+            b.needs_reconnect = true;
+            t.save_google(b).await?;
+            return Err("reconnect".into());
         }
         Err(e) => return Err(e),
     };
     let a = v.get("access_token").and_then(Value::as_str).ok_or("bad_response")?.to_string();
-    let exp = v.get("expires_in").and_then(Value::as_u64).unwrap_or(3600);
-    if let Ok(mut slot) = t.access.lock() {
-        *slot = Some((a.clone(), Instant::now() + Duration::from_secs(exp.saturating_sub(60))));
-    }
+    t.remember_access(&a, v.get("expires_in").and_then(Value::as_u64).unwrap_or(3600));
     Ok(a)
 }
 
@@ -953,20 +1013,48 @@ fn valid_time(s: &str) -> bool {
 /// `time_min` / `time_max` are RFC 3339. Errors: "not_connected", "reconnect", "offline".
 #[tauri::command]
 pub async fn google_events(t: State<'_, Arc<Today>>, time_min: String, time_max: String) -> Result<Vec<EventOut>, String> {
-    if !valid_time(&time_min) || !valid_time(&time_max) {
+    events_for(t.inner(), &time_min, &time_max).await
+}
+
+pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Result<Vec<EventOut>, String> {
+    if !valid_time(time_min) || !valid_time(time_max) {
         return Err("bad_request".into());
     }
-    let t = t.inner().clone();
-    let token = access_token(&t).await?;
-    let get = |url: url::Url| t.client.get(url).bearer_auth(&token).send();
-
-    let mut list = url::Url::parse(&format!("{GOOGLE_CAL}/users/me/calendarList")).map_err(|e| e.to_string())?;
+    let mut list = url::Url::parse(&format!("{}/users/me/calendarList", t.cal_url)).map_err(|e| e.to_string())?;
     list.query_pairs_mut().append_pair("minAccessRole", "reader").append_pair("maxResults", "50");
-    let r = get(list).await.map_err(net_error)?;
+
+    // A cached access token Google stopped accepting early (revoked mid-session, clock
+    // skew): drop it and refresh once. If the refresh itself is refused, that's "reconnect".
+    let mut token = access_token(t).await?;
+    let mut r = t.client.get(list.clone()).bearer_auth(&token).send().await.map_err(net_error)?;
+    if r.status().as_u16() == 401 {
+        t.forget_access();
+        token = access_token(t).await?;
+        r = t.client.get(list).bearer_auth(&token).send().await.map_err(net_error)?;
+    }
     if !r.status().is_success() {
         return Err(status_error(r.status().as_u16()));
     }
+    let get = |url: url::Url| t.client.get(url).bearer_auth(&token).send();
     let cals: Value = serde_json::from_str(&r.text().await.map_err(net_error)?).map_err(|_| "bad_response")?;
+
+    // Fill in the account email if Connect couldn't (the primary calendar's id is the email).
+    if let Some(primary) = cals.get("items").and_then(Value::as_array).and_then(|a| {
+        a.iter().find(|c| c.get("primary").and_then(Value::as_bool) == Some(true)).and_then(|c| c.get("id")).and_then(Value::as_str)
+    }) {
+        if let Ok(mut b) = t.google().await {
+            if b.email != primary && looks_like_email(primary) && !b.refresh_token.is_empty() {
+                b.email = primary.trim().to_string();
+                let keep = t.access.lock().ok().and_then(|g| g.clone());
+                if t.save_google(b).await.is_ok() {
+                    if let (Some(slot), Ok(mut g)) = (keep, t.access.lock()) {
+                        *g = Some(slot);
+                    }
+                }
+            }
+        }
+    }
+
     let ids: Vec<String> = cals
         .get("items")
         .and_then(Value::as_array)
@@ -984,11 +1072,11 @@ pub async fn google_events(t: State<'_, Arc<Today>>, time_min: String, time_max:
 
     let mut out = Vec::new();
     for (i, id) in ids.iter().enumerate() {
-        let mut u = url::Url::parse(GOOGLE_CAL).map_err(|e| e.to_string())?;
+        let mut u = url::Url::parse(&t.cal_url).map_err(|e| e.to_string())?;
         u.path_segments_mut().map_err(|_| "bad_url")?.extend(["calendars", id, "events"]);
         u.query_pairs_mut()
-            .append_pair("timeMin", &time_min)
-            .append_pair("timeMax", &time_max)
+            .append_pair("timeMin", time_min)
+            .append_pair("timeMax", time_max)
             .append_pair("singleEvents", "true")
             .append_pair("orderBy", "startTime")
             .append_pair("maxResults", "100");
@@ -1121,14 +1209,220 @@ mod tests {
         assert_eq!(out[1].calendar, 2);
     }
 
-    #[test]
-    fn a_builtin_client_is_optional() {
-        let b = GoogleBundle { client_id: "x.apps.googleusercontent.com".into(), client_secret: "s".into(), refresh_token: String::new() };
-        // Without a compile-time client, the pasted one is used.
-        if BUILTIN_CLIENT_ID.is_none() {
-            assert_eq!(b.client(), Some(("x.apps.googleusercontent.com".into(), "s".into())));
-            assert_eq!(GoogleBundle::default().client(), None);
+    // ---- Google sign-in: build-time client, silent refresh, revoke -------------------
+
+    /// A tiny HTTP server on 127.0.0.1 for the Google tests. `reply` gets the request head
+    /// (request line and headers) and the body, and returns (status, JSON body). Every
+    /// request line is logged.
+    struct Mock {
+        base: String,
+        log: Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    fn mock(reply: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> Mock {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let log2 = log.clone();
+        std::thread::spawn(move || {
+            for stream in l.incoming() {
+                let Ok(mut s) = stream else { break };
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut req = Vec::new();
+                let mut buf = [0u8; 4096];
+                // Headers, then as much body as Content-Length says.
+                let body_start = loop {
+                    if let Some(i) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => break req.len(),
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                };
+                let head = String::from_utf8_lossy(&req[..body_start]).to_string();
+                let len = head
+                    .lines()
+                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                    .unwrap_or(0);
+                while req.len() < body_start + len {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let body = String::from_utf8_lossy(&req[body_start..]).to_string();
+                log2.lock().unwrap().push((head.lines().next().unwrap_or("").to_string(), body.clone()));
+                let (status, out) = reply(&head, &body);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                    out.len()
+                );
+            }
+        });
+        Mock { base, log }
+    }
+
+    impl Mock {
+        fn calls(&self, needle: &str) -> usize {
+            self.log.lock().unwrap().iter().filter(|(l, _)| l.contains(needle)).count()
         }
+    }
+
+    /// A Today with a client and a stored refresh token, talking to the given endpoints.
+    fn connected_at(token_url: String, cal_url: String) -> Arc<Today> {
+        let t = Today {
+            google_client: Some(("test-client.apps.googleusercontent.com".into(), "test-secret".into())),
+            token_url,
+            cal_url,
+            ..Today::default()
+        };
+        t.google.put(GoogleBundle { refresh_token: "refresh-1".into(), ..Default::default() });
+        Arc::new(t)
+    }
+
+    fn connected(m: &Mock) -> Arc<Today> {
+        connected_at(format!("{}/token", m.base), format!("{}/cal", m.base))
+    }
+
+    fn state(t: &Arc<Today>) -> String {
+        tauri::async_runtime::block_on(t.google_status()).0
+    }
+
+    const DAY: (&str, &str) = ("2026-12-11T00:00:00Z", "2026-12-12T00:00:00Z");
+
+    #[test]
+    fn without_a_build_client_google_is_not_set_up() {
+        // Missing or blank env vars (an unset GitHub secret arrives as "") mean no client.
+        assert_eq!(builtin_client(None, None), None);
+        assert_eq!(builtin_client(Some("id"), None), None);
+        assert_eq!(builtin_client(None, Some("secret")), None);
+        assert_eq!(builtin_client(Some(""), Some("secret")), None);
+        assert_eq!(builtin_client(Some("id"), Some("  ")), None);
+        assert_eq!(builtin_client(Some(" id "), Some("secret\n")), Some(("id".into(), "secret".into())));
+
+        let mut b = GoogleBundle { refresh_token: "r".into(), ..Default::default() };
+        assert_eq!(google_state(false, &b), "unavailable");
+        assert_eq!(google_state(true, &b), "connected");
+        b.refresh_token.clear();
+        assert_eq!(google_state(true, &b), "disconnected");
+        b.needs_reconnect = true;
+        assert_eq!(google_state(true, &b), "reconnect");
+
+        // The app side: no client means "unavailable", and no token call is ever made.
+        let m = mock(|_, _| (500, "{}".into()));
+        let t = Today { google_client: None, token_url: format!("{}/token", m.base), ..Today::default() };
+        t.google.put(GoogleBundle { refresh_token: "r".into(), ..Default::default() });
+        let t = Arc::new(t);
+        assert_eq!(state(&t), "unavailable");
+        assert_eq!(tauri::async_runtime::block_on(access_token(&t)), Err("not_connected".into()));
+        assert_eq!(m.calls("/token"), 0);
+    }
+
+    #[test]
+    fn old_keychain_items_with_a_pasted_client_still_load() {
+        let old = r#"{"client_id":"x.apps.googleusercontent.com","client_secret":"s","refresh_token":"r"}"#;
+        let b: GoogleBundle = serde_json::from_str(old).unwrap();
+        assert_eq!(b, GoogleBundle { refresh_token: "r".into(), ..Default::default() });
+    }
+
+    #[test]
+    fn the_access_token_is_refreshed_silently() {
+        let n = Arc::new(AtomicU64::new(0));
+        let n2 = n.clone();
+        let m = mock(move |_, _| {
+            let i = n2.fetch_add(1, Ordering::SeqCst) + 1;
+            (200, format!(r#"{{"access_token":"access-{i}","expires_in":3600,"token_type":"Bearer"}}"#))
+        });
+        let t = connected(&m);
+        let get = || tauri::async_runtime::block_on(access_token(&t));
+        assert_eq!(get(), Ok("access-1".into()));
+        // Cached until it runs out: no second call.
+        assert_eq!(get(), Ok("access-1".into()));
+        assert_eq!(m.calls("POST /token"), 1);
+        let (_, body) = m.log.lock().unwrap()[0].clone();
+        assert!(body.contains("grant_type=refresh_token") && body.contains("refresh_token=refresh-1"), "{body}");
+        assert!(body.contains("client_id=test-client.apps.googleusercontent.com"), "{body}");
+        // Run out: refreshed again, without asking the user anything.
+        *t.access.lock().unwrap() = Some(("access-1".into(), Instant::now() - Duration::from_secs(1)));
+        assert_eq!(get(), Ok("access-2".into()));
+        assert_eq!(m.calls("POST /token"), 2);
+        assert_eq!(state(&t), "connected");
+    }
+
+    #[test]
+    fn a_revoked_token_asks_to_reconnect() {
+        let m = mock(|_, _| (400, r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#.into()));
+        let t = connected(&m);
+        assert_eq!(tauri::async_runtime::block_on(access_token(&t)), Err("reconnect".into()));
+        assert_eq!(state(&t), "reconnect");
+        let b = t.google.peek().unwrap();
+        assert!(b.refresh_token.is_empty() && b.needs_reconnect);
+        // It stays "reconnect", with no more token calls, until the user signs in again.
+        assert_eq!(tauri::async_runtime::block_on(access_token(&t)), Err("reconnect".into()));
+        assert_eq!(m.calls("/token"), 1);
+        // The calendar reports the same, so the column shows Reconnect.
+        let r = tauri::async_runtime::block_on(events_for(&t, DAY.0, DAY.1));
+        assert_eq!(r.unwrap_err(), "reconnect");
+    }
+
+    #[test]
+    fn an_outage_or_offline_keeps_the_connection() {
+        let m = mock(|_, _| (503, r#"{"error":"backendError"}"#.into()));
+        let t = connected(&m);
+        assert_eq!(tauri::async_runtime::block_on(access_token(&t)), Err("offline".into()));
+        assert_eq!(state(&t), "connected");
+        assert_eq!(t.google.peek().unwrap().refresh_token, "refresh-1");
+
+        // Nothing listening at all: still connected.
+        let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/token", gone.local_addr().unwrap().port());
+        drop(gone);
+        let t2 = connected_at(url, format!("{}/cal", m.base));
+        assert!(tauri::async_runtime::block_on(access_token(&t2)).is_err());
+        assert_eq!(state(&t2), "connected");
+    }
+
+    #[test]
+    fn a_rejected_access_token_is_refreshed_once_and_the_email_filled_in() {
+        let m = mock(|head, _| {
+            let line = head.lines().next().unwrap_or("");
+            let stale = head.to_ascii_lowercase().contains("authorization: bearer stale");
+            if line.starts_with("POST /token") {
+                (200, r#"{"access_token":"fresh","expires_in":3600}"#.into())
+            } else if stale {
+                (401, r#"{"error":{"code":401,"status":"UNAUTHENTICATED"}}"#.into())
+            } else if line.contains("/cal/users/me/calendarList") {
+                (200, r#"{"items":[{"id":"person@example.com","primary":true},{"id":"team@group.calendar.google.com","selected":true},{"id":"hidden@example.com"}]}"#.into())
+            } else if line.contains("/cal/calendars/") {
+                (200, r#"{"items":[{"id":"e1","summary":"Standup","start":{"dateTime":"2026-12-11T09:00:00Z"},"end":{"dateTime":"2026-12-11T09:15:00Z"}}]}"#.into())
+            } else {
+                (404, "{}".into())
+            }
+        });
+        let t = connected(&m);
+        // A cached token that still looks valid here, but Google has stopped accepting it.
+        *t.access.lock().unwrap() = Some(("stale".into(), Instant::now() + Duration::from_secs(600)));
+        let events = tauri::async_runtime::block_on(events_for(&t, DAY.0, DAY.1)).unwrap();
+        assert_eq!(events.len(), 2, "one event from each shown calendar");
+        assert_eq!(m.calls("calendarList"), 2, "rejected once, retried once");
+        assert_eq!(m.calls("POST /token"), 1);
+        assert_eq!(
+            tauri::async_runtime::block_on(t.google_status()),
+            ("connected".to_string(), Some("person@example.com".to_string()))
+        );
+        // The refreshed token stays cached after the email was saved.
+        assert_eq!(tauri::async_runtime::block_on(access_token(&t)), Ok("fresh".into()));
+        assert_eq!(m.calls("POST /token"), 1);
+    }
+
+    #[test]
+    fn only_an_address_is_shown_as_the_account() {
+        assert!(looks_like_email("person@example.com"));
+        assert!(!looks_like_email("primary"));
+        assert!(!looks_like_email("a b@example.com"));
+        assert!(!looks_like_email("@example.com"));
     }
 
     #[test]

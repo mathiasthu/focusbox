@@ -35,13 +35,57 @@ const COMMANDS: &[&str] = &[
     "claude_set_key",
     "claude_clear_key",
     "claude_complete",
-    "google_set_client",
     "google_connect",
     "google_disconnect",
     "google_events",
 ];
 
+// The Google sign-in client ("Desktop app" OAuth client) is compiled in by today.rs with
+// option_env!. Release CI sets FOCUSBOX_GOOGLE_CLIENT_ID / FOCUSBOX_GOOGLE_CLIENT_SECRET from
+// GitHub Actions secrets; in dev they come from the gitignored src-tauri/.env.google, two
+// KEY=value lines:
+//   FOCUSBOX_GOOGLE_CLIENT_ID=<id>.apps.googleusercontent.com
+//   FOCUSBOX_GOOGLE_CLIENT_SECRET=<secret>
+// (a "Desktop app" OAuth client from Google Cloud: Calendar API enabled, consent screen in
+// Testing with your account as a test user). A variable set in the environment wins over
+// the file. Without either, the app builds fine and Settings says Google sign-in isn't set
+// up in this build.
+const GOOGLE_VARS: [&str; 2] = ["FOCUSBOX_GOOGLE_CLIENT_ID", "FOCUSBOX_GOOGLE_CLIENT_SECRET"];
+const GOOGLE_ENV_FILE: &str = ".env.google";
+
+fn google_client_env() {
+    for var in GOOGLE_VARS {
+        println!("cargo:rerun-if-env-changed={var}");
+    }
+    // Watched only while it exists: a missing path makes cargo rerun this script (and
+    // rebuild the crate) on every build. After creating the file, `touch src-tauri/build.rs`.
+    let path = std::path::Path::new(GOOGLE_ENV_FILE);
+    if !path.exists() {
+        return;
+    }
+    println!("cargo:rerun-if-changed={GOOGLE_ENV_FILE}");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        println!("cargo:warning={GOOGLE_ENV_FILE} could not be read; building without Google sign-in");
+        return;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim();
+        if !GOOGLE_VARS.contains(&key) || std::env::var(key).is_ok_and(|v| !v.trim().is_empty()) {
+            continue;
+        }
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+        // Cargo shows build-script output only with -vv or when the script fails.
+        if !value.is_empty() && !value.contains('\n') {
+            println!("cargo:rustc-env={key}={value}");
+        }
+    }
+}
+
 fn main() {
+    google_client_env();
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),

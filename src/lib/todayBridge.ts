@@ -12,9 +12,30 @@ import type { CalEvent } from "./todayCalendar";
 export interface TodayStatus {
   todoist: boolean;
   claude: boolean;
-  /** "none": no OAuth client yet · "client": not connected · "connected" */
-  google: "none" | "client" | "connected";
-  googleBuiltinClient: boolean;
+  /**
+   * "unavailable": this build has no Google sign-in (no OAuth client compiled in) ·
+   * "disconnected" · "connected" · "reconnect": Google signed Focusbox out (revoked, or the
+   * weekly expiry of an app in testing mode) and the user has to sign in again.
+   */
+  google: GoogleState;
+  /** The connected account, when known. */
+  googleEmail: string | null;
+}
+
+export type GoogleState = "unavailable" | "disconnected" | "connected" | "reconnect";
+
+/** What the Connect button says when this build has no Google sign-in. */
+export const GOOGLE_UNAVAILABLE = "Google sign-in isn't set up in this build";
+
+/**
+ * The status after the calendar failed to load. Only Google refusing the stored sign-in
+ * ("reconnect") or a missing one changes it; offline or an outage keeps "connected".
+ */
+export function statusAfterEventsError(s: TodayStatus | null, code: string): TodayStatus | null {
+  if (!s) return s;
+  if (code === "reconnect") return { ...s, google: "reconnect", googleEmail: null };
+  if (code === "not_connected" && s.google === "connected") return { ...s, google: "disconnected", googleEmail: null };
+  return s;
 }
 
 export interface ClaudeReply {
@@ -39,7 +60,6 @@ export interface TodayBridge {
   todoistClearToken(): Promise<void>;
   claudeSetKey(key: string): Promise<string>;
   claudeClearKey(): Promise<void>;
-  googleSetClient(clientId: string, clientSecret: string): Promise<void>;
   googleConnect(): Promise<string>;
   googleDisconnect(): Promise<void>;
 }
@@ -56,7 +76,6 @@ const real: TodayBridge = {
   todoistClearToken: () => invoke("todoist_clear_token"),
   claudeSetKey: (key) => invoke<string>("claude_set_key", { key }),
   claudeClearKey: () => invoke("claude_clear_key"),
-  googleSetClient: (clientId, clientSecret) => invoke("google_set_client", { clientId, clientSecret }),
   googleConnect: () => invoke<string>("google_connect"),
   googleDisconnect: () => invoke("google_disconnect"),
 };
@@ -81,7 +100,8 @@ export function errorText(e: unknown): string {
   if (code === "auth") return "The saved key was refused. Check it in Settings";
   if (code === "offline" || code === "timeout") return "Can't reach the service. Check your connection";
   if (code === "rate_limited") return "Too many requests. Try again in a minute";
-  if (code === "reconnect") return "Google asked to connect again";
+  if (code === "reconnect") return "Google signed Focusbox out. Reconnect to see your calendar";
+  if (code === "no_client") return GOOGLE_UNAVAILABLE;
   if (code === "not_connected") return "Google Calendar isn't connected";
   if (code.startsWith("bad_request")) return "That request didn't work";
   return "Something went wrong";

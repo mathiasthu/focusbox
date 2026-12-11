@@ -154,6 +154,13 @@ jobs:
           # which point this picks it up with no further edit. (See HANDOFF / security review.)
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Google sign-in for the Today view's calendar: the "Desktop app" OAuth client,
+          # compiled in by src-tauri/build.rs (Google treats a desktop client secret as
+          # non-confidential; it's kept out of the public repo all the same). Repo or
+          # `release` Environment secrets. If they're missing the build still succeeds and
+          # Settings says Google sign-in isn't set up in this build.
+          FOCUSBOX_GOOGLE_CLIENT_ID: ${{ secrets.FOCUSBOX_GOOGLE_CLIENT_ID }}
+          FOCUSBOX_GOOGLE_CLIENT_SECRET: ${{ secrets.FOCUSBOX_GOOGLE_CLIENT_SECRET }}
         with:
           # Only release on a tag push; a manual run just builds (tagName empty → no release).
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
