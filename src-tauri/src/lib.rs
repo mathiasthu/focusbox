@@ -2,6 +2,7 @@ mod appstore;
 mod focusguard;
 mod spotify;
 mod toast;
+mod today;
 mod todoist;
 
 /// Every app command, in one place so the ACL test below exercises the same list `run()`
@@ -28,7 +29,18 @@ macro_rules! app_commands {
             crate::todoist::todoist_set_token,
             crate::todoist::todoist_clear_token,
             crate::todoist::park,
-            crate::toast::get_toast_state
+            crate::toast::get_toast_state,
+            crate::today::today_status,
+            crate::today::today_tasks,
+            crate::today::today_close_task,
+            crate::today::today_add_subtasks,
+            crate::today::claude_set_key,
+            crate::today::claude_clear_key,
+            crate::today::claude_complete,
+            crate::today::google_set_client,
+            crate::today::google_connect,
+            crate::today::google_disconnect,
+            crate::today::google_events
         ]
     };
 }
@@ -100,6 +112,7 @@ pub fn run() {
         .manage(appstore::StoreLock::default())
         .manage(std::sync::Arc::new(focusguard::GuardState::default()))
         .manage(std::sync::Arc::new(todoist::Todoist::default()))
+        .manage(std::sync::Arc::new(today::Today::default()))
         .manage(std::sync::Arc::new(toast::ToastState::default()));
 
     // Window-state: desktop-only. Restores the last window position/size on
@@ -183,6 +196,7 @@ mod acl_tests {
             .manage(crate::appstore::StoreLock::default())
             .manage(Arc::new(crate::focusguard::GuardState::default()))
             .manage(Arc::new(crate::todoist::Todoist::default()))
+            .manage(Arc::new(crate::today::Today::default()))
             .manage(Arc::new(crate::toast::ToastState::default()))
             .invoke_handler(app_commands!())
             // `test = true` skips the Info.plist embed, which run()'s context already did.
@@ -206,6 +220,12 @@ mod acl_tests {
             "guard_preview_nudge",
             "todoist_set_token",
             "park",
+            "today_close_task",
+            "today_add_subtasks",
+            "claude_set_key",
+            "claude_complete",
+            "google_set_client",
+            "google_events",
         ] {
             let r = call(&main, cmd);
             assert!(r.is_err() && !denied(r.clone()), "main must reach {cmd}: {r:?}");
@@ -235,6 +255,17 @@ mod acl_tests {
             "guard_in_meeting",
             "guard_automation_status",
             "guard_open_automation_settings",
+            "today_status",
+            "today_tasks",
+            "today_close_task",
+            "today_add_subtasks",
+            "claude_set_key",
+            "claude_clear_key",
+            "claude_complete",
+            "google_set_client",
+            "google_connect",
+            "google_disconnect",
+            "google_events",
         ] {
             assert!(denied(call(&nudge, cmd)), "nudge must not reach {cmd}");
         }
@@ -264,6 +295,17 @@ mod acl_tests {
             "guard_in_meeting",
             "guard_automation_status",
             "guard_open_automation_settings",
+            "today_status",
+            "today_tasks",
+            "today_close_task",
+            "today_add_subtasks",
+            "claude_set_key",
+            "claude_clear_key",
+            "claude_complete",
+            "google_set_client",
+            "google_connect",
+            "google_disconnect",
+            "google_events",
         ] {
             assert!(denied(call(&toast, cmd)), "toast must not reach {cmd}");
         }

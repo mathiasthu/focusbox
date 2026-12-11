@@ -2733,3 +2733,725 @@ body::after {
   font-weight: 400;
   opacity: 0.85;
 }
+
+/* ============================================================
+   Today view (desktop only, Settings → Today view, default Off)
+   Left column (TodayColumn.tsx), Up next card (UpNextCard.tsx), Ask bar (AskBar.tsx).
+   ============================================================ */
+:root {
+  /* Calendar event tints, one per calendar (light). Text on tint ≥ 4.5:1. */
+  --cal-0-bg: #e1ebf2;
+  --cal-0-fg: #33506f;
+  --cal-1-bg: #f3e6cf;
+  --cal-1-fg: #6b4e24;
+  --cal-2-bg: #f6dfe0;
+  --cal-2-fg: #7d323d;
+  --cal-3-bg: #e7ead9;
+  --cal-3-fg: #4b5638;
+}
+:root[data-theme="dark"] {
+  --cal-0-bg: #1f2a35;
+  --cal-0-fg: #b2cbe4;
+  --cal-1-bg: #33291a;
+  --cal-1-fg: #e6c999;
+  --cal-2-bg: #37232a;
+  --cal-2-fg: #eab3bc;
+  --cal-3-bg: #272b20;
+  --cal-3-fg: #c6d0ad;
+}
+.today-tint-0 { background: var(--cal-0-bg); color: var(--cal-0-fg); }
+.today-tint-1 { background: var(--cal-1-bg); color: var(--cal-1-fg); }
+.today-tint-2 { background: var(--cal-2-bg); color: var(--cal-2-fg); }
+.today-tint-3 { background: var(--cal-3-bg); color: var(--cal-3-fg); }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- Left column ---- */
+.today-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.today-col__head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 59px; /* lines up with the notes toolbar border, like .habits__head */
+  padding: 0 16px 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.today-col__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 19px;
+}
+.today-col__date {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+.today-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+.today-tabs__opt {
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+.today-tabs__opt:hover {
+  color: var(--ink);
+}
+.today-tabs__opt--active {
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.today-tabs__opt:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.today-col__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+/* The habits column inside the Habits tab: its own header stays as it was. */
+.today-col__body > .habits,
+.today-col__body > div {
+  min-width: 0;
+}
+
+/* ---- Day calendar ---- */
+.today-cal {
+  padding: 14px 12px 28px 0;
+}
+.today-cal__allday {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 10px 56px;
+  padding: 0;
+  list-style: none;
+}
+.today-cal__chip {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+.today-cal__error {
+  margin: 0 0 8px 56px;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+.today-cal__grid {
+  position: relative;
+  margin: 8px 0 0 56px;
+}
+.today-cal__hour {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--line);
+}
+.today-cal__hour-label {
+  position: absolute;
+  left: -52px;
+  top: -8px;
+  width: 44px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+.today-cal__events {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.today-cal__event {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.3;
+  overflow: hidden;
+}
+.today-cal__event--short {
+  padding: 1px 8px;
+  font-size: 11.5px;
+}
+.today-cal__event-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.today-cal__event-time {
+  font-size: 11px;
+  opacity: 0.85;
+}
+/* Sits in a free slot (never over a busy event). It grows to fit its label rather than
+   clipping it: the slot is at least 30 minutes, and a long title wraps. */
+.today-cal__upnext {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 12px -6px var(--accent);
+}
+.today-cal__now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  border-top: 2px solid var(--accent);
+  pointer-events: none;
+}
+.today-cal__now-label {
+  position: absolute;
+  left: -52px;
+  top: -10px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10px;
+  font-weight: 700;
+}
+.today-cal__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 28px 20px;
+}
+.today-cal__empty-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.today-cal__connect {
+  padding-inline: 18px;
+}
+
+/* ---- Up next card ---- */
+.upnext {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 440px;
+  box-sizing: border-box;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+}
+.upnext--loading {
+  min-height: 132px;
+}
+.upnext--active {
+  border-color: var(--accent);
+}
+.upnext__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.upnext__label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-deep);
+}
+:root[data-theme="dark"] .upnext__label {
+  color: var(--accent);
+}
+.upnext__more {
+  padding: 2px 0;
+  border: none;
+  background: none;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  color: var(--ink-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.upnext__more:hover {
+  color: var(--ink);
+}
+.upnext__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--ink);
+}
+.upnext__why {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.upnext__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+}
+.upnext__btn {
+  height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.upnext__btn:hover {
+  border-color: var(--ink-soft);
+}
+.upnext__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.upnext__btn--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.upnext__btn--primary:hover {
+  border-color: var(--accent-deep);
+  background: var(--accent-deep);
+}
+.upnext__btn--dark {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+.upnext__btn:focus-visible,
+.upnext__more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.upnext__note {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+.upnext__note--error {
+  color: #c0492b;
+}
+:root[data-theme="dark"] .upnext__note--error {
+  color: #ee8a6c;
+}
+.upnext__rest {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 10px 0 0 20px;
+  border-top: 1px solid var(--line);
+}
+.upnext__rest-item {
+  padding-left: 4px;
+  font-size: 14px;
+  color: var(--ink-faint);
+}
+.upnext__rest-title {
+  display: block;
+  color: var(--ink);
+}
+.upnext__rest-why {
+  display: block;
+  font-size: 12.5px;
+}
+
+/* With the Up next card above it the timer column gets tighter spacing. */
+.app__focus--today {
+  gap: 20px;
+  padding-top: 72px; /* clear of the wordmark and gear, which sit at the top */
+  padding-bottom: 16px;
+}
+
+/* ---- Ask bar + panel ---- */
+.ask {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  width: 100%;
+  max-width: 440px;
+  margin-top: auto;
+  padding: 18px 0 2px;
+  /* Content scrolling under the bar fades out instead of showing through. */
+  background: linear-gradient(to bottom, transparent, var(--bg) 16px);
+}
+.ask__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--paper) 55%, var(--bg));
+}
+.ask--open .ask__bar {
+  border-color: var(--line-strong);
+  background: var(--paper);
+}
+.ask__bar:focus-within {
+  border-color: var(--accent);
+}
+.ask__input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  color: var(--ink);
+}
+.ask__input::placeholder {
+  color: var(--ink-faint);
+}
+.ask__send {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--paper);
+  cursor: pointer;
+}
+.ask__send:disabled {
+  opacity: 0.5;
+}
+.ask__send:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ask__panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  max-height: min(62vh, 560px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  animation: ask-rise 0.18s ease-out;
+}
+@keyframes ask-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask__panel {
+    animation: none;
+  }
+}
+.ask__head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 14px 44px 10px 18px;
+  position: relative;
+}
+.ask__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+}
+.ask__meta {
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+.ask__close {
+  position: absolute;
+  top: 10px;
+  right: 8px;
+}
+.ask__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 18px 12px;
+  overflow-y: auto;
+}
+.ask__turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ask__q {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 9px 13px;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.ask__thinking,
+.ask__error {
+  font-size: 13px;
+  color: var(--ink-faint);
+}
+.ask__error {
+  color: #c0492b;
+}
+:root[data-theme="dark"] .ask__error {
+  color: #ee8a6c;
+}
+.ask__card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+}
+.ask__card-title {
+  font-family: var(--font-display);
+  font-size: 19px;
+  line-height: 1.25;
+}
+.ask__card-title--small {
+  font-size: 16px;
+}
+.ask__card-body {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+}
+.ask__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.ask__step-min {
+  color: var(--ink-faint);
+}
+.ask__steps--edit {
+  gap: 8px;
+}
+.ask__step-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.ask__under {
+  font-size: 12.5px;
+  color: var(--ink-faint);
+}
+.ask__done {
+  margin: 0;
+  font-size: 13px;
+  color: var(--sage);
+  font-weight: 600;
+}
+.ask__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+.ask__note svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--sage);
+}
+.ask__nokey {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}
+.ask__link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--accent-deep);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.ask__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--line);
+}
+.ask__chip {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--paper);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ask__chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-deep);
+}
+.ask__chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ask__chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- Settings → Today view ---- */
+.today-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 8px;
+}
+.today-settings__group {
+  padding-top: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.today-settings__key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.today-settings__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.today-settings__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.today-settings__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.today-settings__ok {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sage);
+}
+.today-settings__client {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.today-settings__msg {
+  width: 100%;
+}
+.today-settings__value {
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}
+.today-settings__order {
+  margin: 0;
+}
+/* Short windows (the default is 600px tall): the bar would cover the timer's Start
+   button, so it sits at the end of the column instead of sticking to the bottom. */
+@media (max-height: 760px) {
+  .ask {
+    position: relative;
+    background: none;
+  }
+}

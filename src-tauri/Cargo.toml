@@ -35,6 +35,9 @@ tauri-plugin-process = "2"
 # and the whole-workday window in the user's chosen time zone.
 uuid = { version = "1", features = ["v4"] }
 url = "2"
+# Today view: PKCE (S256) for the Google Calendar loopback sign-in.
+sha2 = "0.10"
+base64 = "0.22"
 
 # Focus guard (macOS only): frontmost-app sampling, re-activating the on-task app, and
 # raising the nudge window above the menu bar. Versions match what tauri already pulls in.

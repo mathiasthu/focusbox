@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-today-close-task"
+description = "Enables the today_close_task command without any pre-configured scope."
+commands.allow = ["today_close_task"]
+
+[[permission]]
+identifier = "deny-today-close-task"
+description = "Denies the today_close_task command without any pre-configured scope."
+commands.deny = ["today_close_task"]

@@ -28,6 +28,17 @@ const COMMANDS: &[&str] = &[
     "todoist_clear_token",
     "park",
     "get_toast_state",
+    "today_status",
+    "today_tasks",
+    "today_close_task",
+    "today_add_subtasks",
+    "claude_set_key",
+    "claude_clear_key",
+    "claude_complete",
+    "google_set_client",
+    "google_connect",
+    "google_disconnect",
+    "google_events",
 ];
 
 fn main() {

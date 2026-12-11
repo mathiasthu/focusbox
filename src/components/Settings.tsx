@@ -8,6 +8,8 @@ import { isAutostartAvailable } from "../lib/autostart";
 import { playChime, SOUNDS, type SoundId } from "../lib/chime";
 import AccountSync from "./AccountSync";
 import FocusGuardSettings from "./FocusGuardSettings";
+import TodaySettings from "./TodaySettings";
+import type { ComponentProps } from "react";
 import type { GuardPrefs } from "../lib/focusGuard";
 import type { GuardExtras } from "./FocusGuardSettings";
 import type { SyncController } from "../hooks/useSync";
@@ -87,6 +89,8 @@ interface Props {
   guardExtras: GuardExtras;
   sync: SyncController;
   demo: boolean;
+  /** "Today view" section (desktop only; null hides it, e.g. in the web app). */
+  today: ComponentProps<typeof TodaySettings> | null;
 }
 
 export default function Settings({
@@ -120,6 +124,7 @@ export default function Settings({
   guardExtras,
   sync,
   demo,
+  today,
 }: Props) {
   useEffect(() => {
     if (!open) return;
@@ -252,6 +257,13 @@ export default function Settings({
               </button>
             </div>
           </div>
+        )}
+
+        {today && !demo && (
+          <>
+            <h3 className="settings__group">Today view</h3>
+            <TodaySettings {...today} />
+          </>
         )}
 
         <h3 className="settings__group">Timer</h3>

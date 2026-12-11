@@ -2,7 +2,11 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "reac
 
 /** What App can do to the timer from outside: exactly what the Start button does. */
 export interface TimerHandle {
-  start: () => void;
+  /** Start from idle; returns false when the timer was already running or finished. */
+  start: () => boolean;
+  /** Set the timer to `minutes` and start it (Today view: Start on a task). Only from
+   * idle, like start(); returns false when the timer is already running or finished. */
+  startFor: (minutes: number) => boolean;
 }
 
 const PRESETS = [
@@ -153,11 +157,29 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
     setRunning(false); // remainingMs already holds the current value
   }
   // Only from idle, like the Start button (which only shows when not running/finished).
-  const startRef = useRef(start);
+  const startRef = useRef<() => boolean>(() => false);
   startRef.current = () => {
-    if (!running && !finished) start();
+    if (running || finished || remainingMs <= 0) return false;
+    start();
+    return true;
   };
-  useImperativeHandle(controlRef, () => ({ start: () => startRef.current() }), []);
+  const startForRef = useRef<(minutes: number) => boolean>(() => false);
+  startForRef.current = (minutes: number) => {
+    if (running || finished) return false;
+    const sec = Math.round(Math.min(999, Math.max(1, minutes)) * 60);
+    setDurationSec(sec);
+    setRemainingMs(sec * 1000);
+    endRef.current = Date.now() + sec * 1000;
+    firedRef.current = false;
+    setFinished(false);
+    setRunning(true);
+    return true;
+  };
+  useImperativeHandle(
+    controlRef,
+    () => ({ start: () => startRef.current(), startFor: (m: number) => startForRef.current(m) }),
+    [],
+  );
   function reset() {
     const wasFinished = finished;
     setRunning(false);

@@ -1,0 +1,97 @@
+// Canned data for the local "mock" preview build only (vite build --mode mock), so the
+// Today view can be checked headless in a browser without Todoist, Claude or Google.
+// Never part of a real build: todayBridge.ts imports this only when MODE === "mock".
+// Sentinel for the dist check: FOCUSBOX_TODAY_MOCK_BUILD
+import type { TodayBridge, TodayStatus } from "./todayBridge";
+import type { TodayTask } from "./todayRank";
+import type { CalEvent } from "./todayCalendar";
+
+const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
+const noGoogle = params.get("google") === "0";
+
+function day(offset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+let tasks: TodayTask[] = [
+  { id: "m1", content: "Send the slides to Sam", project: "Home", priority: 3, due: day(-1), deadline: null, labels: [], minutes: 5, parentId: null },
+  { id: "m2", content: "Write the pricing page copy", project: "Luxvps", priority: 3, due: day(0), deadline: null, labels: [], minutes: 45, parentId: null },
+  { id: "m3", content: "Find out which laptop to buy", project: "Home", priority: 2, due: null, deadline: null, labels: [], minutes: null, parentId: null },
+  { id: "m4", content: "Record the onboarding video", project: "Momentum Minds", priority: 2, due: day(2), deadline: null, labels: [], minutes: 60, parentId: null },
+  { id: "m5", content: "Pay the server invoice", project: "Admin", priority: 2, due: day(1), deadline: null, labels: [], minutes: 10, parentId: null },
+  { id: "m6", content: "Clean up the downloads folder", project: "Inbox", priority: 1, due: null, deadline: null, labels: [], minutes: 15, parentId: null },
+  { id: "m7", content: "An idea for later", project: "Ideas", priority: 4, due: null, deadline: null, labels: [], minutes: null, parentId: null },
+];
+
+function at(h: number, m = 0): string {
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  return d.toISOString();
+}
+
+// Built on each call, so a day rollover gets the new day's events (like Google would).
+const events = (): CalEvent[] => [
+  { id: "e1", title: "Plan the day", start: at(8, 30), end: at(9, 0), allDay: false, calendar: 1 },
+  { id: "e2", title: "Deep work", start: at(9, 0), end: at(10, 30), allDay: false, calendar: 0 },
+  { id: "e3", title: "Breakfast", start: at(10, 30), end: at(11, 30), allDay: false, calendar: 2 },
+  { id: "e4", title: "Focus block", start: at(12, 0), end: at(18, 0), allDay: false, calendar: 0 },
+  { id: "e5", title: "Dentist", start: at(14, 0), end: at(15, 0), allDay: false, calendar: 1 },
+  { id: "e6", title: "Dinner", start: at(18, 0), end: at(19, 0), allDay: false, calendar: 2 },
+  { id: "e7", title: "Focus block", start: at(19, 0), end: at(20, 0), allDay: false, calendar: 0 },
+  { id: "e8", title: "Free", start: at(20, 0), end: at(22, 0), allDay: false, busy: false, calendar: 3 },
+];
+
+const status: TodayStatus = { todoist: true, claude: true, google: noGoogle ? "client" : "connected", googleBuiltinClient: true };
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export const mockBridge: TodayBridge = {
+  status: async () => ({ ...status }),
+  tasks: async () => tasks.map((t) => ({ ...t })),
+  closeTask: async (id) => {
+    tasks = tasks.filter((t) => t.id !== id);
+  },
+  addSubtasks: async (_p, items) => items.length,
+  claude: async (_model, system) => {
+    await wait(300);
+    if (system.startsWith("You pick")) {
+      return {
+        stopReason: "end_turn",
+        text: JSON.stringify({
+          top: [
+            { id: "m1", title: "Send the slides to Sam", reason: "Sam is waiting on it · 1 day overdue · 5 min" },
+            { id: "m5", title: "Pay the server invoice", reason: "Money due tomorrow · 10 min" },
+            { id: "m2", title: "Write the pricing page copy", reason: "Makes money (Luxvps) · due today" },
+            { id: "m4", title: "Record the onboarding video", reason: "Makes money (Momentum Minds) · P2" },
+            { id: "m3", title: "List the 3 specs that matter most", reason: "Vague task, so start with one step" },
+          ],
+        }),
+      };
+    }
+    return {
+      stopReason: "end_turn",
+      text: JSON.stringify({
+        kind: "steps",
+        title: "Find out which laptop to buy",
+        body: "",
+        taskId: "m3",
+        minutes: 0,
+        steps: [
+          { text: "List the 3 specs that matter (battery, weight, price)", minutes: 10 },
+          { text: "Compare 3 models on those specs", minutes: 30 },
+          { text: "Order the winner", minutes: 10 },
+        ],
+      }),
+    };
+  },
+  events: async () => (noGoogle ? Promise.reject("not_connected") : events()),
+  todoistSetToken: async () => "ok",
+  todoistClearToken: async () => {},
+  claudeSetKey: async () => "ok",
+  claudeClearKey: async () => {},
+  googleSetClient: async () => {},
+  googleConnect: async () => "ok",
+  googleDisconnect: async () => {},
+};

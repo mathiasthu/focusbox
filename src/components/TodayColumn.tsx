@@ -1,0 +1,194 @@
+import { useEffect, useRef, type ReactNode } from "react";
+import type { TodayState } from "../hooks/useToday";
+import {
+  DAY_PX,
+  allDayEvents,
+  dayHeading,
+  hourLabels,
+  layoutEvents,
+  nowLine,
+  upNextBlock,
+  labelSlotMinutes,
+  clockLabel,
+} from "../lib/todayCalendar";
+import type { LeftTab } from "../lib/todaySettings";
+import type { RankedTask } from "../lib/todayRank";
+
+interface Props {
+  today: TodayState;
+  /** The habit tracker is on too: show the Today | Habits switch. */
+  habitsOn: boolean;
+  tab: LeftTab;
+  onTab: (t: LeftTab) => void;
+  /** The current habits column, unchanged. */
+  habits: ReactNode;
+  upNext: RankedTask | null;
+  onConnectCalendar: () => void;
+  connecting: boolean;
+}
+
+// Left column of the Today view (wide windows only, like the habits column it shares a
+// slot with): a day calendar from 8 AM to 10 PM with today's Google Calendar events, the
+// "now" line and the Up next task as a clay block. Nothing here writes to the calendar.
+export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNext, onConnectCalendar, connecting }: Props) {
+  const showToday = !habitsOn || tab === "today";
+  return (
+    <div className="today-col">
+      <div className="today-col__head">
+        {habitsOn ? (
+          <div className="today-tabs" role="tablist" aria-label="Left column">
+            {(["today", "habits"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                id={`today-tab-${t}`}
+                aria-selected={tab === t}
+                aria-controls="today-col-panel"
+                className={`today-tabs__opt${tab === t ? " today-tabs__opt--active" : ""}`}
+                onClick={() => onTab(t)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    const next = t === "today" ? "habits" : "today";
+                    onTab(next);
+                    document.getElementById(`today-tab-${next}`)?.focus();
+                  }
+                }}
+                tabIndex={tab === t ? 0 : -1}
+              >
+                {t === "today" ? "Today" : "Habits"}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <h2 className="today-col__title">Today</h2>
+        )}
+        <span className="today-col__date">{dayHeading(today.now)}</span>
+      </div>
+      <div
+        id="today-col-panel"
+        className="today-col__body"
+        role={habitsOn ? "tabpanel" : undefined}
+        aria-labelledby={habitsOn ? `today-tab-${tab}` : undefined}
+      >
+        {showToday ? (
+          <DayCalendar today={today} upNext={upNext} onConnect={onConnectCalendar} connecting={connecting} />
+        ) : (
+          habits
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DayCalendar({
+  today,
+  upNext,
+  onConnect,
+  connecting,
+}: {
+  today: TodayState;
+  upNext: RankedTask | null;
+  onConnect: () => void;
+  connecting: boolean;
+}) {
+  const nowRef = useRef<HTMLDivElement | null>(null);
+  const scrolled = useRef(false);
+  const connected = today.status?.google === "connected";
+
+  // Bring the now line into view once, when the calendar first shows.
+  useEffect(() => {
+    if (!connected || scrolled.current || !nowRef.current) return;
+    scrolled.current = true;
+    nowRef.current.scrollIntoView({ block: "center" });
+  }, [connected, today.events]);
+
+  if (!today.status) return null;
+
+  if (!connected) {
+    const reconnect = today.eventsError === "reconnect";
+    return (
+      <div className="today-cal__empty">
+        <p className="today-cal__empty-text">
+          {reconnect
+            ? "Google asked Focusbox to connect again."
+            : "See today's events here, next to what's up next."}
+        </p>
+        <button type="button" className="btn btn--primary today-cal__connect" onClick={onConnect}>
+          {reconnect ? "Reconnect Google Calendar" : "Connect Google Calendar"}
+        </button>
+        {connecting && (
+          <span className="setting__hint" role="status">
+            Finish signing in in your browser. Closed it? Tap the button again.
+          </span>
+        )}
+        <span className="setting__hint">Read-only. Focusbox never changes your calendar.</span>
+      </div>
+    );
+  }
+
+  const events = today.events ?? [];
+  const placed = layoutEvents(events, today.now);
+  const allDay = allDayEvents(events);
+  const now = nowLine(today.now);
+  const block = upNext
+    ? upNextBlock(today.now, upNext.task.minutes, events, labelSlotMinutes(upNext.title))
+    : null;
+
+  return (
+    <div className="today-cal">
+      {allDay.length > 0 && (
+        <ul className="today-cal__allday" aria-label="All day">
+          {allDay.map((e) => (
+            <li key={e.id} className={`today-cal__chip today-tint-${e.calendar % 4}`}>
+              {e.title}
+            </li>
+          ))}
+        </ul>
+      )}
+      {today.eventsError && <p className="today-cal__error">Couldn't load events. Showing the last ones.</p>}
+      <div className="today-cal__grid" style={{ height: DAY_PX }}>
+        {hourLabels().map((h) => (
+          <div key={h.label} className="today-cal__hour" style={{ top: h.top }} aria-hidden="true">
+            <span className="today-cal__hour-label">{h.label}</span>
+          </div>
+        ))}
+        <ul className="today-cal__events" aria-label="Today's events">
+          {placed.map((p) => (
+            <li
+              key={p.id + p.top}
+              className={`today-cal__event today-tint-${p.tint}${p.height < 30 ? " today-cal__event--short" : ""}`}
+              style={{
+                top: p.top,
+                height: p.height - 2,
+                left: `calc(${(p.col / p.cols) * 100}% + 4px)`,
+                width: `calc(${100 / p.cols}% - 8px)`,
+              }}
+              title={`${p.title} · ${p.time}`}
+            >
+              <span className="today-cal__event-title">{p.title}</span>
+              {p.height >= 40 && <span className="today-cal__event-time">{p.time}</span>}
+            </li>
+          ))}
+        </ul>
+        {block && upNext && (
+          <div
+            className="today-cal__upnext"
+            style={{ top: block.top, minHeight: block.height - 2 }}
+            title={`Up next at ${clockLabel(block.start)}: ${upNext.title}`}
+          >
+            <span className="visually-hidden">Up next at </span>
+            <span aria-hidden="true">▶ </span>
+            {clockLabel(block.start)} · {upNext.title}
+          </div>
+        )}
+        {now !== null && (
+          <div ref={nowRef} className="today-cal__now" style={{ top: now }}>
+            <span className="today-cal__now-label">{clockLabel(today.now)}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

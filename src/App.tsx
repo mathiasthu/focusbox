@@ -19,6 +19,25 @@ import HabitTracker from "./components/HabitTracker";
 import HabitsPill from "./components/HabitsPill";
 import UndoToast from "./components/UndoToast";
 import { useHabitDelete } from "./hooks/useHabitDelete";
+import TodayColumn from "./components/TodayColumn";
+import UpNextCard from "./components/UpNextCard";
+import AskBar from "./components/AskBar";
+import { useToday } from "./hooks/useToday";
+import { getBridge } from "./lib/todayBridge";
+import {
+  getLeftTab,
+  getPlacement,
+  getTodayEnabled,
+  getTodayModel,
+  storeLeftTab,
+  storePlacement,
+  storeTodayEnabled,
+  storeTodayModel,
+  todayAvailable,
+  type LeftTab,
+  type Placement,
+  type TodayModel,
+} from "./lib/todaySettings";
 import MobileNotesChecklist from "./components/MobileNotesChecklist";
 import Notes, { LINE_DRAG_MIME } from "./components/Notes";
 import FocusCard from "./components/FocusCard";
@@ -120,6 +139,14 @@ export default function App() {
   const [habitsEnabled, setHabitsEnabled] = useState<boolean>(getHabitsEnabled);
   const [habits, setHabits] = useState<Habit[]>([]);
   const [today, setToday] = useState(() => dayKey(new Date()));
+  // Today view (desktop only, default Off). Device-local like the habits switch, never
+  // synced. Secrets stay in the Keychain behind today.rs; see lib/todaySettings.ts.
+  const [todayEnabled, setTodayEnabled] = useState<boolean>(getTodayEnabled);
+  const [todayModel, setTodayModel] = useState<TodayModel>(getTodayModel);
+  const [placement, setPlacement] = useState<Placement>(getPlacement);
+  const [leftTab, setLeftTab] = useState<LeftTab>(getLeftTab);
+  const [calConnecting, setCalConnecting] = useState(false);
+  const calConnectSeq = useRef(0);
   const [menubarTimer, setMenubarTimer] = useState<boolean>(getMenubarTimer);
   const [chime, setChime] = useState<boolean>(getChime);
   const [chimeSound, setChimeSound] = useState<SoundId>(getChimeSound);
@@ -258,6 +285,20 @@ export default function App() {
   useEffect(() => {
     storeShowTasks(showTasks);
   }, [showTasks]);
+
+  // Persist the Today view preferences (device-local).
+  useEffect(() => {
+    storeTodayEnabled(todayEnabled);
+  }, [todayEnabled]);
+  useEffect(() => {
+    storeTodayModel(todayModel);
+  }, [todayModel]);
+  useEffect(() => {
+    storePlacement(placement);
+  }, [placement]);
+  useEffect(() => {
+    storeLeftTab(leftTab);
+  }, [leftTab]);
 
   // Persist the "habit tracker" preference.
   useEffect(() => {
@@ -574,6 +615,8 @@ export default function App() {
   // Any user Reset clears the focus task (highlight + card). Done strikethrough
   // stays in the note — clearFocused only drops the attribute.
   function handleTimerReset() {
+    // A reset ends the Today view's "On the timer" state too.
+    todayView.setActiveId(null);
     if (!focusTask) return;
     (document.activeElement as HTMLElement | null)?.blur();
     updateNotes(clearFocused(notesDoc));
@@ -603,6 +646,39 @@ export default function App() {
   // Undoable habit delete: the tombstone is only written once the 5s Undo window passes
   // (or the page hides), because a tombstone is final in sync. See useHabitDelete.
   const habitDelete = useHabitDelete(habits, updateHabits, () => void flushHabits());
+
+  // Today view. With the switch Off (the default) `todayOn` is false and useToday does
+  // nothing: no Keychain read, no network call, no timer, and none of its UI renders.
+  const todayOn = todayEnabled && todayAvailable && !mobileWeb && !demo;
+  const todayView = useToday(todayOn, todayModel);
+
+  /** Start on a task (Up next, or an Ask answer): set the timer to its length if it has one. */
+  function startTodayTask(minutes: number | null, taskId: string) {
+    const t = timerRef.current;
+    if (!t) return;
+    const started = minutes && minutes > 0 ? t.startFor(minutes) : t.start();
+    if (started && taskId) todayView.setActiveId(taskId);
+  }
+
+  async function connectCalendar() {
+    if (todayView.status?.google === "none") {
+      setSettingsOpen(true);
+      return;
+    }
+    const my = ++calConnectSeq.current;
+    setCalConnecting(true);
+    try {
+      const b = await getBridge();
+      const r = await b.googleConnect();
+      if (my !== calConnectSeq.current || r === "cancelled") return;
+      if (r === "no_client") setSettingsOpen(true);
+      if (r === "ok") await todayView.refreshGoogle();
+    } catch {
+      /* the column keeps its Connect button */
+    } finally {
+      if (my === calConnectSeq.current) setCalConnecting(false);
+    }
+  }
   function changeShowTasks(visible: boolean) {
     setShowTasks(visible);
     sync.notifySettingsChanged(Date.now());
@@ -636,6 +712,7 @@ export default function App() {
 
   // Countdown hit zero: ring, if the user turned the sound on.
   function handleTimerFinish() {
+    todayView.setActiveId(null);
     if (chime) playChime(chimeSound);
   }
 
@@ -660,24 +737,43 @@ export default function App() {
   // The habits column: desktop/wide-browser layout only (CSS hides it below 1100px),
   // never on the phone view and never in the demo.
   const showHabits = habitsEnabled && !mobileWeb && !demo;
+  // The left column holds the habits, or (Today view on) the Today | Habits switch.
+  const showLeft = showHabits || todayOn;
+  const habitTracker = (
+    <HabitTracker
+      habits={habits}
+      onChange={updateHabits}
+      today={today}
+      pendingIds={habitDelete.pendingIds}
+      onRequestDelete={habitDelete.requestDelete}
+    />
+  );
 
   return (
     <div
       className={
-        mobileWeb ? "mobile-notes-app" : `app${showHabits ? " app--habits" : ""}`
+        mobileWeb ? "mobile-notes-app" : `app${showLeft ? " app--habits" : ""}`
       }
     >
-      {showHabits && (
-        <section className="app__habits" aria-label="Habits">
-          <HabitTracker
-            habits={habits}
-            onChange={updateHabits}
-            today={today}
-            pendingIds={habitDelete.pendingIds}
-            onRequestDelete={habitDelete.requestDelete}
-          />
-        </section>
-      )}
+      {showLeft &&
+        (todayOn ? (
+          <section className="app__habits app__today" aria-label="Today">
+            <TodayColumn
+              today={todayView}
+              habitsOn={showHabits}
+              tab={leftTab}
+              onTab={setLeftTab}
+              habits={habitTracker}
+              upNext={todayView.ranked?.[0] ?? null}
+              onConnectCalendar={() => void connectCalendar()}
+              connecting={calConnecting}
+            />
+          </section>
+        ) : (
+          <section className="app__habits" aria-label="Habits">
+            {habitTracker}
+          </section>
+        ))}
       {mobileWeb ? (
         <MobileNotesChecklist
           doc={notesDoc}
@@ -686,7 +782,7 @@ export default function App() {
         />
       ) : (
       <>
-      <aside className="app__focus">
+      <aside className={`app__focus${todayOn ? " app__focus--today" : ""}`}>
         <svg className="wordmark" viewBox="35 44 452 60" role="img" aria-label="Focusbox" fill="none">
           <title>Focusbox</title>
           <g transform="translate(16,20) scale(1.1)">
@@ -713,6 +809,13 @@ export default function App() {
             onChange={updateHabits}
             today={today}
             pendingIds={habitDelete.pendingIds}
+          />
+        )}
+        {todayOn && (
+          <UpNextCard
+            today={todayView}
+            onStart={startTodayTask}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
         <Timer
@@ -745,8 +848,17 @@ export default function App() {
             )}
           </div>
         )}
-        {showTasks && <TaskList tasks={visibleTasks(tasks)} onChange={updateTasks} />}
+        {/* With the Today view on, Todoist is the task source, so Focusbox's own list hides. */}
+        {showTasks && !todayOn && <TaskList tasks={visibleTasks(tasks)} onChange={updateTasks} />}
         {isSpotifyAvailable && playerVisible && <SpotifyPlayer />}
+        {todayOn && (
+          <AskBar
+            today={todayView}
+            model={todayModel}
+            onStart={startTodayTask}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        )}
       </aside>
       <main className="app__notes">
         <Notes
@@ -803,6 +915,24 @@ export default function App() {
         }}
         sync={sync}
         demo={demo}
+        today={
+          todayAvailable && !mobileWeb
+            ? {
+                enabled: todayEnabled,
+                onEnabledChange: setTodayEnabled,
+                model: todayModel,
+                onModelChange: setTodayModel,
+                placement,
+                onPlacementChange: setPlacement,
+                onConnectionsChanged: (kind) => {
+                  if (!todayOn) return;
+                  // A Google change only needs the calendar; a Todoist or Claude key
+                  // change is the one case besides open/Done/Skip that re-ranks.
+                  void (kind === "google" ? todayView.refreshGoogle() : todayView.refresh());
+                },
+              }
+            : null
+        }
       />
 
       {guardStatsOpen && <GuardStats onClose={() => setGuardStatsOpen(false)} />}
@@ -834,13 +964,22 @@ export default function App() {
         />
       )}
 
-      {habitDelete.pending && (
+      {habitDelete.pending ? (
         <UndoToast
           message="Habit deleted"
           actionLabel="Undo"
           onAction={habitDelete.undo}
           lifted={!!update && !updateDismissed}
         />
+      ) : (
+        todayOn && todayView.pendingDone && (
+          <UndoToast
+            message="Task done"
+            actionLabel="Undo"
+            onAction={todayView.undoDone}
+            lifted={!!update && !updateDismissed}
+          />
+        )
       )}
 
       {update && !updateDismissed && (

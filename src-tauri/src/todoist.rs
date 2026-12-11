@@ -306,7 +306,7 @@ impl Todoist {
         }
     }
 
-    async fn token_async(self: &Arc<Self>) -> Option<String> {
+    pub(crate) async fn token_async(self: &Arc<Self>) -> Option<String> {
         if let Some(t) = self.cached_token() {
             return t;
         }
