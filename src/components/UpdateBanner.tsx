@@ -3,33 +3,29 @@ interface Props {
   busy: boolean;
   error: boolean;
   onRestart: () => void;
-  onDismiss: () => void;
+  onLater: () => void;
 }
 
-// Unobtrusive bottom-centre toast offering the "restart to update" prompt.
-export default function UpdateBanner({ version, busy, error, onRestart, onDismiss }: Props) {
+// Small bottom-centre popup once an update has been downloaded. It never restarts on its
+// own; "Later" hides it until the next update check (or until the app quits).
+export default function UpdateBanner({ version, busy, error, onRestart, onLater }: Props) {
   return (
     <div className="update-toast" role="status">
       <span className="update-toast__text">
         {error ? (
-          "Update failed — try again"
+          "The update didn't install. Try again later."
         ) : (
           <>
-            Update ready <strong>v{version}</strong>
+            Focusbox <strong>{version}</strong> is ready
           </>
         )}
       </span>
       <button className="update-toast__btn" onClick={onRestart} disabled={busy}>
-        {busy ? "Updating…" : "Restart to update"}
+        {busy ? "Restarting…" : "Restart now"}
       </button>
       {!busy && (
-        <button
-          className="update-toast__close"
-          aria-label="Dismiss update"
-          title="Dismiss"
-          onClick={onDismiss}
-        >
-          ×
+        <button className="update-toast__later" onClick={onLater}>
+          Later
         </button>
       )}
     </div>

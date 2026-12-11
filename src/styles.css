@@ -2142,22 +2142,19 @@ body::after {
   opacity: 0.7;
   cursor: default;
 }
-.update-toast__close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
+.update-toast__later {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 12px;
   border: none;
+  border-radius: 999px;
   background: transparent;
-  color: var(--ink-faint);
-  font-size: 18px;
-  line-height: 1;
-  border-radius: 50%;
+  color: var(--ink-soft);
   cursor: pointer;
   transition: color 0.15s, background 0.15s;
 }
-.update-toast__close:hover {
+.update-toast__later:hover {
   color: var(--ink);
   background: var(--bg-2);
 }

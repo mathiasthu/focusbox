@@ -46,7 +46,8 @@ import SpotifyPlayer from "./components/SpotifyPlayer";
 import UpdateBanner from "./components/UpdateBanner";
 import NewTaskGuard from "./components/NewTaskGuard";
 import GuardStats from "./components/GuardStats";
-import { checkForUpdate, installUpdateAndRestart, type UpdateInfo } from "./lib/updater";
+import { checkAndDownload, restartToApply } from "./lib/updater";
+import { checkReason, showUpdatePopup, TICK_MS, type ReadyUpdate } from "./lib/updateSchedule";
 import { isTauri, loadState, saveState, type NotesDoc } from "./lib/store";
 import { getFocusedTask, clearFocused, markFocusedDone, clearDone } from "./lib/focusedLine";
 import type { SyncedTask } from "./lib/syncTypes";
@@ -155,10 +156,11 @@ export default function App() {
   const [autostart, setAutostart] = useState(false);
   // Latest tray display string, derived from Timer's onTick — null means "icon only".
   const [trayText, setTrayText] = useState<string | null>(null);
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  // A downloaded update waiting for "Restart now", and the check at which "Later" was tapped.
+  const [updateReady, setUpdateReady] = useState<ReadyUpdate | null>(null);
+  const [updateLaterAt, setUpdateLaterAt] = useState<number | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateError, setUpdateError] = useState(false);
-  const [updateDismissed, setUpdateDismissed] = useState(false);
   const editorRef = useRef<Editor | null>(null);
   const [lineDragging, setLineDragging] = useState(false);
   const focusTask = getFocusedTask(notesDoc);
@@ -249,12 +251,34 @@ export default function App() {
     };
   }, []);
 
-  // Check for an app update once on launch (desktop only; no-ops in the browser).
+  // App updates (desktop only; no-ops in the browser): check on launch, every 4 hours and
+  // after the machine wakes from sleep, downloading quietly (updateSchedule.ts, updater.ts).
+  // A one-minute tick drives it: a tick that comes far too late means the machine slept.
   useEffect(() => {
     if (demo) return;
-    checkForUpdate().then((info) => {
-      if (info) setUpdate(info);
-    });
+    let live = true;
+    let lastCheck: number | null = null;
+    let lastTick: number | null = null;
+    let found = 0;
+    const tick = () => {
+      const now = Date.now();
+      const reason = checkReason(now, lastCheck, lastTick);
+      lastTick = now;
+      if (!reason) return;
+      lastCheck = now;
+      void checkAndDownload().then((info) => {
+        if (!live || !info) return;
+        found += 1;
+        setUpdateReady({ version: info.version, foundAtCheck: found });
+        setUpdateError(false);
+      });
+    };
+    tick();
+    const t = window.setInterval(tick, TICK_MS);
+    return () => {
+      live = false;
+      window.clearInterval(t);
+    };
   }, [demo]);
 
   // Apply + persist the theme whenever it changes, and follow the OS when on
@@ -370,6 +394,17 @@ export default function App() {
   // side starts from "off" on every launch and only learns the real state from here.
   const focusText = focusTask?.text ?? null;
   const focusDone = focusTask?.done ?? false;
+  // "Focusbox <version> is ready": never while a timer is running or paused (it waits for
+  // the timer to end), and not again after "Later" until the next check finds it.
+  const updatePopup = showUpdatePopup(updateReady, updateLaterAt, timerStatus);
+  // Local update test builds only (VITE_UPDATER_SELFTEST=1, see scripts/updater-test/):
+  // press "Restart now" by itself so a real update-and-relaunch can be checked end to end.
+  // Vite turns the condition into a constant, so normal builds drop this entirely.
+  useEffect(() => {
+    if (import.meta.env.VITE_UPDATER_SELFTEST !== "1" || !updatePopup) return;
+    const t = window.setTimeout(() => void restartToUpdate(), 3000);
+    return () => window.clearTimeout(t);
+  }, [updatePopup]); // eslint-disable-line react-hooks/exhaustive-deps
   const guardTimer = timerStateFromStatus(timerStatus);
 
   // ---- "Start the timer for this task?" (main window only, never a popup) ----
@@ -712,13 +747,13 @@ export default function App() {
     if (chime) playChime(chimeSound);
   }
 
-  // Download + install the update, then relaunch. On Windows the installer closes the
-  // app to apply, so only run this once the user has chosen to restart.
+  // Install the downloaded update and start the new version, only on "Restart now". On
+  // Windows the installer closes the app, installs and starts the new version itself.
   async function restartToUpdate() {
     setUpdateBusy(true);
     setUpdateError(false);
     try {
-      await installUpdateAndRestart();
+      await restartToApply();
     } catch (e) {
       console.error("Focusbox: update install failed.", e);
       setUpdateBusy(false);
@@ -965,7 +1000,7 @@ export default function App() {
           message="Habit deleted"
           actionLabel="Undo"
           onAction={habitDelete.undo}
-          lifted={!!update && !updateDismissed}
+          lifted={updatePopup}
         />
       ) : (
         todayOn && todayView.pendingDone && (
@@ -973,18 +1008,18 @@ export default function App() {
             message="Task done"
             actionLabel="Undo"
             onAction={todayView.undoDone}
-            lifted={!!update && !updateDismissed}
+            lifted={updatePopup}
           />
         )
       )}
 
-      {update && !updateDismissed && (
+      {updatePopup && updateReady && (
         <UpdateBanner
-          version={update.version}
+          version={updateReady.version}
           busy={updateBusy}
           error={updateError}
           onRestart={restartToUpdate}
-          onDismiss={() => setUpdateDismissed(true)}
+          onLater={() => setUpdateLaterAt(updateReady.foundAtCheck)}
         />
       )}
     </div>

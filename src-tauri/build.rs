@@ -38,6 +38,7 @@ const COMMANDS: &[&str] = &[
     "google_connect",
     "google_disconnect",
     "google_events",
+    "app_relaunch",
 ];
 
 // The Google sign-in client ("Desktop app" OAuth client) is compiled in by today.rs with

@@ -48,7 +48,8 @@
     "allow-claude-complete",
     "allow-google-connect",
     "allow-google-disconnect",
-    "allow-google-events"
+    "allow-google-events",
+    "allow-app-relaunch"
   ],
   "windows": ["main"]
 }

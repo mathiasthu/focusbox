@@ -1,5 +1,6 @@
 mod appstore;
 mod focusguard;
+mod relaunch;
 mod spotify;
 mod toast;
 mod today;
@@ -39,7 +40,8 @@ macro_rules! app_commands {
             crate::today::claude_complete,
             crate::today::google_connect,
             crate::today::google_disconnect,
-            crate::today::google_events
+            crate::today::google_events,
+            crate::relaunch::app_relaunch
         ]
     };
 }
@@ -84,6 +86,9 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A relaunch after an update: wait for the old instance to exit first (relaunch.rs).
+    relaunch::wait_for_previous_instance();
+
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
 
@@ -263,6 +268,7 @@ mod acl_tests {
             "google_connect",
             "google_disconnect",
             "google_events",
+            "app_relaunch",
         ] {
             assert!(denied(call(&nudge, cmd)), "nudge must not reach {cmd}");
         }
@@ -302,6 +308,7 @@ mod acl_tests {
             "google_connect",
             "google_disconnect",
             "google_events",
+            "app_relaunch",
         ] {
             assert!(denied(call(&toast, cmd)), "toast must not reach {cmd}");
         }
