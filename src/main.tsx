@@ -14,7 +14,7 @@ applyAccent(getStoredAccent());
 // The focus guard's full-screen nudge is a second window onto the same bundle
 // (src-tauri/src/focusguard.rs opens it at index.html?view=nudge).
 // The park confirmation toast is a third (src-tauri/src/toast.rs, index.html?view=toast).
-const view = "__TAURI_INTERNALS__" in window ? new URLSearchParams(window.location.search).get("view") : null;
+const view = "__TAURI_INTERNALS__" in window || import.meta.env.MODE === "mock" ? new URLSearchParams(window.location.search).get("view") : null;
 const isNudge = view === "nudge";
 const isToast = view === "toast";
 if (isNudge) document.documentElement.classList.add("nudge-root");

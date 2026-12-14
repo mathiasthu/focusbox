@@ -5,6 +5,7 @@
 import type { GoogleState, TodayBridge, TodayStatus } from "./todayBridge";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
+import type { NudgePayload } from "./focusGuard";
 
 const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
 // ?google=0 (not connected), ?google=reconnect, ?google=unavailable (no client in the build).
@@ -133,3 +134,39 @@ export const mockBridge: TodayBridge = {
     status.googleEmail = null;
   },
 };
+
+// Canned payloads for the nudge window's start views: /?view=nudge&nudge=pick|start|resume|snooze3
+export function mockNudgePayload(which: string | null): NudgePayload | null {
+  const base: NudgePayload = {
+    kind: "start",
+    task: "Send the slides to Sam",
+    label: null,
+    appName: null,
+    domain: null,
+    driftCount: 0,
+    reasonRequired: false,
+    minReasonChars: 10,
+    view: "start",
+    rows: [],
+    firstStep: "Open the deck and export it as PDF",
+    snoozeReasonRequired: false,
+  };
+  switch (which) {
+    case "pick":
+      return {
+        ...base,
+        task: "",
+        firstStep: null,
+        view: "pick",
+        rows: ["Send the slides to Sam", "Write the pricing page copy", "Find out which laptop to buy"],
+      };
+    case "start":
+      return base;
+    case "resume":
+      return { ...base, view: "resume" };
+    case "snooze3":
+      return { ...base, snoozeReasonRequired: true };
+    default:
+      return null;
+  }
+}

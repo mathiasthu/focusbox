@@ -14,21 +14,12 @@ import {
   MIN_REASON_CHARS,
   NUDGE_OPACITY_KEY,
   parkResultMessage,
+  type NudgePayload,
 } from "../lib/focusGuard";
+import { nudgeKeysReady } from "../lib/startNudge";
 import { applyTheme, getStoredMode } from "../lib/theme";
 
-interface NudgePayload {
-  kind: "drift" | "preview";
-  task: string;
-  label: string | null;
-  appName: string | null;
-  domain: string | null;
-  driftCount: number;
-  reasonRequired: boolean;
-  minReasonChars: number;
-}
-
-type Mode = "main" | "park" | "switch";
+type Mode = "main" | "park" | "switch" | "snooze" | "stop";
 
 export default function Nudge() {
   const [state, setState] = useState<NudgePayload | null>(null);
@@ -39,6 +30,9 @@ export default function Nudge() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reasonRef = useRef<HTMLTextAreaElement | null>(null);
+  // When the current payload was fetched. The start views ignore keys for the first second
+  // so a key typed in another app cannot press a button here.
+  const shownAt = useRef(0);
 
   // Same theme as the main window: main.tsx already applied the stored mode before the
   // first paint. Keep following it while the nudge is up: macOS switching light/dark
@@ -84,7 +78,14 @@ export default function Nudge() {
 
   const load = useCallback(async () => {
     try {
-      const s = await invoke<NudgePayload | null>("get_nudge_state");
+      shownAt.current = Date.now();
+      // Mock preview build only: canned payloads, never part of a normal dist/.
+      const s =
+        import.meta.env.MODE === "mock"
+          ? await import("../lib/todayMock").then((m) =>
+              m.mockNudgePayload(new URLSearchParams(location.search).get("nudge")),
+            )
+          : await invoke<NudgePayload | null>("get_nudge_state");
       setState(s);
       setMode("main");
       setReason("");
@@ -133,12 +134,38 @@ export default function Nudge() {
   }, [load]);
 
   useEffect(() => {
+    if (state?.kind === "start") {
+      // Nothing focused when a start view appears (also not a button left over from the
+      // previous view); the reason field only in the snooze and stop modes.
+      if (mode === "snooze" || mode === "stop") reasonRef.current?.focus();
+      else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      return;
+    }
     if (mode !== "main" || state?.reasonRequired) reasonRef.current?.focus();
   }, [mode, state]);
+
+  // Start views: swallow every key for the first second, and Escape always.
+  const isStart = state?.kind === "start";
+  useEffect(() => {
+    if (!isStart) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!nudgeKeysReady(shownAt.current, Date.now()) || e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [isStart]);
 
   async function resolve(action: string, extra: { reason?: string; text?: string } = {}) {
     setBusy(true);
     setError(null);
+    if (import.meta.env.MODE === "mock") {
+      console.info("nudge_resolve", action, extra);
+      setBusy(false);
+      return;
+    }
     try {
       const r = await invoke<string>("nudge_resolve", {
         action,
@@ -189,6 +216,108 @@ export default function Nudge() {
               Close preview
             </button>
           </div>
+          {error && <p className="nudge__error">{error}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  if (state.kind === "start") {
+    const min = state.minReasonChars || MIN_REASON_CHARS;
+    const reasonOk = isValidReason(reason);
+    const back = () => {
+      setMode("main");
+      setReason("");
+    };
+    const links = (
+      <div className="nudge__links">
+        <button className="nudge__link" disabled={busy} onClick={() => (state.snoozeReasonRequired ? setMode("snooze") : void resolve("snooze"))}>
+          10 more minutes
+        </button>
+        <span aria-hidden="true">·</span>
+        <button className="nudge__link" disabled={busy} onClick={() => setMode("stop")}>
+          Stop for today
+        </button>
+      </div>
+    );
+    const reasonMode = (label: string, confirm: string, action: string) => (
+      <>
+        <label className="nudge__field">
+          <span>
+            {label} ({min}+ characters)
+          </span>
+          <textarea
+            ref={reasonRef}
+            className="nudge__input"
+            rows={2}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+        <div className="nudge__actions">
+          <button
+            className="nudge__btn nudge__btn--primary"
+            disabled={busy || !reasonOk}
+            onClick={() => void resolve(action, { reason })}
+          >
+            {confirm}
+          </button>
+          <button className="nudge__btn" disabled={busy} onClick={back}>
+            Cancel
+          </button>
+        </div>
+      </>
+    );
+    const pick = state.view === "pick";
+    const resume = state.view === "resume";
+    return (
+      <div className="nudge">
+        <div className="nudge__panel">
+          <p className="nudge__eyebrow nudge__eyebrow--brand">Focusbox</p>
+          {pick ? (
+            <h1 className="nudge__heading">Today's 3</h1>
+          ) : (
+            <>
+              <p className="nudge__heading">{resume ? "Back to it?" : "Start now?"}</p>
+              <h1 className="nudge__task">{state.task || "Your task"}</h1>
+              {state.firstStep && <p className="nudge__sub">First step: {state.firstStep}</p>}
+            </>
+          )}
+          {pick && (
+            <ol className="nudge__rows">
+              {state.rows.map((r, i) => (
+                <li key={i}>{r}</li>
+              ))}
+            </ol>
+          )}
+
+          {mode === "snooze" && reasonMode("Why wait?", "10 more minutes", "snooze")}
+          {mode === "stop" && reasonMode("Why stop for today?", "Stop for today", "stop")}
+          {(mode === "main" || mode === "park" || mode === "switch") && (
+            <>
+              <div className="nudge__actions">
+                {pick ? (
+                  <>
+                    <button className="nudge__btn nudge__btn--primary" disabled={busy} onClick={() => void resolve("confirm")}>
+                      Looks right
+                    </button>
+                    <button className="nudge__btn" disabled={busy} onClick={() => void resolve("open")}>
+                      Open Focusbox
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="nudge__btn nudge__btn--primary"
+                    disabled={busy}
+                    onClick={() => void resolve(resume ? "resume" : "start")}
+                  >
+                    {resume ? "Resume" : "Start"}
+                  </button>
+                )}
+              </div>
+              {links}
+            </>
+          )}
           {error && <p className="nudge__error">{error}</p>}
         </div>
       </div>
