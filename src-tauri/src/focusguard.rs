@@ -2611,44 +2611,75 @@ fn timeout_action(what: WaitFor, outcome: AnswerTimeout) -> TimeoutAction {
     }
 }
 
+/// How many polls a wait thread may make before it treats the wait as expired whatever the
+/// wall clock says: the longest a wait can last on the wall clock (`ANSWER_TIMEOUT` plus
+/// `SLEPT_AFTER_MS`) in poll intervals. Without it a clock set backwards keeps the wait
+/// `Waiting` for as long as the clock stays behind, and every click answers "still waiting".
+const MAX_ANSWER_POLLS: u64 = (ANSWER_TIMEOUT.as_millis() as u64 + SLEPT_AFTER_MS) / ANSWER_POLL.as_millis() as u64;
+
+/// Verdict from the poll count alone: `Waiting` below `MAX_ANSWER_POLLS`, `Expired` from there.
+fn poll_cap_verdict(polls: u64) -> AnswerTimeout {
+    if polls < MAX_ANSWER_POLLS {
+        AnswerTimeout::Waiting
+    } else {
+        AnswerTimeout::Expired
+    }
+}
+
 /// A thread that ends wait `id` when the main window has not answered in `ANSWER_TIMEOUT`.
 /// It holds no lock while it sleeps, ends early once the wait is answered or replaced, and
 /// measures the time on the wall clock in short naps: `thread::sleep` does not count the
-/// time the Mac spends asleep.
+/// time the Mac spends asleep. The poll count backs the wall clock up (see `MAX_ANSWER_POLLS`).
+/// When the thread cannot be spawned the wait ends at once, as its timeout would, so a wait
+/// never stays open with nobody to end it.
 fn spawn_answer_timeout<R: Runtime>(app: &AppHandle<R>, state: &Arc<GuardState>, id: u64) {
     let (app, state) = (app.clone(), state.clone());
+    let (app2, state2) = (app.clone(), state.clone());
     let started = now_epoch_ms();
-    let _ = std::thread::Builder::new().name("focus-guard-wait".into()).spawn(move || {
+    let spawned = std::thread::Builder::new().name("focus-guard-wait".into()).spawn(move || {
+        let mut polls: u64 = 0;
         let verdict = loop {
             std::thread::sleep(ANSWER_POLL);
+            polls += 1;
             let open = state.inner.lock().map(|i| i.start_wait.as_ref().is_some_and(|w| w.id == id)).unwrap_or(false);
             if !open {
                 return; // answered, replaced or reaped
             }
             match answer_timeout(started, now_epoch_ms()) {
-                AnswerTimeout::Waiting => continue,
+                AnswerTimeout::Waiting => match poll_cap_verdict(polls) {
+                    AnswerTimeout::Waiting => continue,
+                    v => break v,
+                },
                 v => break v,
             }
         };
-        let what = state.inner.lock().ok().and_then(|i| i.start_wait.as_ref().filter(|w| w.id == id).map(|w| w.what));
-        let Some(what) = what else { return };
-        if timeout_action(what, verdict) == TimeoutAction::CancelFresh {
-            if let Ok(mut i) = state.inner.lock() {
-                i.cancel_wait_slept(id);
-            }
-            return;
-        }
-        let answered = state.inner.lock().ok().and_then(|mut i| i.expire_wait(id));
-        let Some(a) = answered else { return };
-        match a.what {
-            WaitFor::Fresh => present_start(&app, &state),
-            WaitFor::Confirm | WaitFor::Start | WaitFor::Resume => {
-                close_nudge_window(&app);
-                show_main(&app);
-                state.log_start("start_closed", &a.task, Some("no_answer"), None, None);
-            }
-        }
+        end_wait(&app, &state, id, verdict);
     });
+    if spawned.is_err() {
+        end_wait(&app2, &state2, id, AnswerTimeout::Expired);
+    }
+}
+
+/// Carry out what a wait does once its deadline has passed (see `timeout_action`).
+fn end_wait<R: Runtime>(app: &AppHandle<R>, state: &Arc<GuardState>, id: u64, verdict: AnswerTimeout) {
+    let what = state.inner.lock().ok().and_then(|i| i.start_wait.as_ref().filter(|w| w.id == id).map(|w| w.what));
+    let Some(what) = what else { return };
+    if timeout_action(what, verdict) == TimeoutAction::CancelFresh {
+        if let Ok(mut i) = state.inner.lock() {
+            i.cancel_wait_slept(id);
+        }
+        return;
+    }
+    let answered = state.inner.lock().ok().and_then(|mut i| i.expire_wait(id));
+    let Some(a) = answered else { return };
+    match a.what {
+        WaitFor::Fresh => present_start(app, state),
+        WaitFor::Confirm | WaitFor::Start | WaitFor::Resume => {
+            close_nudge_window(app);
+            show_main(app);
+            state.log_start("start_closed", &a.task, Some("no_answer"), None, None);
+        }
+    }
 }
 
 /// Show the start nudge if the pending ask still stands and something is due.
@@ -5037,6 +5068,19 @@ mod tests {
         assert_eq!(answer_timeout(1_000, 1_000 + 5_000 + SLEPT_AFTER_MS), AnswerTimeout::Slept);
         assert_eq!(answer_timeout(1_000, 3_601_000), AnswerTimeout::Slept);
         assert_eq!(answer_timeout(5_000, 1_000), AnswerTimeout::Waiting, "a clock set back is not a timeout");
+    }
+
+    #[test]
+    fn the_poll_cap_ends_a_wait_the_wall_clock_cannot() {
+        assert_eq!(MAX_ANSWER_POLLS, 80, "(5 s + 15 s) / 250 ms");
+        assert_eq!(poll_cap_verdict(0), AnswerTimeout::Waiting);
+        assert_eq!(poll_cap_verdict(MAX_ANSWER_POLLS - 1), AnswerTimeout::Waiting);
+        assert_eq!(poll_cap_verdict(MAX_ANSWER_POLLS), AnswerTimeout::Expired);
+        assert_eq!(poll_cap_verdict(MAX_ANSWER_POLLS + 1), AnswerTimeout::Expired);
+        // An expired verdict is a plain expiry for every kind of wait, never a Fresh cancel.
+        for what in [WaitFor::Fresh, WaitFor::Confirm, WaitFor::Start, WaitFor::Resume] {
+            assert_eq!(timeout_action(what, poll_cap_verdict(MAX_ANSWER_POLLS)), TimeoutAction::Expire);
+        }
     }
 
     #[test]

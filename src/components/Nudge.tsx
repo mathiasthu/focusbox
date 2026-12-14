@@ -33,6 +33,8 @@ export default function Nudge() {
   // When the current payload was fetched. The start views ignore keys for the first second
   // so a key typed in another app cannot press a button here.
   const shownAt = useRef(0);
+  // The payload on screen, for load(): a late refresh of the same start view keeps the typing.
+  const shownRef = useRef<NudgePayload | null>(null);
 
   // Same theme as the main window: main.tsx already applied the stored mode before the
   // first paint. Keep following it while the nudge is up: macOS switching light/dark
@@ -78,7 +80,6 @@ export default function Nudge() {
 
   const load = useCallback(async () => {
     try {
-      shownAt.current = Date.now();
       // Mock preview build only: canned payloads, never part of a normal dist/.
       const s =
         import.meta.env.MODE === "mock"
@@ -86,9 +87,18 @@ export default function Nudge() {
               m.mockNudgePayload(new URLSearchParams(location.search).get("nudge")),
             )
           : await invoke<NudgePayload | null>("get_nudge_state");
+      // The key and pointer block counts from when the payload is on screen.
+      shownAt.current = Date.now();
+      const prev = shownRef.current;
+      // A late refresh of the same start view (new data seconds after it opened) keeps the
+      // mode and a reason being typed; anything else starts from a clean UI.
+      const same = prev?.kind === "start" && s?.kind === "start" && prev.view === s.view;
+      shownRef.current = s;
       setState(s);
-      setMode("main");
-      setReason("");
+      if (!same) {
+        setMode("main");
+        setReason("");
+      }
       setError(null);
       setBusy(false);
       setParkText(s?.label ?? "");
@@ -112,6 +122,7 @@ export default function Nudge() {
         Promise.all([
           listen("nudge://refresh", () => void load()),
           listen("nudge://reset", () => {
+            shownRef.current = null;
             setState(null);
             setMode("main");
             setReason("");
@@ -144,10 +155,20 @@ export default function Nudge() {
     if (mode !== "main" || state?.reasonRequired) reasonRef.current?.focus();
   }, [mode, state]);
 
-  // Start views: swallow every key for the first second, and Escape always.
+  // Start views: swallow every key for the first second, and Escape always. Pointer input
+  // is swallowed for the first second too, so a click meant for the app underneath (or the
+  // second click of a double-click) cannot answer the nudge.
   const isStart = state?.kind === "start";
   useEffect(() => {
     if (!isStart) return;
+    const onPointer = (e: Event) => {
+      if (!nudgeKeysReady(shownAt.current, Date.now())) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    const pointerEvents = ["pointerdown", "mousedown", "click"] as const;
+    for (const t of pointerEvents) window.addEventListener(t, onPointer, true);
     const onKey = (e: KeyboardEvent) => {
       if (!nudgeKeysReady(shownAt.current, Date.now()) || e.key === "Escape") {
         e.preventDefault();
@@ -155,7 +176,10 @@ export default function Nudge() {
       }
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      for (const t of pointerEvents) window.removeEventListener(t, onPointer, true);
+    };
   }, [isStart]);
 
   async function resolve(action: string, extra: { reason?: string; text?: string } = {}) {
