@@ -69,24 +69,52 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
     if (!open) return;
     const root = rootRef.current;
     const panel = panelRef.current;
-    const controls = document.querySelector<HTMLElement>(".timer__controls");
     const column = root?.closest<HTMLElement>(".app__focus");
-    if (!root || !panel || !controls || !column) return;
+    if (!root || !panel || !column) return;
+    // Looked up on every fit: the controls move, and the timer may re-render around them.
     const fit = () => {
+      const controls = column.querySelector<HTMLElement>(".timer__controls");
+      if (!controls) return;
       const bar = root.getBoundingClientRect();
       const ctl = controls.getBoundingClientRect();
       const floor = column.getBoundingClientRect().top + 72; // clear of the wordmark and gear
       panel.style.bottom = `calc(100% + ${Math.max(bar.top - ctl.top, 0) + 8}px)`;
       panel.style.maxHeight = `min(62vh, 560px, ${Math.max(ctl.top - 8 - floor, 160)}px)`;
     };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(column);
-    ro.observe(controls.parentElement ?? controls); // presets come and go as the timer starts
-    window.addEventListener("resize", fit);
-    return () => {
+    // The controls can move without anything resizing the column (the Up next card above
+    // them changes height, the column scrolls under the sticky bar), so watch every child
+    // of the column, follow children that come and go, and refit on scroll. One fit a frame.
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        fit();
+      });
+    };
+    const ro = new ResizeObserver(schedule);
+    const watch = () => {
       ro.disconnect();
-      window.removeEventListener("resize", fit);
+      ro.observe(column);
+      for (const child of Array.from(column.children)) ro.observe(child);
+      const controls = column.querySelector<HTMLElement>(".timer__controls");
+      if (controls?.parentElement) ro.observe(controls.parentElement); // presets come and go
+    };
+    const mo = new MutationObserver(() => {
+      watch();
+      schedule();
+    });
+    mo.observe(column, { childList: true }); // a swap inside one child resizes it, so the RO sees that
+    fit();
+    watch();
+    column.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+      mo.disconnect();
+      column.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
     };
   }, [open]);
 
