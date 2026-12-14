@@ -9,7 +9,10 @@
 // - Claude re-ranks only when the task list actually changed (or after Skip), so the
 //   extra loads don't add Claude calls. The last ranking is cached per day.
 // - Done closes the task in Todoist, but only after the 5 s undo window, so Undo never has
-//   to write anything. Skip never touches Todoist: it only moves the task down locally.
+//   to write anything. "Not today" never touches Todoist and calls no ranking: it only
+//   moves the task down locally.
+// - Today's 3 (14 Dec 2026): the daily pick lives here (todayThree.ts has the pure logic),
+//   in a ref (source of truth for callbacks) plus a state copy, saved to localStorage.
 // - Claude ranks when there is a key; with no key, or when the call fails or answers badly,
 //   the local sort is used (todayAi.rankWithFallback).
 // Nothing here runs while the feature is off: no Keychain read, no call, no timer.
@@ -19,12 +22,27 @@ import { errorText, getBridge, isRetryable, newRequestId, statusAfterEventsError
 import { dayWindow, type CalEvent } from "../lib/todayCalendar";
 import { RANK_SCHEMA, rankSystemPrompt, rankUserPrompt, rankWithFallback, tasksForAi } from "../lib/todayAi";
 import { hiddenToday, localRank, skipTask, type RankedTask, type TodayTask } from "../lib/todayRank";
+import {
+  confirmPick,
+  dropOut,
+  emptyPick,
+  fromStored,
+  makeCurrent as makeCurrentPick,
+  mergeSteps,
+  pickMore as pickMorePick,
+  reconcile,
+  swapRow as swapRowPick,
+  urgentCount,
+  view,
+  type Pick as DayPick,
+} from "../lib/todayThree";
 import { MODEL_IDS, type TodayModel } from "../lib/todaySettings";
 
-// v2: rankings cached before 14 Dec used the old source and order; don't show them.
-const K_CACHE = "focusbox-today-cache-v2";
+// v3: rankings cached before Today's 3 have no first steps; don't show them.
+const K_CACHE = "focusbox-today-cache-v3";
 const K_SKIPPED = "focusbox-today-skipped";
-const K_PROMOTED = "focusbox-today-promoted";
+const K_PICK = "focusbox-today-three";
+const K_STEPS = "focusbox-today-steps";
 export const UNDO_MS = 5_000;
 /** Waits between automatic retries of a failed load; the last one repeats. */
 export const RETRY_MS = [5_000, 15_000, 30_000, 60_000, 120_000, 300_000];
@@ -66,9 +84,11 @@ function loadSkipped(day: string): string[] {
   return s && s.day === day && Array.isArray(s.ids) ? s.ids.filter((x) => typeof x === "string") : [];
 }
 
-function loadPromoted(day: string): string | null {
-  const s = loadJson<{ day: string; id: string }>(K_PROMOTED);
-  return s && s.day === day && typeof s.id === "string" ? s.id : null;
+/** The day's first steps by task id; empty when stored for another day or malformed. */
+function loadSteps(day: string): Record<string, string> {
+  const s = loadJson<{ day: string; steps: Record<string, string> }>(K_STEPS);
+  if (!s || s.day !== day || !s.steps || typeof s.steps !== "object" || Array.isArray(s.steps)) return {};
+  return Object.fromEntries(Object.entries(s.steps).filter(([, v]) => typeof v === "string"));
 }
 
 /** `list` with `id` moved to the front (unchanged when it isn't there). */
@@ -100,13 +120,18 @@ export function useToday(enabled: boolean, model: TodayModel) {
   /** Done tasks whose close is on its way to Todoist: hidden until the list is re-fetched. */
   const [closing, setClosing] = useState<string[]>([]);
   const [now, setNow] = useState(() => Date.now());
-  /** A task picked from the list to be Up next for today (beats the ranking). */
-  const [promotedId, setPromotedId] = useState<string | null>(null);
+  /** Today's pick (state copy for rendering; `pickRef` is the source of truth). */
+  const [pick, setPickState] = useState<DayPick>(() => emptyPick(dayKey(new Date())));
+  const [steps, setStepsState] = useState<Record<string, string>>({});
   /** A failed load is waiting to be retried. */
   const [retrying, setRetrying] = useState(false);
 
   const tasksRef = useRef<TodayTask[]>([]);
   const skippedRef = useRef<string[]>([]);
+  const pickRef = useRef<DayPick>(pick);
+  const stepsRef = useRef<{ day: string; steps: Record<string, string> }>({ day: "", steps: {} });
+  /** The full ranking as last set, for callbacks created once. */
+  const rankedRef = useRef<RankedTask[] | null>(null);
   const seq = useRef(0);
   const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<PendingDone | null>(null);
@@ -138,6 +163,55 @@ export function useToday(enabled: boolean, model: TodayModel) {
       window.removeEventListener("focus", tick);
     };
   }, [enabled]);
+
+  /** Set the pick everywhere at once: ref, state, localStorage. */
+  const setPick = useCallback((p: DayPick) => {
+    pickRef.current = p;
+    setPickState(p);
+    saveJson(K_PICK, p);
+  }, []);
+
+  const setSteps = useCallback((day: string, steps: Record<string, string>) => {
+    stepsRef.current = { day, steps };
+    setStepsState(steps);
+    saveJson(K_STEPS, { day, steps });
+  }, []);
+
+  /** Bring the pick in line with `list`. An empty list changes nothing (a failed or cold load must not wipe a confirmed pick). */
+  const reconcileTo = useCallback(
+    (list: RankedTask[] | null) => {
+      if (!list || list.length === 0) return;
+      const next = reconcile(
+        pickRef.current,
+        list.map((x) => x.task.id),
+        skippedRef.current,
+      );
+      if (JSON.stringify(next) !== JSON.stringify(pickRef.current)) setPick(next);
+    },
+    [setPick],
+  );
+
+  /** Set the ranking and reconcile the pick against it. */
+  const putRanked = useCallback(
+    (list: RankedTask[] | null) => {
+      rankedRef.current = list;
+      setRanked(list);
+      reconcileTo(list);
+    },
+    [reconcileTo],
+  );
+
+  /** Load the day's pick and steps (view opens, day changes), then fit the pick to what is on screen. */
+  const loadDay = useCallback(
+    (day: string) => {
+      pickRef.current = fromStored(loadJson<unknown>(K_PICK), day);
+      setPickState(pickRef.current);
+      stepsRef.current = { day, steps: loadSteps(day) };
+      setStepsState(stepsRef.current.steps);
+      reconcileTo(rankedRef.current);
+    },
+    [reconcileTo],
+  );
 
   /** Rank `tasks`: Claude when there's a key, else (or on any failure) the local sort. */
   /** The ranking's inputs: the tasks, the day, and who ranks (plain sort, or which model). */
@@ -178,20 +252,23 @@ export function useToday(enabled: boolean, model: TodayModel) {
     }
     const r = rankWithFallback(text, tasks, day, skipped);
     if (text !== null && r.source === "local") note = "Claude's answer couldn't be read, so this is the plain sort";
-    setRanked(r.ranked);
+    putRanked(r.ranked);
     setSource(r.source);
     setAiNote(note);
+    const prev = stepsRef.current.day === day ? stepsRef.current.steps : {};
+    setSteps(day, mergeSteps(prev, r.ranked));
     setRanking(false);
     // A failed Claude call leaves the signature empty, so the next load asks Claude again.
     rankedSig.current = st?.claude && r.source !== "ai" ? "" : sigFor(tasks, st);
     saveJson(K_CACHE, { day, ranked: r.ranked, source: r.source } satisfies Cache);
-  }, [sigFor]);
+  }, [sigFor, putRanked, setSteps]);
 
   /** Fetch the tasks, then rank them if they changed. Returns the error code, or null. */
   const refreshTasks = useCallback(
     async (st: TodayStatus | null): Promise<string | null> => {
       if (!st?.todoist) {
         tasksRef.current = [];
+        rankedRef.current = null;
         setRanked(null);
         rankedSig.current = "";
         const code = st ? "no_token" : "status";
@@ -330,9 +407,9 @@ export function useToday(enabled: boolean, model: TodayModel) {
     if (lastDay.current === today) return;
     lastDay.current = today;
     skippedRef.current = loadSkipped(today);
-    setPromotedId(loadPromoted(today));
+    loadDay(today);
     void refreshRef.current();
-  }, [enabled, today]);
+  }, [enabled, today, loadDay]);
 
   // Opening the view: show today's cached ranking at once, then fetch and re-rank.
   useEffect(() => {
@@ -340,10 +417,10 @@ export function useToday(enabled: boolean, model: TodayModel) {
     const day = dayKey(new Date());
     lastDay.current = day;
     skippedRef.current = loadSkipped(day);
-    setPromotedId(loadPromoted(day));
+    loadDay(day);
     const cache = loadJson<Cache>(K_CACHE);
     if (cache && cache.day === day && Array.isArray(cache.ranked)) {
-      setRanked(cache.ranked);
+      putRanked(cache.ranked);
       setSource(cache.source);
     }
     void refresh();
@@ -361,7 +438,7 @@ export function useToday(enabled: boolean, model: TodayModel) {
       pendingRef.current = null;
       setPendingDone(null);
     };
-  }, [enabled, refresh, clearRetry]);
+  }, [enabled, refresh, clearRetry, loadDay, putRanked]);
 
   // ---- Done (closes in Todoist after the undo window) --------------------------------
 
@@ -379,7 +456,11 @@ export function useToday(enabled: boolean, model: TodayModel) {
         const b = await getBridge();
         await b.closeTask(id, newRequestId());
         tasksRef.current = tasksRef.current.filter((t) => t.id !== id);
-        setRanked((r) => (r ? r.filter((x) => x.task.id !== id) : r));
+        const rest = rankedRef.current ? rankedRef.current.filter((x) => x.task.id !== id) : null;
+        rankedRef.current = rest;
+        setRanked(rest);
+        // Closed for good: leaves the pick, nothing is added in its place.
+        setPick(dropOut(pickRef.current, id));
         setActiveId((a) => (a === id ? null : a));
         setClosing((c) => c.filter((x) => x !== id));
         if (enabledRef.current) await refreshRef.current();
@@ -389,7 +470,7 @@ export function useToday(enabled: boolean, model: TodayModel) {
         setError(`Couldn't mark it done in Todoist. ${errorText(e, "Todoist")}`);
       }
     },
-    [],
+    [setPick],
   );
 
   const done = useCallback(
@@ -426,45 +507,59 @@ export function useToday(enabled: boolean, model: TodayModel) {
     return () => window.removeEventListener("pagehide", flush);
   }, [commitDone]);
 
-  // ---- Skip (local only) -------------------------------------------------------------
+  // ---- Not today, and the pick (local only; none of it calls Claude or Todoist) ----------
 
-  const skip = useCallback(
+  /** Leave a task for another day: down in the list, out of the pick, no ranking call. */
+  const notToday = useCallback(
     (item: RankedTask) => {
       const day = dayKey(new Date());
-      skippedRef.current = skipTask(skippedRef.current, item.task.id);
+      const id = item.task.id;
+      skippedRef.current = skipTask(skippedRef.current, id);
       saveJson(K_SKIPPED, { day, ids: skippedRef.current });
-      // Move it down at once; the re-rank below refines the order.
-      setRanked((r) => (r ? [...r.filter((x) => x.task.id !== item.task.id), item] : r));
-      if (activeId === item.task.id) setActiveId(null);
-      if (promotedId === item.task.id) {
-        setPromotedId(null);
-        saveJson(K_PROMOTED, { day, id: null });
-      }
-      if (tasksRef.current.length) void rank(tasksRef.current, statusRef.current);
+      const list = rankedRef.current ? [...rankedRef.current.filter((x) => x.task.id !== id), item] : null;
+      rankedRef.current = list;
+      setRanked(list);
+      setPick(dropOut(pickRef.current, id));
+      // A proposal fills the gap from the ranking (skipped last); a confirmed pick never gains.
+      reconcileTo(list);
+      setActiveId((a) => (a === id ? null : a));
     },
-    [rank, activeId, promotedId],
+    [setPick, reconcileTo],
   );
 
-  // ---- Pick from the list (local only) -------------------------------------------------
+  const confirmThree = useCallback(() => setPick(confirmPick(pickRef.current)), [setPick]);
 
-  /** Make a task from the list Up next for today. Never touches Todoist. */
-  const promote = useCallback((item: RankedTask) => {
-    const day = dayKey(new Date());
-    const id = item.task.id;
-    if (skippedRef.current.includes(id)) {
-      skippedRef.current = skippedRef.current.filter((x) => x !== id);
-      saveJson(K_SKIPPED, { day, ids: skippedRef.current });
-    }
-    setPromotedId(id);
-    saveJson(K_PROMOTED, { day, id });
-  }, []);
+  /** Proposal: put `item` at row `index`. */
+  const swapRow = useCallback(
+    (index: number, item: RankedTask) => setPick(swapRowPick(pickRef.current, index, item.task.id)),
+    [setPick],
+  );
 
-  const visible = ranked
-    ? withPromoted(
-        ranked.filter((r) => r.task.id !== pendingDone?.item.task.id && !closing.includes(r.task.id)),
-        promotedId,
-      )
-    : null;
+  /** Make a task Up next for today; leaves the skipped list if it was there. */
+  const makeCurrent = useCallback(
+    (item: RankedTask) => {
+      const day = dayKey(new Date());
+      const id = item.task.id;
+      if (skippedRef.current.includes(id)) {
+        skippedRef.current = skippedRef.current.filter((x) => x !== id);
+        saveJson(K_SKIPPED, { day, ids: skippedRef.current });
+      }
+      setPick(makeCurrentPick(pickRef.current, id));
+    },
+    [setPick],
+  );
+
+  /** Start a new proposal from the current ranking. */
+  const pickMore = useCallback(() => {
+    setPick(pickMorePick(dayKey(new Date())));
+    reconcileTo(rankedRef.current);
+  }, [setPick, reconcileTo]);
+
+  const hide = [...(pendingDone ? [pendingDone.item.task.id] : []), ...closing];
+  const visible = ranked ? ranked.filter((r) => !hide.includes(r.task.id)) : null;
+  const v = view(pick, ranked ?? [], hide);
+  const three = { ...v, urgent: urgentCount(v.rest, tasksRef.current, today) };
+  const current = v.current ? { ...v.current, firstStep: v.current.firstStep ?? steps[v.current.task.id] } : null;
 
   return {
     status,
@@ -492,8 +587,13 @@ export function useToday(enabled: boolean, model: TodayModel) {
     refreshEvents: () => refreshEvents(status),
     done,
     undoDone,
-    skip,
-    promote,
+    three,
+    current,
+    confirmThree,
+    swapRow,
+    makeCurrent,
+    notToday,
+    pickMore,
     /** For "Add as subtasks": the current tasks, to check an id still exists. */
     tasks: () => tasksRef.current,
     localFallback: () => localRank(tasksRef.current, today, skippedRef.current),
