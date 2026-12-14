@@ -78,6 +78,8 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
       const bar = root.getBoundingClientRect();
       const ctl = controls.getBoundingClientRect();
       const floor = column.getBoundingClientRect().top + 72; // clear of the wordmark and gear
+      // The panel is positioned from this wrapper (18 px of padding above the bar), not from
+      // the bar, so the 8 px here and the 18 px of padding make a 26 px gap above the controls.
       panel.style.bottom = `calc(100% + ${Math.max(bar.top - ctl.top, 0) + 8}px)`;
       panel.style.maxHeight = `min(62vh, 560px, ${Math.max(ctl.top - 8 - floor, 160)}px)`;
     };
@@ -133,10 +135,13 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
     try {
       const b = await getBridge();
       const ranked = today.ranked ?? [];
+      // The prompt lists tasks in the card's order (three, then the rest), so "What now?"
+      // agrees with the card's current task.
+      const ordered = [...today.three.three, ...today.three.rest];
       const reply = await b.claude(
         MODEL_IDS[model],
         askSystemPrompt(),
-        askUserPrompt(q, clockLabel(Date.now()), ranked, remainingEvents(today.events ?? [], Date.now())),
+        askUserPrompt(q, clockLabel(Date.now()), ordered, remainingEvents(today.events ?? [], Date.now())),
         ASK_SCHEMA,
         8000,
       );

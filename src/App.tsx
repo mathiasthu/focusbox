@@ -987,7 +987,7 @@ export default function App() {
                 onConnectionsChanged: (kind) => {
                   if (!todayOn) return;
                   // A Google change only needs the calendar; a Todoist or Claude key
-                  // change is the one case besides open/Done/Skip that re-ranks.
+                  // change is the one case besides opening the view and a changed task list that re-ranks.
                   void (kind === "google" ? todayView.refreshGoogle() : todayView.refresh());
                 },
               }

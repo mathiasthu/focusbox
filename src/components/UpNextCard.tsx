@@ -27,12 +27,26 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
   // card title (active) or to the row's swap button (proposal has no title) instead of <body>.
   const focusTitle = useRef(false);
   const focusSwap = useRef<number | null>(null);
+  // "Looks right", "Pick 3 more" and a Done / Not today on the last task replace the button
+  // that was pressed, so keyboard focus moves on to the next state's control.
+  const focusProposal = useRef(false);
+  const focusPickMore = useRef(false);
+  const looksRightRef = useRef<HTMLButtonElement>(null);
+  const pickMoreRef = useRef<HTMLButtonElement>(null);
   const { three, current: item } = today;
   const hidden = today.hidden.length;
   const active = !!item && today.activeId === item.task.id;
   const locked = timerRunning && active;
   const itemId = item?.task.id;
-  const threeKey = three.three.map((t) => t.task.id).join(",");
+  // A new proposal, pick or day starts with the lists closed: an open rest or swap list must not
+  // carry over and show more than three tasks and one line.
+  useEffect(() => {
+    setOpen(false);
+    setSwapOpen(null);
+  }, [three.state, today.today]);
+  // Runs after every render, but only acts on a flag set by a click or key press on the card's own
+  // controls (the handler sets it, the render that follows has the new controls), so focus never
+  // moves while the user types elsewhere.
   useEffect(() => {
     if (focusTitle.current) {
       focusTitle.current = false;
@@ -42,7 +56,15 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
       swapRefs.current[focusSwap.current]?.focus();
       focusSwap.current = null;
     }
-  }, [itemId, threeKey]);
+    if (focusProposal.current) {
+      focusProposal.current = false;
+      (swapRefs.current[0] ?? looksRightRef.current)?.focus();
+    }
+    if (focusPickMore.current) {
+      focusPickMore.current = false;
+      pickMoreRef.current?.focus();
+    }
+  });
   const errorLine = today.errorMessage ? (
     <p className="upnext__note upnext__note--error" role="status">
       {today.errorMessage}
@@ -95,7 +117,15 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
           <>
             <p className="upnext__hint">{rest.length} more due today</p>
             <div className="upnext__actions">
-              <button type="button" className="upnext__btn upnext__btn--primary" onClick={() => today.pickMore()}>
+              <button
+                type="button"
+                className="upnext__btn upnext__btn--primary"
+                ref={pickMoreRef}
+                onClick={() => {
+                  focusProposal.current = true;
+                  today.pickMore();
+                }}
+              >
                 Pick 3 more
               </button>
             </div>
@@ -103,6 +133,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
         ) : (
           <p className="upnext__why">Nothing else due today. Nice work.</p>
         )}
+        {hiddenHint}
         {note}
       </section>
     );
@@ -142,6 +173,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
                     ref={(el) => {
                       swapRefs.current[i] = el;
                     }}
+                    aria-label={`Swap ${t.title}`}
                     aria-expanded={swapOpen === i}
                     aria-controls={`upnext-swap-${i}`}
                     onClick={() => setSwapOpen(swapOpen === i ? null : i)}
@@ -167,9 +199,17 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
             </li>
           ))}
         </ol>
-        {rest.length > 0 && <p className="upnext__hint">{rest.length} more due today</p>}
+        {rest.length > 0 ? <p className="upnext__hint">{rest.length} more due today</p> : hiddenHint}
         <div className="upnext__actions">
-          <button type="button" className="upnext__btn upnext__btn--primary" onClick={() => today.confirmThree()}>
+          <button
+            type="button"
+            className="upnext__btn upnext__btn--primary"
+            ref={looksRightRef}
+            onClick={() => {
+              focusTitle.current = true;
+              today.confirmThree();
+            }}
+          >
             Looks right
           </button>
         </div>
@@ -210,10 +250,25 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
             Start task
           </button>
         )}
-        <button type="button" className="upnext__btn" onClick={() => today.done(item)} disabled={!!today.pendingDone}>
+        <button
+          type="button"
+          className="upnext__btn"
+          onClick={() => {
+            focusPickMore.current = others.length === 0;
+            today.done(item);
+          }}
+          disabled={!!today.pendingDone}
+        >
           Done
         </button>
-        <button type="button" className="upnext__btn" onClick={() => today.notToday(item)}>
+        <button
+          type="button"
+          className="upnext__btn"
+          onClick={() => {
+            focusPickMore.current = others.length === 0;
+            today.notToday(item);
+          }}
+        >
           Not today
         </button>
       </div>

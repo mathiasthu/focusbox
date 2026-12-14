@@ -154,9 +154,17 @@ function DayCalendar({
   // While the timer runs on the current task the block is where the work really is: from the
   // now line to the end of the timer (never shorter than the suggested block's minimum).
   const running = upNext && nowUntil !== null && now !== null ? nowUntil : null;
+  // Timer running before the grid starts (before 8 AM): no block at all, rather than a dashed
+  // suggestion that isn't where the work is.
   const block =
-    running !== null && now !== null
-      ? { top: now, height: Math.max(NOW_BLOCK_MIN_PX, (nowLine(running) ?? DAY_PX) - now), start: today.now }
+    nowUntil !== null
+      ? running !== null && now !== null
+        ? {
+            top: now,
+            height: Math.min(DAY_PX - now, Math.max(NOW_BLOCK_MIN_PX, (nowLine(running) ?? DAY_PX) - now)),
+            start: today.now,
+          }
+        : null
       : upNext
         ? upNextBlock(today.now, upNext.task.minutes, events, labelSlotMinutes(upNext.title))
         : null;
