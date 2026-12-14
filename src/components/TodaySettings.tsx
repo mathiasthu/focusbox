@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
-import type { Placement, TodayModel } from "../lib/todaySettings";
+import type { TodayModel } from "../lib/todaySettings";
 
 interface Props {
   enabled: boolean;
   onEnabledChange: (on: boolean) => void;
   model: TodayModel;
   onModelChange: (m: TodayModel) => void;
-  placement: Placement;
-  onPlacementChange: (p: Placement) => void;
   /** A key or connection changed: the Today view should fetch again. */
   onConnectionsChanged: (kind: "todoist" | "claude" | "google") => void;
 }
@@ -222,8 +220,6 @@ export default function TodaySettings({
   onEnabledChange,
   model,
   onModelChange,
-  placement,
-  onPlacementChange,
   onConnectionsChanged,
 }: Props) {
   const [status, setStatus] = useState<TodayStatus | null>(null);
@@ -314,28 +310,8 @@ export default function TodaySettings({
               onChange={onModelChange}
             />
           </div>
-          <div className="setting">
-            <span className="setting__label">Re-rank Up next</span>
-            <span className="today-settings__value">On open + after Done or Skip</span>
-          </div>
-          <div className="setting setting--col">
-            <div className="setting__row">
-              <span className="setting__label">Place tasks in calendar</span>
-              <Segmented
-                label="Place tasks in calendar"
-                value={placement}
-                options={[
-                  { value: "off", label: "Off" },
-                  { value: "suggest", label: "Suggest" },
-                  { value: "auto", label: "Auto" },
-                ]}
-                onChange={onPlacementChange}
-              />
-            </div>
-            <span className="setting__hint">Saved for later. This version never writes to your calendar.</span>
-          </div>
           <p className="setting__hint today-settings__order">
-            Ranking order: deadline or money at risk, someone waiting, makes money, priority, longest overdue.
+            Ranking order: deadline or money at risk, someone waiting, priority, makes money, longest overdue.
           </p>
         </div>
       )}

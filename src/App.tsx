@@ -26,16 +26,13 @@ import { useToday } from "./hooks/useToday";
 import { getBridge } from "./lib/todayBridge";
 import {
   getLeftTab,
-  getPlacement,
   getTodayEnabled,
   getTodayModel,
   storeLeftTab,
-  storePlacement,
   storeTodayEnabled,
   storeTodayModel,
   todayAvailable,
   type LeftTab,
-  type Placement,
   type TodayModel,
 } from "./lib/todaySettings";
 import MobileNotesChecklist from "./components/MobileNotesChecklist";
@@ -145,7 +142,6 @@ export default function App() {
   // synced. Secrets stay in the Keychain behind today.rs; see lib/todaySettings.ts.
   const [todayEnabled, setTodayEnabled] = useState<boolean>(getTodayEnabled);
   const [todayModel, setTodayModel] = useState<TodayModel>(getTodayModel);
-  const [placement, setPlacement] = useState<Placement>(getPlacement);
   const [leftTab, setLeftTab] = useState<LeftTab>(getLeftTab);
   const [calConnecting, setCalConnecting] = useState(false);
   const calConnectSeq = useRef(0);
@@ -319,9 +315,6 @@ export default function App() {
   useEffect(() => {
     storeTodayModel(todayModel);
   }, [todayModel]);
-  useEffect(() => {
-    storePlacement(placement);
-  }, [placement]);
   useEffect(() => {
     storeLeftTab(leftTab);
   }, [leftTab]);
@@ -951,6 +944,7 @@ export default function App() {
         playerVisible={playerVisible}
         onPlayerVisibleChange={changePlayerVisible}
         showTasks={showTasks}
+        todayOn={todayOn}
         onShowTasksChange={changeShowTasks}
         habitsEnabled={habitsEnabled}
         onHabitsEnabledChange={setHabitsEnabled}
@@ -990,8 +984,6 @@ export default function App() {
                 onEnabledChange: setTodayEnabled,
                 model: todayModel,
                 onModelChange: setTodayModel,
-                placement,
-                onPlacementChange: setPlacement,
                 onConnectionsChanged: (kind) => {
                   if (!todayOn) return;
                   // A Google change only needs the calendar; a Todoist or Claude key

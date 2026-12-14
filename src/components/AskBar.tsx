@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TodayState } from "../hooks/useToday";
 import { errorText, getBridge, newRequestId } from "../lib/todayBridge";
 import {
@@ -42,6 +42,8 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
   const [turns, setTurns] = useState<Turn[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const nextId = useRef(1);
   const upNext = today.current;
   const hasKey = !!today.status?.claude;
@@ -57,6 +59,35 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  // The panel rises from the bar, which would cover the timer's Pause/Reset. Park its bottom
+  // edge just above the timer controls instead and cap its height to the room above them;
+  // the list inside scrolls. Plain CSS can't do this: the controls' position depends on the
+  // window height and on whether the timer runs.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const root = rootRef.current;
+    const panel = panelRef.current;
+    const controls = document.querySelector<HTMLElement>(".timer__controls");
+    const column = root?.closest<HTMLElement>(".app__focus");
+    if (!root || !panel || !controls || !column) return;
+    const fit = () => {
+      const bar = root.getBoundingClientRect();
+      const ctl = controls.getBoundingClientRect();
+      const floor = column.getBoundingClientRect().top + 72; // clear of the wordmark and gear
+      panel.style.bottom = `calc(100% + ${Math.max(bar.top - ctl.top, 0) + 8}px)`;
+      panel.style.maxHeight = `min(62vh, 560px, ${Math.max(ctl.top - 8 - floor, 160)}px)`;
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(column);
+    ro.observe(controls.parentElement ?? controls); // presets come and go as the timer starts
+    window.addEventListener("resize", fit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", fit);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -103,9 +134,9 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
   }
 
   return (
-    <div className={`ask${open ? " ask--open" : ""}`}>
+    <div className={`ask${open ? " ask--open" : ""}`} ref={rootRef}>
       {open && (
-        <div className="ask__panel" role="dialog" aria-label="Ask Focusbox">
+        <div className="ask__panel" role="dialog" aria-label="Ask Focusbox" ref={panelRef}>
           <div className="ask__head">
             <h2 className="ask__title">Ask Focusbox</h2>
             <span className="ask__meta">

@@ -12,7 +12,6 @@ import { isTauri } from "./store";
 export const todayAvailable: boolean = isTauri || import.meta.env.MODE === "mock";
 
 export type TodayModel = "haiku" | "sonnet";
-export type Placement = "off" | "suggest" | "auto";
 export type LeftTab = "today" | "habits";
 
 export const MODEL_IDS: Record<TodayModel, string> = {
@@ -22,7 +21,6 @@ export const MODEL_IDS: Record<TodayModel, string> = {
 
 const K_ENABLED = "focusbox-today-enabled";
 const K_MODEL = "focusbox-today-model";
-const K_PLACEMENT = "focusbox-today-placement";
 const K_TAB = "focusbox-today-tab";
 
 function read(key: string): string | null {
@@ -57,15 +55,6 @@ export function getTodayModel(): TodayModel {
 }
 export function storeTodayModel(m: TodayModel): void {
   write(K_MODEL, m);
-}
-
-/** Stored only in v1: nothing is written to the calendar yet. Default Suggest. */
-export function getPlacement(): Placement {
-  const v = read(K_PLACEMENT);
-  return v === "off" || v === "auto" ? v : "suggest";
-}
-export function storePlacement(p: Placement): void {
-  write(K_PLACEMENT, p);
 }
 
 export function getLeftTab(): LeftTab {

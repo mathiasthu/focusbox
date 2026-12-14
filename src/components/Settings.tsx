@@ -65,6 +65,8 @@ interface Props {
   playerVisible: boolean;
   onPlayerVisibleChange: (visible: boolean) => void;
   showTasks: boolean;
+  /** Today view is on: the local Tasks list is hidden whatever this switch says. */
+  todayOn: boolean;
   onShowTasksChange: (visible: boolean) => void;
   /** "Habit tracker" column (device-local, not synced; hidden in the demo). */
   habitsEnabled: boolean;
@@ -103,6 +105,7 @@ export default function Settings({
   playerVisible,
   onPlayerVisibleChange,
   showTasks,
+  todayOn,
   onShowTasksChange,
   habitsEnabled,
   onHabitsEnabledChange,
@@ -188,26 +191,29 @@ export default function Settings({
         </div>
 
         <h3 className="settings__group">Panels</h3>
-        <div className="setting">
-          <span className="setting__label">Tasks</span>
-          <div className="segmented" role="group" aria-label="Tasks">
-            <button
-              type="button"
-              className={`segmented__opt${showTasks ? " segmented__opt--active" : ""}`}
-              aria-pressed={showTasks}
-              onClick={() => onShowTasksChange(true)}
-            >
-              On
-            </button>
-            <button
-              type="button"
-              className={`segmented__opt${!showTasks ? " segmented__opt--active" : ""}`}
-              aria-pressed={!showTasks}
-              onClick={() => onShowTasksChange(false)}
-            >
-              Off
-            </button>
+        <div className={`setting${todayOn ? " setting--col" : ""}`}>
+          <div className="setting__row">
+            <span className="setting__label">Tasks</span>
+            <div className="segmented" role="group" aria-label="Tasks">
+              <button
+                type="button"
+                className={`segmented__opt${showTasks ? " segmented__opt--active" : ""}`}
+                aria-pressed={showTasks}
+                onClick={() => onShowTasksChange(true)}
+              >
+                On
+              </button>
+              <button
+                type="button"
+                className={`segmented__opt${!showTasks ? " segmented__opt--active" : ""}`}
+                aria-pressed={!showTasks}
+                onClick={() => onShowTasksChange(false)}
+              >
+                Off
+              </button>
+            </div>
           </div>
+          {todayOn && <span className="setting__hint">Hidden while Today view is on.</span>}
         </div>
 
         {/* Device-local (localStorage), not synced. The column needs a window at least 1100px wide. */}
