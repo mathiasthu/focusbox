@@ -40,6 +40,8 @@ export interface RankedTask {
   title: string;
   /** One line, at most 12 words. */
   reason: string;
+  /** The first physical action, from Claude. Shown on the current task. */
+  firstStep?: string;
 }
 
 export const SKIP_LABELS = ["parked", "claude-done"];
