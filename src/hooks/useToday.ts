@@ -468,10 +468,11 @@ export function useToday(enabled: boolean, model: TodayModel) {
       } catch (e) {
         // It is still open in Todoist: show it again, with the reason.
         setClosingIds((c) => c.filter((x) => x !== id));
+        reconcileTo(rankedRef.current);
         setError(`Couldn't mark it done in Todoist. ${errorText(e, "Todoist")}`);
       }
     },
-    [setPick, setClosingIds],
+    [setPick, setClosingIds, reconcileTo],
   );
 
   const done = useCallback(
@@ -494,7 +495,8 @@ export function useToday(enabled: boolean, model: TodayModel) {
     doneTimer.current = null;
     pendingRef.current = null;
     setPendingDone(null);
-  }, []);
+    reconcileTo(rankedRef.current);
+  }, [reconcileTo]);
 
   // Closing the window inside the undo window: send it now rather than lose it.
   useEffect(() => {
@@ -533,7 +535,7 @@ export function useToday(enabled: boolean, model: TodayModel) {
     const p = pickRef.current;
     if (skippedRef.current.some((id) => p.ids.includes(id))) {
       skippedRef.current = skippedRef.current.filter((id) => !p.ids.includes(id));
-      saveJson(K_SKIPPED, { day: dayKey(new Date()), ids: skippedRef.current });
+      saveJson(K_SKIPPED, { day: p.day, ids: skippedRef.current });
     }
     setPick(confirmPick(p));
   }, [setPick]);

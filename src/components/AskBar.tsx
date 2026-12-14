@@ -78,8 +78,8 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
       const bar = root.getBoundingClientRect();
       const ctl = controls.getBoundingClientRect();
       const floor = column.getBoundingClientRect().top + 72; // clear of the wordmark and gear
-      // The panel is positioned from this wrapper (18 px of padding above the bar), not from
-      // the bar, so the 8 px here and the 18 px of padding make a 26 px gap above the controls.
+      // bar is the .ask wrapper (padding included), which is also the panel's containing block,
+      // so this puts the panel's bottom edge 8 px above the controls.
       panel.style.bottom = `calc(100% + ${Math.max(bar.top - ctl.top, 0) + 8}px)`;
       panel.style.maxHeight = `min(62vh, 560px, ${Math.max(ctl.top - 8 - floor, 160)}px)`;
     };
