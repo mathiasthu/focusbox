@@ -128,6 +128,15 @@ describe("view", () => {
   it("is empty with no ranking", () => {
     expect(view(emptyPick(d), [], []).state).toBe("empty");
   });
+  it("is empty while the ranking is still loading, even with a confirmed pick", () => {
+    expect(view(c, null, []).state).toBe("empty");
+    expect(view(emptyPick(d), null, []).state).toBe("empty");
+  });
+  it("is finished when the last picked task closed and nothing else is due", () => {
+    const fin = view({ ...c, ids: [] }, [], []);
+    expect([fin.state, fin.three, fin.current, fin.rest]).toEqual(["finished", [], null, []]);
+    expect(view(c, [], []).state).toBe("finished");
+  });
   it("shows a proposal", () => {
     const prop = view(reconcile(emptyPick(d), ["a", "b", "c", "d", "e"], []), ranked, []);
     expect([prop.state, prop.current?.task.id, prop.rest.map((x) => x.task.id)]).toEqual(["proposal", "a", ["d", "e"]]);

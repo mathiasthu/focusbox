@@ -1,13 +1,13 @@
 // Today view state: the ranked Todoist tasks (Up next + see all), today's calendar events,
-// Done with undo, and Skip.
+// Done with undo, and Not today.
 //
 // Network rules (11 Dec 2026, loading rules changed 14 Dec 2026):
 // - Load tasks and events when the view opens, after Done, at midnight, on Cmd/Ctrl+R
 //   (App.tsx), and when the window comes back into focus after 10+ minutes. No timer
 //   polling. A failed load (offline, outage, rate limit) retries by itself with a growing
 //   wait (5 s up to 5 min), and at once when the network comes back.
-// - Claude re-ranks only when the task list actually changed (or after Skip), so the
-//   extra loads don't add Claude calls. The last ranking is cached per day.
+// - Claude re-ranks only when the task list actually changed, so the extra loads don't add
+//   Claude calls. The last ranking is cached per day.
 // - Done closes the task in Todoist, but only after the 5 s undo window, so Undo never has
 //   to write anything. "Not today" never touches Todoist and calls no ranking: it only
 //   moves the task down locally.
@@ -91,13 +91,6 @@ function loadSteps(day: string): Record<string, string> {
   return Object.fromEntries(Object.entries(s.steps).filter(([, v]) => typeof v === "string"));
 }
 
-/** `list` with `id` moved to the front (unchanged when it isn't there). */
-export function withPromoted<T extends { task: { id: string } }>(list: T[], id: string | null): T[] {
-  if (!id) return list;
-  const i = list.findIndex((r) => r.task.id === id);
-  return i > 0 ? [list[i], ...list.slice(0, i), ...list.slice(i + 1)] : list;
-}
-
 function weekday(now: number): string {
   return new Date(now).toLocaleDateString("en-GB", { weekday: "short" });
 }
@@ -135,6 +128,8 @@ export function useToday(enabled: boolean, model: TodayModel) {
   const seq = useRef(0);
   const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<PendingDone | null>(null);
+  /** `closing` as a ref, for callbacks created once. */
+  const closingRef = useRef<string[]>([]);
   const rankedSig = useRef("");
   const lastLoadAt = useRef(0);
   const loading = useRef(false);
@@ -146,8 +141,6 @@ export function useToday(enabled: boolean, model: TodayModel) {
   modelRef.current = model;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
-  const statusRef = useRef<TodayStatus | null>(null);
-  statusRef.current = status;
 
   const today = dayKey(new Date(now));
 
@@ -163,6 +156,11 @@ export function useToday(enabled: boolean, model: TodayModel) {
       window.removeEventListener("focus", tick);
     };
   }, [enabled]);
+
+  const setClosingIds = useCallback((fn: (c: string[]) => string[]) => {
+    closingRef.current = fn(closingRef.current);
+    setClosing(closingRef.current);
+  }, []);
 
   /** Set the pick everywhere at once: ref, state, localStorage. */
   const setPick = useCallback((p: DayPick) => {
@@ -181,11 +179,12 @@ export function useToday(enabled: boolean, model: TodayModel) {
   const reconcileTo = useCallback(
     (list: RankedTask[] | null) => {
       if (!list || list.length === 0) return;
-      const next = reconcile(
-        pickRef.current,
-        list.map((x) => x.task.id),
-        skippedRef.current,
-      );
+      // A proposal must not pick a task that is hidden (pending Done, or its close is on its
+      // way): the row would be invisible and the pick would be one short. A confirmed pick
+      // keeps hidden ids, so Undo restores the task to its place.
+      const hiddenIds = new Set([...closingRef.current, ...(pendingRef.current ? [pendingRef.current.item.task.id] : [])]);
+      const ids = list.map((x) => x.task.id).filter((id) => pickRef.current.confirmed || !hiddenIds.has(id));
+      const next = reconcile(pickRef.current, ids, skippedRef.current);
       if (JSON.stringify(next) !== JSON.stringify(pickRef.current)) setPick(next);
     },
     [setPick],
@@ -246,7 +245,8 @@ export function useToday(enabled: boolean, model: TodayModel) {
         note = `Plain sort: ${errorText(e, "Claude")}`;
       }
     }
-    if (my !== seq.current || !enabledRef.current) {
+    // Also stop when midnight passed while Claude answered: that ranking is for yesterday.
+    if (my !== seq.current || !enabledRef.current || dayKey(new Date()) !== day) {
       setRanking(false);
       return;
     }
@@ -448,7 +448,7 @@ export function useToday(enabled: boolean, model: TodayModel) {
       const id = p.item.task.id;
       // Keep it hidden while the close is on its way, so it can't be tapped Done twice
       // (on a recurring task that would skip two occurrences).
-      setClosing((c) => [...c, id]);
+      setClosingIds((c) => [...c, id]);
       if (pendingRef.current === p) {
         pendingRef.current = null;
         setPendingDone(null);
@@ -463,15 +463,15 @@ export function useToday(enabled: boolean, model: TodayModel) {
         // Closed for good: leaves the pick, nothing is added in its place.
         setPick(dropOut(pickRef.current, id));
         setActiveId((a) => (a === id ? null : a));
-        setClosing((c) => c.filter((x) => x !== id));
+        setClosingIds((c) => c.filter((x) => x !== id));
         if (enabledRef.current) await refreshRef.current();
       } catch (e) {
         // It is still open in Todoist: show it again, with the reason.
-        setClosing((c) => c.filter((x) => x !== id));
+        setClosingIds((c) => c.filter((x) => x !== id));
         setError(`Couldn't mark it done in Todoist. ${errorText(e, "Todoist")}`);
       }
     },
-    [setPick],
+    [setPick, setClosingIds],
   );
 
   const done = useCallback(
@@ -528,7 +528,15 @@ export function useToday(enabled: boolean, model: TodayModel) {
     [setPick, reconcileTo],
   );
 
-  const confirmThree = useCallback(() => setPick(confirmPick(pickRef.current)), [setPick]);
+  /** Lock the three in. Their Not today marks go: a skipped task never reaches Claude, so it would get no first step. */
+  const confirmThree = useCallback(() => {
+    const p = pickRef.current;
+    if (skippedRef.current.some((id) => p.ids.includes(id))) {
+      skippedRef.current = skippedRef.current.filter((id) => !p.ids.includes(id));
+      saveJson(K_SKIPPED, { day: dayKey(new Date()), ids: skippedRef.current });
+    }
+    setPick(confirmPick(p));
+  }, [setPick]);
 
   /** Proposal: put `item` at row `index`. */
   const swapRow = useCallback(
@@ -558,8 +566,12 @@ export function useToday(enabled: boolean, model: TodayModel) {
 
   const hide = [...(pendingDone ? [pendingDone.item.task.id] : []), ...closing];
   const visible = ranked ? ranked.filter((r) => !hide.includes(r.task.id)) : null;
-  const v = view(pick, ranked ?? [], hide);
-  const three = { ...v, urgent: urgentCount(v.rest, tasksRef.current, today) };
+  const v = view(pick, ranked, hide);
+  const three = { ...v, urgent: urgentCount(
+      v.rest.filter((x) => !skippedRef.current.includes(x.task.id)),
+      tasksRef.current,
+      today,
+    ) };
   const current = v.current ? { ...v.current, firstStep: v.current.firstStep ?? steps[v.current.task.id] } : null;
 
   return {

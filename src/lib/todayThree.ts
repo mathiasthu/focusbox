@@ -113,18 +113,29 @@ export function pickMore(day: string): Pick {
   return emptyPick(day);
 }
 
-/** What the card shows. Ids in `hide` (pending Done) are left out but stay in the pick. */
-export function view(pick: Pick, ranked: RankedTask[], hide: string[]): ThreeView {
+/**
+ * What the card shows. Ids in `hide` (pending Done) are left out but stay in the pick.
+ * `ranked` is null while the first ranking is still loading ("empty"); an empty list with a
+ * confirmed pick means the day's work is done ("finished").
+ */
+export function view(pick: Pick, ranked: RankedTask[] | null, hide: string[]): ThreeView {
+  const list = ranked ?? [];
   const hidden = new Set(hide);
-  const byId = new Map(ranked.map((x) => [x.task.id, x]));
+  const byId = new Map(list.map((x) => [x.task.id, x]));
   const three = pick.ids
     .filter((id) => !hidden.has(id))
     .map((id) => byId.get(id))
     .filter((x): x is RankedTask => !!x);
   const picked = new Set(pick.ids);
-  const rest = ranked.filter((x) => !picked.has(x.task.id) && !hidden.has(x.task.id));
+  const rest = list.filter((x) => !picked.has(x.task.id) && !hidden.has(x.task.id));
   const state: ThreeState =
-    ranked.length === 0 ? "empty" : !pick.confirmed ? "proposal" : three.length > 0 ? "active" : "finished";
+    ranked === null || (list.length === 0 && !pick.confirmed)
+      ? "empty"
+      : !pick.confirmed
+        ? "proposal"
+        : three.length > 0
+          ? "active"
+          : "finished";
   const current = state === "empty" || state === "finished" ? null : three[0] ?? null;
   return { state, three, current, rest, position: current ? 1 : 0, total: three.length };
 }
