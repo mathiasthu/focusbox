@@ -36,7 +36,7 @@ export interface TodayTask {
 /** A ranked task: the original plus what the card shows. */
 export interface RankedTask {
   task: TodayTask;
-  /** What the card shows. Claude may rewrite a vague title as a first step. */
+  /** The Todoist title. Claude never rewrites it. */
   title: string;
   /** One line, at most 12 words. */
   reason: string;
@@ -49,6 +49,7 @@ export const SKIP_PROJECTS = ["ideas"];
 export const MONEY_PROJECTS = ["luxvps", "momentum minds"];
 export const TOP_N = 5;
 export const REASON_MAX_WORDS = 12;
+export const FIRST_STEP_MAX_WORDS = 10;
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 

@@ -82,11 +82,11 @@ export const mockBridge: TodayBridge = {
         stopReason: "end_turn",
         text: JSON.stringify({
           top: [
-            { id: "m1", title: "Send the slides to Sam", reason: "Sam is waiting on it · 1 day overdue · 5 min" },
-            { id: "m5", title: "Pay the server invoice", reason: "Money due tomorrow · 10 min" },
-            { id: "m2", title: "Write the pricing page copy", reason: "Makes money (Luxvps) · due today" },
-            { id: "m4", title: "Record the onboarding video", reason: "Makes money (Momentum Minds) · P2" },
-            { id: "m3", title: "List the 3 specs that matter most", reason: "Vague task, so start with one step" },
+            { id: "m1", reason: "Sam is waiting on it · 1 day overdue · 5 min", first_step: "Open the slides and export them as PDF" },
+            { id: "m5", reason: "Money due tomorrow · 10 min", first_step: "Open the invoice and pay it" },
+            { id: "m2", reason: "Makes money (Luxvps) · due today", first_step: "Open the draft and write the headline" },
+            { id: "m4", reason: "Makes money (Momentum Minds) · P2", first_step: "Set up the camera and record the intro" },
+            { id: "m3", reason: "Vague task, so start with one step", first_step: "Open three laptop reviews in tabs" },
           ],
         }),
       };

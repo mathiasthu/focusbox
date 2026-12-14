@@ -54,7 +54,7 @@ describe("extractJson", () => {
 });
 
 describe("parseRanking", () => {
-  it("never moves a task across rule levels, and keeps its rewritten title", () => {
+  it("never moves a task across rule levels, and keeps the Todoist title", () => {
     const text = JSON.stringify({
       top: [
         { id: "c", title: "List the 3 specs that matter", reason: "Unblocks the purchase" },
@@ -64,7 +64,7 @@ describe("parseRanking", () => {
     const r = parseRanking(text, TASKS, TODAY)!;
     // a is P1, b P2, c to f P4: Claude can't lift the P4 task above them.
     expect(r.map((x) => x.task.id)).toEqual(["a", "b", "c", "d", "e", "f"]);
-    expect(r[2].title).toBe("List the 3 specs that matter");
+    expect(r[2].title).toBe("Find out which laptop to buy");
     expect(r[2].task.content).toBe("Find out which laptop to buy");
   });
 
@@ -86,10 +86,10 @@ describe("parseRanking", () => {
     });
     const r = parseRanking(text, TASKS, TODAY, ["d"])!;
     expect(r.map((x) => x.task.id)).toEqual(["a", "b", "c", "e", "f", "d"]);
-    expect(r[0].title).toBe("A");
+    expect(r[0].title).toBe("Task a");
   });
 
-  it("keeps the local reason (it names the rule) and fills a blank title", () => {
+  it("keeps the local reason (it names the rule) and the Todoist title", () => {
     const long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
     const r = parseRanking(JSON.stringify({ top: [{ id: "a", title: "", reason: long }, { id: "b", title: "B", reason: "" }] }), TASKS, TODAY)!;
     const local = localRank(TASKS, TODAY);
@@ -99,10 +99,31 @@ describe("parseRanking", () => {
     expect(r[1].reason).toBe(local.find((x) => x.task.id === "b")!.reason);
   });
 
+  it("keeps the Todoist title and reads first_step", () => {
+    const text = JSON.stringify({ top: [{ id: "a", reason: "x", first_step: "Open the deck and export it as PDF" }] });
+    const out = parseRanking(text, TASKS, TODAY)!;
+    expect(out[0].title).toBe(TASKS.find((t) => t.id === "a")!.content.trim());
+    expect(out[0].firstStep).toBe("Open the deck and export it as PDF");
+  });
+  it("clips a long first step to 10 words and drops an empty one", () => {
+    const long = "one two three four five six seven eight nine ten eleven twelve";
+    const text = JSON.stringify({ top: [{ id: "a", reason: "x", first_step: long }, { id: "b", reason: "x", first_step: "  " }] });
+    const out = parseRanking(text, TASKS, TODAY)!;
+    expect(out.find((r) => r.task.id === "a")!.firstStep).toBe("one two three four five six seven eight nine ten");
+    expect(wordCount(out.find((r) => r.task.id === "a")!.firstStep!)).toBeLessThanOrEqual(10);
+    expect(out.find((r) => r.task.id === "b")!.firstStep).toBeUndefined();
+  });
+  it("still accepts an answer that has a title and no first_step", () => {
+    const text = JSON.stringify({ top: [{ id: "a", title: "Rewritten", reason: "x" }] });
+    const out = parseRanking(text, TASKS, TODAY)!;
+    expect(out[0].title).not.toBe("Rewritten");
+    expect(out[0].firstStep).toBeUndefined();
+  });
+
   it("takes at most 5 picks", () => {
     const top = ["a", "b", "c", "d", "e", "f"].map((id) => ({ id, title: id, reason: "r" }));
     const r = parseRanking(JSON.stringify({ top }), TASKS, TODAY)!;
-    expect(r.slice(0, 5).map((x) => x.title)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(r.slice(0, 5).map((x) => x.title)).toEqual(["Task a", "Task b", "Find out which laptop to buy", "Task d", "Task e"]);
     expect(r[5].title).toBe("Task f");
   });
 
@@ -152,6 +173,8 @@ describe("prompts", () => {
     expect(s.indexOf("priority P1")).toBeLessThan(s.indexOf("make money"));
     expect(s).toContain("Luxvps, Momentum Minds");
     expect(s).toContain("at most 12 words");
+    expect(s).toContain("first_step");
+    expect(s).not.toContain("rewrite it");
     expect(rankUserPrompt([TASKS[0]], TODAY, "Fri")).toContain("Today is Fri 2026-12-11.");
   });
 
