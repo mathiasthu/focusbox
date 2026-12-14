@@ -9,7 +9,7 @@ import {
   nowLine,
   upNextBlock,
   labelSlotMinutes,
-  clockLabel,
+  timeLabel,
 } from "../lib/todayCalendar";
 import type { LeftTab } from "../lib/todaySettings";
 import { GOOGLE_UNAVAILABLE } from "../lib/todayBridge";
@@ -159,11 +159,21 @@ function DayCalendar({
           ))}
         </ul>
       )}
-      {today.eventsError && <p className="today-cal__error">Couldn't load events. Showing the last ones.</p>}
+      {today.eventsError && (
+        <p className="today-cal__error" role="status">
+          Couldn't load Google Calendar
+          {events.length ? ". Showing the last ones" : ""}
+          {today.retrying ? ". Trying again…" : "."}{" "}
+          <button type="button" className="today-cal__retry" onClick={() => void today.reload()}>
+            Retry
+          </button>
+        </p>
+      )}
       <div className="today-cal__grid" style={{ height: DAY_PX }}>
         {hourLabels().map((h) => (
           <div key={h.label} className="today-cal__hour" style={{ top: h.top }} aria-hidden="true">
-            <span className="today-cal__hour-label">{h.label}</span>
+            {/* The now label sits in the same gutter: drop an hour label it would cover. */}
+            {(now === null || Math.abs(now - h.top) > 14) && <span className="today-cal__hour-label">{h.label}</span>}
           </div>
         ))}
         <ul className="today-cal__events" aria-label="Today's events">
@@ -188,16 +198,14 @@ function DayCalendar({
           <div
             className="today-cal__upnext"
             style={{ top: block.top, minHeight: block.height - 2 }}
-            title={`Up next at ${clockLabel(block.start)}: ${upNext.title}`}
+            title={`Suggested slot for Up next (not in your calendar): ${timeLabel(block.start)} · ${upNext.title}`}
           >
-            <span className="visually-hidden">Up next at </span>
-            <span aria-hidden="true">▶ </span>
-            {clockLabel(block.start)} · {upNext.title}
+            <span className="today-cal__upnext-tag">Suggested</span> {upNext.title}
           </div>
         )}
         {now !== null && (
           <div ref={nowRef} className="today-cal__now" style={{ top: now }}>
-            <span className="today-cal__now-label">{clockLabel(today.now)}</span>
+            <span className="today-cal__now-label">{timeLabel(today.now)}</span>
           </div>
         )}
       </div>

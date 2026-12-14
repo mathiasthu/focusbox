@@ -68,9 +68,30 @@ export function minToPx(min: number): number {
   return (min / 60) * HOUR_PX;
 }
 
+/** "13:05": 24-hour, for prompts sent to Claude. */
 export function clockLabel(t: number): string {
   const d = new Date(t);
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function parts12(t: number): { hm: string; ap: "AM" | "PM" } {
+  const d = new Date(t);
+  const h = d.getHours();
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return { hm: `${h12}:${String(d.getMinutes()).padStart(2, "0")}`, ap: h < 12 ? "AM" : "PM" };
+}
+
+/** "1:05 PM": what the calendar shows, matching its "1 PM" hour labels. */
+export function timeLabel(t: number): string {
+  const p = parts12(t);
+  return `${p.hm} ${p.ap}`;
+}
+
+/** "9:00–10:30 AM", or "11:30 AM–12:30 PM" when the range crosses noon. */
+export function timeRange(start: number, end: number): string {
+  const a = parts12(start);
+  const b = parts12(end);
+  return a.ap === b.ap ? `${a.hm}–${b.hm} ${b.ap}` : `${a.hm} ${a.ap}–${b.hm} ${b.ap}`;
 }
 
 /** "8 AM" … "9 PM": one label per hour line. */
@@ -116,7 +137,7 @@ export function layoutEvents(events: CalEvent[], now: number): Placed[] {
         col,
         cols,
         tint: ((item.e.calendar % TINTS) + TINTS) % TINTS,
-        time: `${clockLabel(item.s)}–${clockLabel(item.en)}`,
+        time: timeRange(item.s, item.en),
       });
     }
     cluster = [];
@@ -161,6 +182,7 @@ const LABEL_PADDING_PX = 6;
  * the next event: one line for a short title, more for a long one. At least 30.
  */
 export function labelSlotMinutes(title: string): number {
+  // + 8: the small "SUGGESTED" tag in front of the title.
   const lines = Math.max(1, Math.ceil((title.trim().length + 8) / LABEL_CHARS_PER_LINE));
   const px = lines * LABEL_LINE_PX + LABEL_PADDING_PX;
   return Math.max(MIN_SLOT_MINUTES, Math.ceil(((px / HOUR_PX) * 60) / 5) * 5);

@@ -3,10 +3,13 @@ import {
   clipWords,
   daysBetween,
   eligible,
+  hiddenToday,
   localRank,
   localReason,
   signals,
   skipTask,
+  tier,
+  todaySource,
   waitingPerson,
   wordCount,
   type TodayTask,
@@ -72,7 +75,32 @@ describe("waitingPerson", () => {
   });
 });
 
-describe("localRank: the approved order", () => {
+describe("todaySource: Todoist's Today set", () => {
+  it("keeps tasks due today or overdue and drops future and undated ones", () => {
+    const today = task({ due: TODAY });
+    const overdue = task({ due: "2026-12-01" });
+    const future = task({ due: "2026-12-12", priority: 4 });
+    const undated = task({ project: "Luxvps", priority: 4 });
+    expect(todaySource([future, today, undated, overdue], TODAY).map((t) => t.id)).toEqual([today.id, overdue.id]);
+  });
+
+  it("falls back to undated tasks only when nothing is due today or overdue", () => {
+    const future = task({ due: "2026-12-12" });
+    const undated = task();
+    expect(todaySource([future, undated], TODAY).map((t) => t.id)).toEqual([undated.id]);
+  });
+
+  it("applies the label and project rules first, and counts what they hide today", () => {
+    const hidden = task({ due: TODAY, labels: ["claude-done"] });
+    const ideas = task({ due: TODAY, project: "Ideas" });
+    const hiddenLater = task({ due: "2026-12-20", labels: ["parked"] });
+    const shown = task({ due: TODAY });
+    expect(todaySource([hidden, ideas, hiddenLater, shown], TODAY).map((t) => t.id)).toEqual([shown.id]);
+    expect(hiddenToday([hidden, ideas, hiddenLater, shown], TODAY).map((t) => t.id)).toEqual([hidden.id, ideas.id]);
+  });
+});
+
+describe("localRank: the order (14 Dec 2026)", () => {
   it("deadline or money at risk beats someone waiting", () => {
     const waiting = task({ content: "Send the slides to Sam" });
     const deadline = task({ deadline: "2026-12-13" });
@@ -81,10 +109,10 @@ describe("localRank: the approved order", () => {
 
   it("money at risk only counts when it is due by tomorrow", () => {
     const later = task({ content: "Renew the domain", due: "2027-03-01", priority: 4 });
-    const now = task({ content: "Pay the invoice", due: "2026-12-12" });
-    const p1 = task({ priority: 4 });
+    const now = task({ content: "Pay the invoice", due: TODAY });
+    const p1 = task({ priority: 4, due: TODAY });
     const r = ids(localRank([later, p1, now], TODAY));
-    expect(r[0]).toBe(now.id);
+    expect(r).toEqual([now.id, p1.id]);
     expect(signals(later, TODAY).risk).toBe(false);
   });
 
@@ -100,10 +128,24 @@ describe("localRank: the approved order", () => {
     expect(ids(localRank([money, waiting], TODAY))).toEqual([waiting.id, money.id]);
   });
 
-  it("makes money beats priority", () => {
+  it("priority beats makes money", () => {
     const p1 = task({ priority: 4 });
-    const money = task({ project: "Momentum Minds" });
-    expect(ids(localRank([p1, money], TODAY))).toEqual([money.id, p1.id]);
+    const money = task({ project: "Momentum Minds", priority: 3 });
+    expect(ids(localRank([money, p1], TODAY))).toEqual([p1.id, money.id]);
+  });
+
+  it("makes money breaks a tie inside one priority", () => {
+    const plain = task({ priority: 4 });
+    const money = task({ project: "Luxvps", priority: 4 });
+    expect(ids(localRank([plain, money], TODAY))).toEqual([money.id, plain.id]);
+  });
+
+  it("puts each task on its rule level: at risk, waiting, then P1 to P4", () => {
+    const risk = task({ deadline: TODAY, priority: 1 });
+    const waiting = task({ content: "Reply to the landlord", priority: 1 });
+    const p1 = task({ priority: 4, project: "Luxvps" });
+    const p4 = task({ priority: 1 });
+    expect([risk, waiting, p1, p4].map((t) => tier(signals(t, TODAY)))).toEqual([0, 1, 2, 5]);
   });
 
   it("P1 > P2 > P3 > P4", () => {
@@ -119,7 +161,8 @@ describe("localRank: the approved order", () => {
     const ten = task({ due: "2026-12-01" });
     const future = task({ due: "2026-12-20" });
     const none = task();
-    expect(ids(localRank([future, one, none, ten], TODAY))).toEqual([ten.id, one.id, future.id, none.id]);
+    // Future and undated tasks aren't in the Today set at all.
+    expect(ids(localRank([future, one, none, ten], TODAY))).toEqual([ten.id, one.id]);
   });
 
   it("keeps Todoist's order on a full tie", () => {
@@ -161,7 +204,7 @@ describe("reasons", () => {
     const d = task({ deadline: TODAY });
     expect(localReason(d, signals(d, TODAY))).toBe("Deadline today");
     const m = task({ project: "Luxvps", priority: 4 });
-    expect(localReason(m, signals(m, TODAY))).toBe("Makes money (Luxvps) · P1");
+    expect(localReason(m, signals(m, TODAY))).toBe("P1 · Makes money (Luxvps)");
     const plain = task({ due: TODAY });
     expect(localReason(plain, signals(plain, TODAY))).toBe("Due today");
     const none = task();

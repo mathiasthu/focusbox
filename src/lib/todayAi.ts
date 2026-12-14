@@ -8,10 +8,12 @@
 // AI only suggests. Nothing here writes anywhere; the only Todoist writes are Done and
 // "Add as subtasks", both on the user's tap (useToday.ts).
 import {
-  clipWords,
   eligible,
   localRank,
   MONEY_PROJECTS,
+  projectNames,
+  signals,
+  tier,
   REASON_MAX_WORDS,
   TOP_N,
   type RankedTask,
@@ -99,9 +101,10 @@ export function rankSystemPrompt(): string {
     "Rank by this order, highest first:",
     "1. a deadline or money is at risk;",
     "2. someone else is waiting on it;",
-    `3. it makes money (projects ${money});`,
-    "4. priority P1, then P2, then P3;",
+    "3. priority P1, then P2, then P3, then P4;",
+    `4. within the same priority, tasks that make money (projects ${money}) first;`,
     "5. it has been overdue the longest.",
+    "Never move a task above one that sits higher in rules 1 to 3.",
     `Return the top ${TOP_N} tasks, best first, as JSON: {"top":[{"id","title","reason"}]}.`,
     "id: copy it exactly from the list. Never invent ids.",
     `reason: why it is next, at most ${REASON_MAX_WORDS} words, plain words, for example "Sam is waiting on it · 1 day overdue".`,
@@ -151,13 +154,36 @@ export function parseRanking(
     const base = byId.get(id);
     if (!base || skip.has(id) || picked.some((p) => p.task.id === id)) continue;
     const title = str(o.title).slice(0, MAX_TITLE_CHARS) || base.title;
-    const reason = clipWords(str(o.reason)) || base.reason;
-    picked.push({ task: base.task, title, reason });
+    // The reason stays the local one: it names the rule that put the task there, so the
+    // card never shows a "why" that doesn't match the order.
+    picked.push({ task: base.task, title, reason: base.reason });
     if (picked.length === TOP_N) break;
   }
   if (picked.length === 0) return null;
   const pickedIds = new Set(picked.map((p) => p.task.id));
-  return [...picked, ...local.filter((r) => !pickedIds.has(r.task.id))];
+  const merged = [...picked, ...local.filter((r) => !pickedIds.has(r.task.id))];
+  return keepTiers(merged, tasks, today, skip);
+}
+
+/**
+ * Claude may reorder tasks inside one rule level (at risk, waiting, P1 … P4) but never
+ * across levels: a stable sort by level keeps Claude's order within each level. Skipped
+ * tasks stay at the end, in their skip order.
+ */
+export function keepTiers(list: RankedTask[], tasks: TodayTask[], today: string, skip: Set<string>): RankedTask[] {
+  const notNames = projectNames(eligible(tasks));
+  const keyed = list.map((r, i) => ({
+    r,
+    i,
+    skipped: skip.has(r.task.id),
+    level: tier(signals(r.task, today, notNames)),
+  }));
+  keyed.sort((a, b) => {
+    if (a.skipped !== b.skipped) return a.skipped ? 1 : -1;
+    if (a.skipped) return a.i - b.i;
+    return a.level - b.level || a.i - b.i;
+  });
+  return keyed.map((k) => k.r);
 }
 
 /** The ranking to show: Claude's when it parsed, the local sort otherwise. */

@@ -183,10 +183,51 @@ body::after {
 
 /* ---------- Layout: 50 / 50 ---------- */
 .app {
+  position: relative; /* anchors the column dividers */
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr; /* App.tsx sets the real widths inline (ColumnDividers) */
   height: 100%;
   animation: fade-in 0.7s ease both;
+}
+
+/* Column dividers (ColumnDividers.tsx): a 7px grab strip just right of each column edge,
+   so it never sits on the scrollbar of the column to its left. The line shows on hover,
+   focus and while dragging. */
+.col-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 20;
+  width: 7px;
+  margin-left: -1px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.col-divider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+.col-divider:hover::after,
+.col-divider--drag::after {
+  background: var(--accent);
+}
+.col-divider:focus-visible {
+  outline: none;
+}
+.col-divider:focus-visible::after {
+  background: var(--accent);
+  width: 3px;
+}
+body.col-resizing,
+body.col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 @keyframes fade-in {
@@ -2872,6 +2913,16 @@ body::after {
   font-size: 12px;
   color: var(--ink-faint);
 }
+.today-cal__retry {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 .today-cal__grid {
   position: relative;
   margin: 8px 0 0 56px;
@@ -2933,14 +2984,23 @@ body::after {
   z-index: 2;
   box-sizing: border-box;
   padding: 3px 8px;
+  border: 1.5px dashed var(--accent);
   border-radius: 6px;
-  background: var(--accent);
-  color: var(--on-accent);
+  /* A suggestion, not an event: dashed outline and a soft fill instead of solid clay.
+     The column colour underneath keeps a "Free" event from showing through. */
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg);
+  color: var(--ink);
   font-size: 11.5px;
   font-weight: 600;
   line-height: 1.25;
   overflow-wrap: anywhere;
-  box-shadow: 0 4px 12px -6px var(--accent);
+}
+.today-cal__upnext-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
 }
 .today-cal__now {
   position: absolute;
@@ -2960,6 +3020,7 @@ body::after {
   color: var(--on-accent);
   font-size: 10px;
   font-weight: 700;
+  white-space: nowrap;
 }
 .today-cal__empty {
   display: flex;
@@ -3108,12 +3169,47 @@ body::after {
   flex-direction: column;
   gap: 8px;
   margin: 6px 0 0;
-  padding: 10px 0 0 20px;
+  padding: 10px 0 0;
   border-top: 1px solid var(--line);
+}
+/* Long Today lists scroll inside the card instead of pushing the timer away. */
+.upnext__rest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  margin: 0;
+  padding: 0 0 0 20px;
+  overflow-y: auto;
 }
 .upnext__rest-item {
   padding-left: 4px;
   font-size: 14px;
+  color: var(--ink-faint);
+}
+.upnext__rest-btn {
+  display: block;
+  width: 100%;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.upnext__rest-btn:hover {
+  background: var(--line);
+}
+.upnext__rest-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.upnext__hint {
+  margin: 0;
+  font-size: 12px;
   color: var(--ink-faint);
 }
 .upnext__rest-title {

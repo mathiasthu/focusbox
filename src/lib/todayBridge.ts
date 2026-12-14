@@ -92,13 +92,25 @@ export function getBridge(): Promise<TodayBridge> {
   return bridge;
 }
 
-/** A plain-words message for an error code from today.rs. */
-export function errorText(e: unknown): string {
+/** Error codes worth trying again by themselves (network, outage, rate limit). */
+export function isRetryable(e: unknown): boolean {
   const code = String(e ?? "");
+  return code === "offline" || code === "timeout" || code === "rate_limited" || code === "status" || code === "bad_response";
+}
+
+/**
+ * A plain-words message for an error code from today.rs. `service` names who couldn't be
+ * reached ("Todoist", "Google Calendar", "Claude"); today.rs reports an outage (5xx) and
+ * no network the same way, so the text doesn't blame the connection.
+ */
+export function errorText(e: unknown, service = "the service"): string {
+  const code = String(e ?? "");
+  if (code === "status") return "Focusbox couldn't read its saved keys";
+  if (code === "bad_response") return `${service} sent an answer Focusbox couldn't read`;
   if (code === "no_token") return "Add your Todoist key in Settings";
   if (code === "no_key") return "Add your Claude key in Settings";
   if (code === "auth") return "The saved key was refused. Check it in Settings";
-  if (code === "offline" || code === "timeout") return "Can't reach the service. Check your connection";
+  if (code === "offline" || code === "timeout") return `Can't reach ${service} right now`;
   if (code === "rate_limited") return "Too many requests. Try again in a minute";
   if (code === "reconnect") return "Google signed Focusbox out. Reconnect to see your calendar";
   if (code === "no_client") return GOOGLE_UNAVAILABLE;

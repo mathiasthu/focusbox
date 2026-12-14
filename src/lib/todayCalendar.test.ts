@@ -8,6 +8,8 @@ import {
   layoutEvents,
   nowLine,
   remainingEvents,
+  timeLabel,
+  timeRange,
   upNextBlock,
   type CalEvent,
 } from "./todayCalendar";
@@ -49,7 +51,7 @@ describe("layoutEvents", () => {
     const [p] = layoutEvents([ev("a", 9, 0, 10, 30)], NOW);
     expect(p.top).toBe(HOUR_PX);
     expect(p.height).toBe(1.5 * HOUR_PX);
-    expect(p).toMatchObject({ col: 0, cols: 1, time: "9:00–10:30" });
+    expect(p).toMatchObject({ col: 0, cols: 1, time: "9:00–10:30 AM" });
   });
 
   it("clips at the edges and drops what's outside", () => {
@@ -142,6 +144,15 @@ describe("upNextBlock: next free slot", () => {
   it("returns null when nothing fits before 10 PM", () => {
     expect(upNextBlock(at(11, 3), 30, [ev("all", 11, 0, 21, 45)])).toBeNull();
     expect(upNextBlock(at(21, 40), 30, [])).toBeNull();
+  });
+});
+
+describe("timeLabel / timeRange (calendar display)", () => {
+  it("uses the same 12-hour style as the hour labels", () => {
+    expect(timeLabel(at(13, 52))).toBe("1:52 PM");
+    expect(timeLabel(at(0, 5))).toBe("12:05 AM");
+    expect(timeRange(at(9, 0), at(10, 30))).toBe("9:00–10:30 AM");
+    expect(timeRange(at(11, 30), at(12, 30))).toBe("11:30 AM–12:30 PM");
   });
 });
 

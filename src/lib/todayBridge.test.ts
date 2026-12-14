@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorText, GOOGLE_UNAVAILABLE, statusAfterEventsError, type TodayStatus } from "./todayBridge";
+import { errorText, GOOGLE_UNAVAILABLE, isRetryable, statusAfterEventsError, type TodayStatus } from "./todayBridge";
 
 const connected: TodayStatus = { todoist: true, claude: true, google: "connected", googleEmail: "you@example.com" };
 
@@ -24,5 +24,17 @@ describe("Google status after a calendar error", () => {
   it("explains the codes in plain words", () => {
     expect(errorText("no_client")).toBe(GOOGLE_UNAVAILABLE);
     expect(errorText("reconnect")).toMatch(/Reconnect/);
+  });
+});
+
+describe("errorText names the service and doesn't blame the connection", () => {
+  it("says who couldn't be reached", () => {
+    expect(errorText("offline", "Todoist")).toBe("Can't reach Todoist right now");
+    expect(errorText("timeout", "Google Calendar")).toBe("Can't reach Google Calendar right now");
+    expect(errorText("offline")).not.toMatch(/connection/i);
+  });
+  it("only network, outage and rate-limit errors retry by themselves", () => {
+    for (const c of ["offline", "timeout", "rate_limited", "status", "bad_response"]) expect(isRetryable(c)).toBe(true);
+    for (const c of ["auth", "no_token", "reconnect", "not_connected", "no_client", null]) expect(isRetryable(c)).toBe(false);
   });
 });

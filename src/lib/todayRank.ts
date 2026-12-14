@@ -5,11 +5,15 @@
 // file filters it, ranks it with a plain local sort, and writes the one-line "why".
 // todayAi.ts may replace the order with Claude's, but this sort is always the fallback.
 //
-// Ranking order (approved 11 Dec 2026), highest first:
+// Which tasks (decided 14 Dec 2026): Todoist's Today set, i.e. due today or overdue.
+// Undated tasks only come in when nothing is due today or overdue.
+//
+// Ranking order (14 Dec 2026, replaces the 11 Dec order where money came before
+// priority), highest first:
 //   1. deadline or money at risk
 //   2. someone else is waiting on it
-//   3. makes money (Luxvps, Momentum Minds)
-//   4. priority P1 > P2 > P3 (> P4)
+//   3. priority P1 > P2 > P3 > P4
+//   4. inside one priority: makes money (Luxvps, Momentum Minds) first
 //   5. overdue longest
 // Ties keep Todoist's own order (the order the tasks arrived in).
 
@@ -54,14 +58,40 @@ export function daysBetween(a: string, b: string): number {
   return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86_400_000);
 }
 
+function wellFormed(t: TodayTask): boolean {
+  return !!t && typeof t.id === "string" && !!t.content?.trim();
+}
+
+function hiddenByRule(t: TodayTask): boolean {
+  return (
+    t.labels.some((l) => SKIP_LABELS.includes(l.toLowerCase())) ||
+    SKIP_PROJECTS.includes(t.project.trim().toLowerCase())
+  );
+}
+
 /** Tasks that may be ranked at all: not parked, not claude-done, not in Ideas. */
 export function eligible(tasks: TodayTask[]): TodayTask[] {
-  return tasks.filter((t) => {
-    if (!t || typeof t.id !== "string" || !t.content?.trim()) return false;
-    if (t.labels.some((l) => SKIP_LABELS.includes(l.toLowerCase()))) return false;
-    if (SKIP_PROJECTS.includes(t.project.trim().toLowerCase())) return false;
-    return true;
-  });
+  return tasks.filter((t) => wellFormed(t) && !hiddenByRule(t));
+}
+
+/** Due today or overdue (a task with no valid due date is not). */
+export function dueByToday(t: TodayTask, today: string): boolean {
+  return !!t.due && DAY_RE.test(t.due) && daysBetween(t.due, today) >= 0;
+}
+
+/**
+ * The tasks Up next picks from: eligible tasks due today or overdue, the same set as
+ * Todoist's Today view. Only when there are none, the eligible tasks with no due date.
+ */
+export function todaySource(tasks: TodayTask[], today: string): TodayTask[] {
+  const elig = eligible(tasks);
+  const due = elig.filter((t) => dueByToday(t, today));
+  return due.length ? due : elig.filter((t) => !t.due);
+}
+
+/** Due-today or overdue tasks left out by the label/project rules (shown as "N hidden"). */
+export function hiddenToday(tasks: TodayTask[], today: string): TodayTask[] {
+  return tasks.filter((t) => wellFormed(t) && hiddenByRule(t) && dueByToday(t, today));
 }
 
 // Money at risk: only counts when the task is also due (or overdue) by tomorrow, so a
@@ -123,12 +153,22 @@ export function signals(t: TodayTask, today: string, notNames?: Set<string>): Si
   return { risk, deadlineIn, waiting, person, money, p, overdue, dueIn };
 }
 
+/**
+ * The rule level a task sits on: at risk, someone waiting, then P1 to P4. Claude may
+ * reorder tasks inside one level but never across levels (enforced in todayAi.ts).
+ */
+export function tier(s: Signals): number {
+  if (s.risk) return 0;
+  if (s.waiting) return 1;
+  return 1 + s.p;
+}
+
 /** Negative when `a` should come first. */
-function compare(a: Signals, b: Signals): number {
+export function compare(a: Signals, b: Signals): number {
   if (a.risk !== b.risk) return a.risk ? -1 : 1;
   if (a.waiting !== b.waiting) return a.waiting ? -1 : 1;
-  if (a.money !== b.money) return a.money ? -1 : 1;
   if (a.p !== b.p) return a.p - b.p;
+  if (a.money !== b.money) return a.money ? -1 : 1;
   if (a.overdue !== b.overdue) return b.overdue - a.overdue;
   return 0;
 }
@@ -169,8 +209,8 @@ export function localReason(t: TodayTask, s: Signals): string {
   }
   if (s.person) parts.push(`${s.person} is waiting on it`);
   else if (s.waiting) parts.push("Someone is waiting");
-  if (s.money && parts.length < 2) parts.push(`Makes money (${t.project.trim()})`);
   if (s.p <= 3 && parts.length < 2) parts.push(`P${s.p}`);
+  if (s.money && parts.length < 2) parts.push(`Makes money (${t.project.trim()})`);
   if (s.overdue > 0) parts.push(`${plural(s.overdue, "day")} overdue`);
   if (t.minutes && t.minutes > 0) parts.push(`${t.minutes} min`);
   if (s.overdue === 0 && s.dueIn === 0) parts.push("Due today");
@@ -178,14 +218,19 @@ export function localReason(t: TodayTask, s: Signals): string {
   return clipWords(parts.join(" · "));
 }
 
+/** Project names (lower case): words the "someone is waiting" rule never reads as people. */
+export function projectNames(tasks: TodayTask[]): Set<string> {
+  return new Set(tasks.map((t) => t.project.trim().toLowerCase()).filter(Boolean));
+}
+
 /**
- * The plain local sort. `skipped` ids (tapped Skip today) go to the end, in skip order.
- * Returns every eligible task, ranked; callers take the first TOP_N.
+ * The plain local sort over `todaySource`. `skipped` ids (tapped Skip today) go to the
+ * end, in skip order. Returns every task in the source, ranked.
  */
 export function localRank(tasks: TodayTask[], today: string, skipped: string[] = []): RankedTask[] {
-  const elig = eligible(tasks);
-  const projectNames = new Set(elig.map((t) => t.project.trim().toLowerCase()).filter(Boolean));
-  const list = elig.map((task, i) => ({ task, i, s: signals(task, today, projectNames) }));
+  const elig = todaySource(tasks, today);
+  const notNames = projectNames(eligible(tasks));
+  const list = elig.map((task, i) => ({ task, i, s: signals(task, today, notNames) }));
   const skipAt = new Map(skipped.map((id, i) => [id, i]));
   list.sort((a, b) => {
     const sa = skipAt.get(a.task.id);

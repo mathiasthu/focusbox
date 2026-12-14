@@ -9,6 +9,14 @@ import type { CalEvent } from "./todayCalendar";
 const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
 // ?google=0 (not connected), ?google=reconnect, ?google=unavailable (no client in the build).
 const googleParam = params.get("google");
+// ?fail=N: the first N task and event loads fail as "offline", to see the retry.
+let failsLeft = Math.max(0, Number(params.get("fail")) || 0);
+function maybeFail(): void {
+  if (failsLeft > 0) {
+    failsLeft--;
+    throw "offline";
+  }
+}
 const initialGoogle: GoogleState =
   googleParam === "0" ? "disconnected" : googleParam === "reconnect" ? "reconnect" : googleParam === "unavailable" ? "unavailable" : "connected";
 
@@ -59,7 +67,10 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const mockBridge: TodayBridge = {
   status: async () => ({ ...status }),
-  tasks: async () => tasks.map((t) => ({ ...t })),
+  tasks: async () => {
+    maybeFail();
+    return tasks.map((t) => ({ ...t }));
+  },
   closeTask: async (id) => {
     tasks = tasks.filter((t) => t.id !== id);
   },
@@ -96,10 +107,12 @@ export const mockBridge: TodayBridge = {
       }),
     };
   },
-  events: async () =>
-    status.google === "connected"
+  events: async () => {
+    maybeFail();
+    return status.google === "connected"
       ? events()
-      : Promise.reject(status.google === "reconnect" ? "reconnect" : "not_connected"),
+      : Promise.reject(status.google === "reconnect" ? "reconnect" : "not_connected");
+  },
   todoistSetToken: async () => "ok",
   todoistClearToken: async () => {},
   claudeSetKey: async () => "ok",

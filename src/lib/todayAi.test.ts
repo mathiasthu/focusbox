@@ -54,7 +54,7 @@ describe("extractJson", () => {
 });
 
 describe("parseRanking", () => {
-  it("puts Claude's picks first, then the rest in local order", () => {
+  it("never moves a task across rule levels, and keeps its rewritten title", () => {
     const text = JSON.stringify({
       top: [
         { id: "c", title: "List the 3 specs that matter", reason: "Unblocks the purchase" },
@@ -62,9 +62,16 @@ describe("parseRanking", () => {
       ],
     });
     const r = parseRanking(text, TASKS, TODAY)!;
-    expect(r.map((x) => x.task.id)).toEqual(["c", "b", "a", "d", "e", "f"]);
-    expect(r[0].title).toBe("List the 3 specs that matter");
-    expect(r[0].task.content).toBe("Find out which laptop to buy");
+    // a is P1, b P2, c to f P4: Claude can't lift the P4 task above them.
+    expect(r.map((x) => x.task.id)).toEqual(["a", "b", "c", "d", "e", "f"]);
+    expect(r[2].title).toBe("List the 3 specs that matter");
+    expect(r[2].task.content).toBe("Find out which laptop to buy");
+  });
+
+  it("puts Claude's picks first inside one rule level", () => {
+    const text = JSON.stringify({ top: [{ id: "e", title: "E", reason: "r" }, { id: "d", title: "D", reason: "r" }] });
+    const r = parseRanking(text, TASKS, TODAY)!;
+    expect(r.map((x) => x.task.id)).toEqual(["a", "b", "e", "d", "c", "f"]);
   });
 
   it("drops unknown, ineligible, skipped and duplicate ids", () => {
@@ -82,12 +89,14 @@ describe("parseRanking", () => {
     expect(r[0].title).toBe("A");
   });
 
-  it("caps reasons at 12 words and fills blanks from the local sort", () => {
+  it("keeps the local reason (it names the rule) and fills a blank title", () => {
     const long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
     const r = parseRanking(JSON.stringify({ top: [{ id: "a", title: "", reason: long }, { id: "b", title: "B", reason: "" }] }), TASKS, TODAY)!;
-    expect(wordCount(r[0].reason)).toBe(12);
+    const local = localRank(TASKS, TODAY);
+    expect(r[0].reason).toBe(local.find((x) => x.task.id === "a")!.reason);
+    expect(wordCount(r[0].reason)).toBeLessThanOrEqual(12);
     expect(r[0].title).toBe("Task a");
-    expect(r[1].reason).toBe(localRank(TASKS, TODAY).find((x) => x.task.id === "b")!.reason);
+    expect(r[1].reason).toBe(local.find((x) => x.task.id === "b")!.reason);
   });
 
   it("takes at most 5 picks", () => {
@@ -117,7 +126,7 @@ describe("rankWithFallback", () => {
   it("a good answer is used", () => {
     const r = rankWithFallback('{"top":[{"id":"e","title":"E","reason":"r"}]}', TASKS, TODAY);
     expect(r.source).toBe("ai");
-    expect(r.ranked[0].task.id).toBe("e");
+    expect(r.ranked.map((x) => x.task.id)).toEqual(["a", "b", "e", "c", "d", "f"]);
   });
 });
 
@@ -139,7 +148,8 @@ describe("prompts", () => {
   it("the ranking prompt states the approved order and the word limit", () => {
     const s = rankSystemPrompt();
     expect(s.indexOf("deadline or money")).toBeLessThan(s.indexOf("waiting"));
-    expect(s.indexOf("waiting")).toBeLessThan(s.indexOf("makes money"));
+    expect(s.indexOf("waiting")).toBeLessThan(s.indexOf("priority P1"));
+    expect(s.indexOf("priority P1")).toBeLessThan(s.indexOf("make money"));
     expect(s).toContain("Luxvps, Momentum Minds");
     expect(s).toContain("at most 12 words");
     expect(rankUserPrompt([TASKS[0]], TODAY, "Fri")).toContain("Today is Fri 2026-12-11.");

@@ -40,6 +40,7 @@ import {
 } from "./lib/todaySettings";
 import MobileNotesChecklist from "./components/MobileNotesChecklist";
 import Notes, { LINE_DRAG_MIME } from "./components/Notes";
+import ColumnDividers, { useColumnLayout } from "./components/ColumnDividers";
 import FocusCard from "./components/FocusCard";
 import Settings from "./components/Settings";
 import SpotifyPlayer from "./components/SpotifyPlayer";
@@ -687,6 +688,21 @@ export default function App() {
   const todayOn = todayEnabled && todayAvailable && !mobileWeb && !demo;
   const todayView = useToday(todayOn, todayModel);
 
+  // Cmd+R / Ctrl+R with the Today view on: load Todoist and the calendar again, instead
+  // of reloading the window (which would drop a running timer).
+  const reloadToday = todayView.reload;
+  useEffect(() => {
+    if (!todayOn) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        void reloadToday();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [todayOn, reloadToday]);
+
   /** Start on a task (Up next, or an Ask answer): set the timer to its length if it has one. */
   function startTodayTask(minutes: number | null, taskId: string) {
     const t = timerRef.current;
@@ -761,6 +777,9 @@ export default function App() {
     }
   }
 
+  // Column widths (draggable dividers). A hook, so it sits above the loading return.
+  const columns = useColumnLayout((habitsEnabled && !mobileWeb && !demo) || todayOn, !mobileWeb);
+
   if (!loaded) {
     return <div className="loading">Loading…</div>;
   }
@@ -785,6 +804,7 @@ export default function App() {
       className={
         mobileWeb ? "mobile-notes-app" : `app${showLeft ? " app--habits" : ""}`
       }
+      style={mobileWeb ? undefined : { gridTemplateColumns: columns.gridTemplateColumns }}
     >
       {showLeft &&
         (todayOn ? (
@@ -855,6 +875,7 @@ export default function App() {
           onTick={handleTimerTick}
           onFinish={handleTimerFinish}
           controlRef={timerRef}
+          startLabel={todayOn ? "Start timer" : "Start"}
         />
         {startPromptVisible && (
           <StartTimerPrompt
@@ -901,6 +922,7 @@ export default function App() {
           focusDone={!!focusTask?.done}
         />
       </main>
+      <ColumnDividers layout={columns} />
       </>
       )}
 
