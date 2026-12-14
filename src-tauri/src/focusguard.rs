@@ -668,6 +668,12 @@ pub struct Machine {
     last_wall_ms: Option<u64>,
     /// The app in front when the ten minutes ran out, while the fresh Today data is awaited.
     ask: Option<FrontApp>,
+    /// The previous step was inside a "10 more minutes" snooze (wall clock before
+    /// `snoozed_until`). Lets `step_at` tell a snooze running out from any other way into Start.
+    was_snoozed: bool,
+    /// Start was entered because a snooze ran out: the ten minutes count as already served,
+    /// so the first usable Front step asks at once. Cleared by anything that restarts the count.
+    snooze_served: bool,
 }
 
 impl Default for Machine {
@@ -686,6 +692,8 @@ impl Default for Machine {
             start_ms: 0,
             last_wall_ms: None,
             ask: None,
+            was_snoozed: false,
+            snooze_served: false,
         }
     }
 }
@@ -753,6 +761,7 @@ impl Machine {
     pub fn drop_ask(&mut self) {
         self.ask = None;
         self.start_ms = 0;
+        self.snooze_served = false;
     }
 
     /// Close a start nudge that is up; `why` goes to the log.
@@ -799,6 +808,8 @@ impl Machine {
                 .last_wall_ms
                 .is_some_and(|l| wall_ms.saturating_sub(l) >= cfg.idle_after_secs.saturating_mul(1000));
         self.last_wall_ms = Some(wall_ms);
+        let snooze_ran_out = self.was_snoozed && wall_ms >= cfg.start.memory.snoozed_until;
+        self.was_snoozed = wall_ms < cfg.start.memory.snoozed_until;
 
         // A different task is a new task session.
         if cfg.task_key != self.task_key {
@@ -836,13 +847,21 @@ impl Machine {
             // A step that changes the mode counts no start time.
             self.start_ms = 0;
             self.ask = None;
+            self.snooze_served = false;
             self.mode = mode;
             if mode == Mode::Start {
-                return out;
+                // A snooze that ran out counts the ten minutes as served: the first usable
+                // Front step asks. After a sleep it restarts from zero like any other way in.
+                self.snooze_served = snooze_ran_out && !slept;
+                if !self.snooze_served {
+                    return out;
+                }
             }
         }
         if slept {
             self.start_ms = 0;
+            self.ask = None;
+            self.snooze_served = false;
         }
 
         match (mode, sample) {
@@ -853,11 +872,13 @@ impl Machine {
                 self.close_start("call", &mut out);
                 self.ask = None;
                 self.start_ms = 0;
+                self.snooze_served = false;
             }
             (Mode::Start, Some(Sample::Away)) => {
                 self.close_start("locked", &mut out);
                 self.ask = None;
                 self.start_ms = 0;
+                self.snooze_served = false;
             }
             (Mode::Start, Some(Sample::Front(app))) => {
                 // Frozen while a nudge is up or the fresh data is awaited. Idle time does not
@@ -867,10 +888,12 @@ impl Machine {
                 }
                 if is_away(cfg, app, false) {
                     self.start_ms = 0;
+                    self.snooze_served = false;
                     return out;
                 }
                 self.start_ms += dt;
-                if self.start_ms >= START_AFTER_MS {
+                if self.snooze_served || self.start_ms >= START_AFTER_MS {
+                    self.snooze_served = false;
                     self.start_ms = 0;
                     self.ask = Some(app.clone());
                     out.push(Action::AskFresh);
@@ -940,6 +963,7 @@ impl Machine {
         self.off_ms = 0;
         self.start_ms = 0;
         self.ask = None;
+        self.snooze_served = false;
     }
 }
 
@@ -3942,5 +3966,106 @@ mod tests {
         );
         let v = serde_json::to_value(StartMemory { snoozes_in_row: 2, ..Default::default() }).unwrap();
         assert_eq!(v["snoozesInRow"], 2);
+    }
+
+    #[test]
+    fn sleep_drops_a_pending_ask() {
+        let c = start_cfg();
+        let code = app("com.microsoft.VSCode", None);
+        let mut m = Machine::default();
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 0, 600_000)), 1);
+        assert!(m.asking());
+        // Lid closed inside the freshness wait: the wall clock jumped, the monotonic one did not.
+        let out = m.step_at(&c, Mode::Start, Some(&code), 602_000, 602_000 + 3_600_000);
+        assert_eq!(asked(&out), 0);
+        assert!(!m.asking());
+        assert!(m.nudge().is_none());
+        // Nothing asks or opens until 600 s of Front steps after the wake.
+        let off = 3_600_000;
+        let out = run_start_at(&mut m, &c, &code, 604_000, 1_200_000, off);
+        assert_eq!(asked(&out), 0);
+        assert!(m.nudge().is_none() && !m.asking());
+        assert_eq!(asked(&run_start_at(&mut m, &c, &code, 1_202_000, 1_202_000, off)), 1);
+    }
+
+    /// Config whose snooze runs out at 1_202_000 (pressed at 602_000).
+    fn snoozed_cfg() -> GuardConfig {
+        let mut c = start_cfg();
+        c.start.memory = snoozed(&StartMemory::default(), 602_000, "2026-12-14");
+        assert_eq!(c.start.memory.snoozed_until, 1_202_000);
+        c
+    }
+
+    /// Nudge shown at 600_000, answered at 602_000 with a snooze, then quiet (Idle mode)
+    /// through `until` (ms, inclusive). Returns the actions of the quiet steps.
+    fn snooze_quiet_until(m: &mut Machine, c: &GuardConfig, until: u64) -> Vec<Action> {
+        let code = app("com.microsoft.VSCode", None);
+        assert_eq!(asked(&run_start(m, &start_cfg(), &code, 0, 600_000)), 1);
+        assert!(m.open_start(0).is_some());
+        m.resolve();
+        let mut out = Vec::new();
+        let mut t = 602_000;
+        while t <= until {
+            out.extend(m.step_at(c, Mode::Idle, None, t, t));
+            t += 2000;
+        }
+        out
+    }
+
+    #[test]
+    fn a_snooze_running_out_asks_at_once() {
+        let c = snoozed_cfg();
+        let mut m = Machine::default();
+        let code = app("com.microsoft.VSCode", None);
+        assert!(snooze_quiet_until(&mut m, &c, 1_200_000).is_empty());
+        // The snooze runs out: the very first Front step in Start asks, exactly once.
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_202_000, 1_202_000)), 1);
+        assert!(m.asking());
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_204_000, 1_800_000)), 0);
+    }
+
+    #[test]
+    fn a_snooze_running_out_during_a_call_waits() {
+        let c = snoozed_cfg();
+        let mut m = Machine::default();
+        let code = app("com.microsoft.VSCode", None);
+        assert!(snooze_quiet_until(&mut m, &c, 1_200_000).is_empty());
+        // In a call at and after the snooze runs out, for 5 minutes.
+        let out = run_start(&mut m, &c, &Sample::Meeting, 1_202_000, 1_502_000);
+        assert_eq!(asked(&out), 0);
+        // Then Front: the count restarts from the last Meeting step.
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_504_000, 2_100_000)), 0);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 2_102_000, 2_102_000)), 1);
+    }
+
+    #[test]
+    fn a_snooze_running_out_while_locked_or_after_sleep_counts_from_zero() {
+        let code = app("com.microsoft.VSCode", None);
+        let c = snoozed_cfg();
+        let mut m = Machine::default();
+        snooze_quiet_until(&mut m, &c, 1_200_000);
+        assert_eq!(asked(&run_start(&mut m, &c, &Sample::Away, 1_202_000, 1_300_000)), 0);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_302_000, 1_898_000)), 0);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_900_000, 1_900_000)), 1);
+
+        // The Mac slept through the end of the snooze.
+        let mut m = Machine::default();
+        snooze_quiet_until(&mut m, &c, 1_200_000);
+        let off = 3_600_000;
+        assert_eq!(asked(&m.step_at(&c, Mode::Start, Some(&code), 1_202_000, 1_202_000 + off)), 0);
+        assert_eq!(asked(&run_start_at(&mut m, &c, &code, 1_204_000, 1_800_000, off)), 0);
+        assert_eq!(asked(&run_start_at(&mut m, &c, &code, 1_802_000, 1_802_000, off)), 1);
+    }
+
+    #[test]
+    fn other_ways_into_start_still_count_from_zero() {
+        // A timer that stopped after the snooze had already run out is not a snooze ending.
+        let c = snoozed_cfg();
+        let code = app("com.microsoft.VSCode", None);
+        let mut m = Machine::default();
+        snooze_quiet_until(&mut m, &c, 1_300_000);
+        // The entering step counts nothing, so the ask comes 600 s after it.
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_302_000, 1_900_000)), 0);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_902_000, 1_902_000)), 1);
     }
 }
