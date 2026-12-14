@@ -250,7 +250,8 @@ export function useToday(enabled: boolean, model: TodayModel) {
       setRanking(false);
       return;
     }
-    const r = rankWithFallback(text, tasks, day, skipped);
+    // Re-read the skipped list: a Not today tapped while Claude was answering must stay last.
+    const r = rankWithFallback(text, tasks, day, skippedRef.current);
     if (text !== null && r.source === "local") note = "Claude's answer couldn't be read, so this is the plain sort";
     putRanked(r.ranked);
     setSource(r.source);
