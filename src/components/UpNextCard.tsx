@@ -1,35 +1,48 @@
 import { useEffect, useRef, useState } from "react";
 import type { TodayState } from "../hooks/useToday";
+import type { RankedTask } from "../lib/todayRank";
 
 interface Props {
   today: TodayState;
+  /** The timer is running (not paused): the "then" and rest rows wait until it stops. */
+  timerRunning: boolean;
   onStart: (minutes: number | null, taskId: string) => void;
   onOpenSettings: () => void;
 }
 
-// "Up next" above the timer: the top-ranked Todoist task, one line on why, and
-// Start / Done / Skip. Start runs the timer on it. Done closes it in Todoist after a 5 s
-// undo window. Skip only moves it down here and never changes Todoist.
-// "See all" lists every task due today or overdue; clicking one makes it Up next (local
-// only). A failed load shows a Retry button and also retries by itself (useToday).
-export default function UpNextCard({ today, onStart, onOpenSettings }: Props) {
+const LOCKED = "Pause or finish the current task first";
+
+// The card above the timer: Today's 3. Each morning it proposes three Todoist tasks; "Looks
+// right" confirms them and the card then shows the current one with a first step, plus Start /
+// Done / Not today. Start runs the timer on it. Done closes it in Todoist after a 5 s undo
+// window. Not today only moves it down here and never changes Todoist. Rows swap or reorder the
+// pick (local only). A failed load shows a Retry button and also retries by itself (useToday).
+export default function UpNextCard({ today, timerRunning, onStart, onOpenSettings }: Props) {
   const [open, setOpen] = useState(false);
+  // Proposal: the row whose "swap" list is open.
+  const [swapOpen, setSwapOpen] = useState<number | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
-  // A row picked from the list leaves the list (it becomes Up next), so its button goes
-  // away: move keyboard focus to the new Up next title instead of dropping it on <body>.
+  const swapRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  // A row picked from a list leaves it, so its button goes away: move keyboard focus to the
+  // card title (active) or to the row's swap button (proposal has no title) instead of <body>.
   const focusTitle = useRef(false);
-  const list = today.ranked ?? [];
-  const item = list[0] ?? null;
-  const rest = list.slice(1);
-  const count = list.length;
+  const focusSwap = useRef<number | null>(null);
+  const { three, current: item } = today;
   const hidden = today.hidden.length;
-  const active = item && today.activeId === item.task.id;
+  const active = !!item && today.activeId === item.task.id;
+  const locked = timerRunning && active;
   const itemId = item?.task.id;
+  const threeKey = three.three.map((t) => t.task.id).join(",");
   useEffect(() => {
-    if (!focusTitle.current) return;
-    focusTitle.current = false;
-    titleRef.current?.focus();
-  }, [itemId]);
+    if (focusTitle.current) {
+      focusTitle.current = false;
+      titleRef.current?.focus();
+    }
+    if (focusSwap.current !== null) {
+      swapRefs.current[focusSwap.current]?.focus();
+      focusSwap.current = null;
+    }
+  }, [itemId, threeKey]);
   const errorLine = today.errorMessage ? (
     <p className="upnext__note upnext__note--error" role="status">
       {today.errorMessage}
@@ -39,6 +52,18 @@ export default function UpNextCard({ today, onStart, onOpenSettings }: Props) {
       </button>
     </p>
   ) : null;
+  const note =
+    errorLine ??
+    (today.aiNote && (
+      <p className="upnext__note" role="status">
+        {today.aiNote}
+      </p>
+    ));
+  const hiddenHint = hidden > 0 && (
+    <p className="upnext__hint" title={today.hidden.map((t) => t.content).join("\n")}>
+      {hidden} more due today hidden (labelled parked or claude-done, or in Ideas).
+    </p>
+  );
 
   if (!today.status && !today.ranked) {
     return <section className="upnext upnext--loading" aria-label="Up next" aria-busy="true" />;
@@ -58,7 +83,32 @@ export default function UpNextCard({ today, onStart, onOpenSettings }: Props) {
     );
   }
 
-  if (!item) {
+  const rest = three.rest;
+
+  if (three.state === "finished") {
+    return (
+      <section className="upnext" aria-label="Up next">
+        <div className="upnext__top">
+          <span className="upnext__label">Today's 3 done</span>
+        </div>
+        {rest.length > 0 ? (
+          <>
+            <p className="upnext__hint">{rest.length} more due today</p>
+            <div className="upnext__actions">
+              <button type="button" className="upnext__btn upnext__btn--primary" onClick={() => today.pickMore()}>
+                Pick 3 more
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="upnext__why">Nothing else due today. Nice work.</p>
+        )}
+        {note}
+      </section>
+    );
+  }
+
+  if (three.state === "empty" || !item) {
     return (
       <section className="upnext" aria-label="Up next">
         <span className="upnext__label">Up next</span>
@@ -71,32 +121,91 @@ export default function UpNextCard({ today, onStart, onOpenSettings }: Props) {
     );
   }
 
+  if (three.state === "proposal") {
+    return (
+      <section className="upnext" aria-label="Up next">
+        <div className="upnext__top">
+          <span className="upnext__label">Today's 3</span>
+        </div>
+        <ol className="upnext__three">
+          {three.three.map((t, i) => (
+            <li key={t.task.id} className="upnext__row">
+              <div className="upnext__row-head">
+                <div className="upnext__row-text">
+                  <span className="upnext__rest-title">{t.title}</span>
+                  <span className="upnext__rest-why">{t.reason}</span>
+                </div>
+                {rest.length > 0 && (
+                  <button
+                    type="button"
+                    className="upnext__more"
+                    ref={(el) => {
+                      swapRefs.current[i] = el;
+                    }}
+                    aria-expanded={swapOpen === i}
+                    aria-controls={`upnext-swap-${i}`}
+                    onClick={() => setSwapOpen(swapOpen === i ? null : i)}
+                  >
+                    swap
+                  </button>
+                )}
+              </div>
+              {swapOpen === i && (
+                <div id={`upnext-swap-${i}`} className="upnext__rest">
+                  <RestList
+                    rest={rest}
+                    disabled={false}
+                    onPick={(r) => {
+                      focusSwap.current = i;
+                      setSwapOpen(null);
+                      today.swapRow(i, r);
+                    }}
+                  />
+                  {hiddenHint}
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+        {rest.length > 0 && <p className="upnext__hint">{rest.length} more due today</p>}
+        <div className="upnext__actions">
+          <button type="button" className="upnext__btn upnext__btn--primary" onClick={() => today.confirmThree()}>
+            Looks right
+          </button>
+        </div>
+        {note}
+      </section>
+    );
+  }
+
+  const others = three.three.filter((t) => t.task.id !== itemId);
+  const pickRest = (r: RankedTask) => {
+    focusTitle.current = true;
+    setOpen(false);
+    today.makeCurrent(r);
+  };
+  const restLine = three.urgent > 0 ? `${three.urgent} urgent · ${rest.length} more due today` : `${rest.length} more due today`;
+
   return (
     <section className={`upnext${active ? " upnext--active" : ""}`} aria-label="Up next">
       <div className="upnext__top">
-        <span className="upnext__label">{active ? "On the timer" : "Up next"}</span>
-        {(count > 1 || hidden > 0) && (
-          <button
-            type="button"
-            className="upnext__more"
-            aria-expanded={open}
-            aria-controls="upnext-rest"
-            onClick={() => setOpen((o) => !o)}
-          >
-            1 of {count} · {open ? "hide" : `see all ${count}`}
-          </button>
-        )}
+        <span className="upnext__label">
+          {active ? "On the timer" : "Now"} · {three.position} of {three.total}
+        </span>
       </div>
       <h2 className="upnext__title" ref={titleRef} tabIndex={-1}>
         {item.title}
       </h2>
-      <p className="upnext__why">{item.reason}</p>
+      <p className="upnext__why">{item.firstStep ? `First step: ${item.firstStep}` : item.reason}</p>
       <div className="upnext__actions">
         {!active && (
           <button
             type="button"
             className="upnext__btn upnext__btn--primary"
-            onClick={() => onStart(item.task.minutes, item.task.id)}
+            onClick={() => {
+              setOpen(false);
+              onStart(item.task.minutes, item.task.id);
+            }}
           >
             Start task
           </button>
@@ -104,46 +213,76 @@ export default function UpNextCard({ today, onStart, onOpenSettings }: Props) {
         <button type="button" className="upnext__btn" onClick={() => today.done(item)} disabled={!!today.pendingDone}>
           Done
         </button>
-        <button type="button" className="upnext__btn" onClick={() => today.skip(item)}>
-          Skip
+        <button type="button" className="upnext__btn" onClick={() => today.notToday(item)}>
+          Not today
         </button>
       </div>
-      {errorLine ??
-        (today.aiNote && (
-          <p className="upnext__note" role="status">
-            {today.aiNote}
-          </p>
-        ))}
-      {open && (rest.length > 0 || hidden > 0) && (
+      {note}
+      {others.length > 0 && (
+        <ul className="upnext__rest-list upnext__then">
+          {others.map((t) => (
+            <li key={t.task.id} className="upnext__rest-item">
+              <button
+                type="button"
+                className="upnext__rest-btn"
+                disabled={locked}
+                title={locked ? LOCKED : undefined}
+                onClick={() => pickRest(t)}
+              >
+                <span className="upnext__then-word">then</span> <span className="upnext__rest-title upnext__rest-title--inline">{t.title}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {rest.length > 0 ? (
+        <button
+          type="button"
+          className="upnext__more upnext__more--line"
+          aria-expanded={open}
+          aria-controls="upnext-rest"
+          onClick={() => setOpen((o) => !o)}
+        >
+          {restLine}
+        </button>
+      ) : (
+        hiddenHint
+      )}
+      {open && rest.length > 0 && (
         <div id="upnext-rest" className="upnext__rest">
-          {rest.length > 0 && (
-            <ol className="upnext__rest-list" start={2}>
-              {rest.map((r) => (
-                <li key={r.task.id} className="upnext__rest-item">
-                  <button
-                    type="button"
-                    className="upnext__rest-btn"
-                    title="Make this Up next"
-                    onClick={() => {
-                      focusTitle.current = true;
-                      today.promote(r);
-                    }}
-                  >
-                    <span className="upnext__rest-title">{r.title}</span>
-                    <span className="upnext__rest-why">{r.reason}</span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          )}
-          {rest.length > 0 && <p className="upnext__hint">Click a task to make it Up next.</p>}
-          {hidden > 0 && (
-            <p className="upnext__hint" title={today.hidden.map((t) => t.content).join("\n")}>
-              {hidden} more due today hidden (labelled parked or claude-done, or in Ideas).
-            </p>
-          )}
+          <RestList rest={rest} disabled={locked} onPick={pickRest} />
+          {hiddenHint}
         </div>
       )}
     </section>
+  );
+}
+
+function RestList({
+  rest,
+  disabled,
+  onPick,
+}: {
+  rest: RankedTask[];
+  disabled: boolean;
+  onPick: (r: RankedTask) => void;
+}) {
+  return (
+    <ol className="upnext__rest-list">
+      {rest.map((r) => (
+        <li key={r.task.id} className="upnext__rest-item">
+          <button
+            type="button"
+            className="upnext__rest-btn"
+            disabled={disabled}
+            title={disabled ? LOCKED : undefined}
+            onClick={() => onPick(r)}
+          >
+            <span className="upnext__rest-title">{r.title}</span>
+            <span className="upnext__rest-why">{r.reason}</span>
+          </button>
+        </li>
+      ))}
+    </ol>
   );
 }

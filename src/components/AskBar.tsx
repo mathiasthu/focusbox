@@ -43,7 +43,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const nextId = useRef(1);
-  const upNext = today.ranked?.[0] ?? null;
+  const upNext = today.current;
   const hasKey = !!today.status?.claude;
   const busy = turns.some((t) => t.busy);
 

@@ -24,6 +24,8 @@ interface Props {
   /** The current habits column, unchanged. */
   habits: ReactNode;
   upNext: RankedTask | null;
+  /** Epoch ms the running timer ends, when it runs on the current task. */
+  nowUntil: number | null;
   onConnectCalendar: () => void;
   connecting: boolean;
 }
@@ -31,7 +33,7 @@ interface Props {
 // Left column of the Today view (wide windows only, like the habits column it shares a
 // slot with): a day calendar from 8 AM to 10 PM with today's Google Calendar events, the
 // "now" line and the Up next task as a clay block. Nothing here writes to the calendar.
-export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNext, onConnectCalendar, connecting }: Props) {
+export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNext, nowUntil, onConnectCalendar, connecting }: Props) {
   const showToday = !habitsOn || tab === "today";
   return (
     <div className="today-col">
@@ -74,7 +76,7 @@ export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNex
         aria-labelledby={habitsOn ? `today-tab-${tab}` : undefined}
       >
         {showToday ? (
-          <DayCalendar today={today} upNext={upNext} onConnect={onConnectCalendar} connecting={connecting} />
+          <DayCalendar today={today} upNext={upNext} nowUntil={nowUntil} onConnect={onConnectCalendar} connecting={connecting} />
         ) : (
           habits
         )}
@@ -83,14 +85,19 @@ export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNex
   );
 }
 
+// Shortest "Now" block in pixels, so its label keeps a line of room.
+const NOW_BLOCK_MIN_PX = 24;
+
 function DayCalendar({
   today,
   upNext,
+  nowUntil,
   onConnect,
   connecting,
 }: {
   today: TodayState;
   upNext: RankedTask | null;
+  nowUntil: number | null;
   onConnect: () => void;
   connecting: boolean;
 }) {
@@ -144,9 +151,15 @@ function DayCalendar({
   const placed = layoutEvents(events, today.now);
   const allDay = allDayEvents(events);
   const now = nowLine(today.now);
-  const block = upNext
-    ? upNextBlock(today.now, upNext.task.minutes, events, labelSlotMinutes(upNext.title))
-    : null;
+  // While the timer runs on the current task the block is where the work really is: from the
+  // now line to the end of the timer (never shorter than the suggested block's minimum).
+  const running = upNext && nowUntil !== null && now !== null ? nowUntil : null;
+  const block =
+    running !== null && now !== null
+      ? { top: now, height: Math.max(NOW_BLOCK_MIN_PX, (nowLine(running) ?? DAY_PX) - now), start: today.now }
+      : upNext
+        ? upNextBlock(today.now, upNext.task.minutes, events, labelSlotMinutes(upNext.title))
+        : null;
 
   return (
     <div className="today-cal">
@@ -198,9 +211,14 @@ function DayCalendar({
           <div
             className="today-cal__upnext"
             style={{ top: block.top, minHeight: block.height - 2 }}
-            title={`Suggested slot for Up next (not in your calendar): ${timeLabel(block.start)} · ${upNext.title}`}
+            title={
+              running !== null
+                ? `On the timer until ${timeLabel(running)} · ${upNext.title}`
+                : `Suggested slot for Up next (not in your calendar): ${timeLabel(block.start)} · ${upNext.title}`
+            }
           >
-            <span className="today-cal__upnext-tag">Suggested</span> {upNext.title}
+            <span className="today-cal__upnext-tag">{running !== null ? "Now" : "Suggested"}</span>{" "}
+            {running !== null ? `${upNext.title} · until ${timeLabel(running)}` : upNext.title}
           </div>
         )}
         {now !== null && (

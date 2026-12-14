@@ -3212,9 +3212,61 @@ body.col-resizing * {
   font-size: 12px;
   color: var(--ink-faint);
 }
+.upnext__rest-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.upnext__rest-btn:disabled:hover {
+  background: none;
+}
 .upnext__rest-title {
   display: block;
   color: var(--ink);
+}
+.upnext__rest-title--inline {
+  display: inline;
+}
+.upnext__then-word {
+  color: var(--ink-faint);
+}
+/* Today's 3 proposal: three rows, "swap" stays on the first line of its row. */
+.upnext__three {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 0 20px;
+  font-size: 14px;
+  color: var(--ink-faint);
+}
+.upnext__row {
+  padding-left: 4px;
+}
+.upnext__row-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.upnext__row-text {
+  min-width: 0;
+}
+.upnext__row-head .upnext__more {
+  flex: none;
+}
+.upnext__more--line {
+  align-self: flex-start;
+  text-align: left;
+}
+.upnext__then {
+  margin: 2px 0 0;
+  max-height: none;
+  overflow: visible;
+  list-style: none;
+  padding-left: 0;
+}
+.upnext__then .upnext__rest-item {
+  padding-left: 6px;
 }
 .upnext__rest-why {
   display: block;

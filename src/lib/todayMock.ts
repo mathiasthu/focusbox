@@ -33,6 +33,10 @@ let tasks: TodayTask[] = [
   { id: "m4", content: "Record the onboarding video", project: "Momentum Minds", priority: 2, due: day(2), deadline: null, labels: [], minutes: 60, parentId: null },
   { id: "m5", content: "Pay the server invoice", project: "Admin", priority: 2, due: day(1), deadline: null, labels: [], minutes: 10, parentId: null },
   { id: "m6", content: "Clean up the downloads folder", project: "Inbox", priority: 1, due: null, deadline: null, labels: [], minutes: 15, parentId: null },
+  { id: "m8", content: "Reply to the accountant", project: "Admin", priority: 3, due: day(0), deadline: day(0), labels: [], minutes: 10, parentId: null },
+  { id: "m9", content: "Review the onboarding emails", project: "Momentum Minds", priority: 2, due: day(0), deadline: null, labels: [], minutes: 25, parentId: null },
+  { id: "m10", content: "Book the dentist", project: "Home", priority: 1, due: day(-2), deadline: null, labels: [], minutes: 5, parentId: null },
+  { id: "m11", content: "Update the server firewall notes", project: "Luxvps", priority: 2, due: day(0), deadline: null, labels: [], minutes: 20, parentId: null },
   { id: "m7", content: "An idea for later", project: "Ideas", priority: 4, due: null, deadline: null, labels: [], minutes: null, parentId: null },
 ];
 

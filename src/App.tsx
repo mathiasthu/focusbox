@@ -180,6 +180,7 @@ export default function App() {
   const [alwaysAllow, setAlwaysAllow] = useState<AlwaysAllow>(getAlwaysAllow);
   const [pausedUntil, setPausedUntil] = useState<number>(() => getPausedUntil());
   const [timerStatus, setTimerStatus] = useState("set timer");
+  const [timerEndsAt, setTimerEndsAt] = useState<number | null>(null);
   const [guardStatsOpen, setGuardStatsOpen] = useState(false);
   // A different line was asked to become the focus while the current one is unfinished.
   const [newTaskPrompt, setNewTaskPrompt] = useState<{ pos: number; text: string } | null>(null);
@@ -687,6 +688,11 @@ export default function App() {
   // nothing: no Keychain read, no network call, no timer, and none of its UI renders.
   const todayOn = todayEnabled && todayAvailable && !mobileWeb && !demo;
   const todayView = useToday(todayOn, todayModel);
+  // Calendar block "Now": only while the timer runs on the current Today task.
+  const nowUntil =
+    guardTimer === "running" && todayView.current && todayView.activeId === todayView.current.task.id
+      ? timerEndsAt
+      : null;
 
   // Cmd+R / Ctrl+R with the Today view on: load Todoist and the calendar again, instead
   // of reloading the window (which would drop a running timer).
@@ -755,6 +761,13 @@ export default function App() {
   const handleTimerTick = useCallback((remainingMs: number, status: string) => {
     setTrayText(trayTitleFor(status, remainingMs));
     setTimerStatus(status);
+    // End time of the running timer, kept steady between ticks (a new value only when it
+    // really moved, e.g. after a pause or a restart) so the calendar block doesn't jitter.
+    setTimerEndsAt((prev) => {
+      if (status !== "focusing") return null;
+      const end = Date.now() + remainingMs;
+      return prev !== null && Math.abs(prev - end) < 2000 ? prev : end;
+    });
   }, []);
 
   // Countdown hit zero: ring, if the user turned the sound on.
@@ -815,7 +828,8 @@ export default function App() {
               tab={leftTab}
               onTab={setLeftTab}
               habits={habitTracker}
-              upNext={todayView.ranked?.[0] ?? null}
+              upNext={todayView.current}
+              nowUntil={nowUntil}
               onConnectCalendar={() => void connectCalendar()}
               connecting={calConnecting}
             />
@@ -865,6 +879,7 @@ export default function App() {
         {todayOn && (
           <UpNextCard
             today={todayView}
+            timerRunning={guardTimer === "running"}
             onStart={startTodayTask}
             onOpenSettings={() => setSettingsOpen(true)}
           />
