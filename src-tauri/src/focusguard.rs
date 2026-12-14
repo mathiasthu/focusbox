@@ -2590,6 +2590,27 @@ fn watch<R: Runtime>(app: AppHandle<R>, state: Arc<GuardState>) {
     }
 }
 
+/// What a wait thread does once its deadline has passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TimeoutAction {
+    /// Not yet.
+    Keep,
+    /// The ordinary timeout: an answer wait closes its nudge and brings Focusbox forward
+    /// (it also applies when the Mac slept: the app's queued event may still arrive and start
+    /// the timer, so a nudge left up would be answered twice); a Fresh wait opens with the last data.
+    Expire,
+    /// A Fresh wait that woke a sleep late: nothing it asked for is true any more.
+    CancelFresh,
+}
+
+fn timeout_action(what: WaitFor, outcome: AnswerTimeout) -> TimeoutAction {
+    match (what, outcome) {
+        (_, AnswerTimeout::Waiting) => TimeoutAction::Keep,
+        (WaitFor::Fresh, AnswerTimeout::Slept) => TimeoutAction::CancelFresh,
+        _ => TimeoutAction::Expire,
+    }
+}
+
 /// A thread that ends wait `id` when the main window has not answered in `ANSWER_TIMEOUT`.
 /// It holds no lock while it sleeps, ends early once the wait is answered or replaced, and
 /// measures the time on the wall clock in short naps: `thread::sleep` does not count the
@@ -2609,11 +2630,11 @@ fn spawn_answer_timeout<R: Runtime>(app: &AppHandle<R>, state: &Arc<GuardState>,
                 v => break v,
             }
         };
-        if verdict == AnswerTimeout::Slept {
-            let what = state.inner.lock().ok().and_then(|mut i| i.cancel_wait_slept(id));
-            // A nudge that stays up must not keep its buttons greyed out.
-            if matches!(what, Some(w) if w != WaitFor::Fresh) {
-                refresh_nudge_window(&app);
+        let what = state.inner.lock().ok().and_then(|i| i.start_wait.as_ref().filter(|w| w.id == id).map(|w| w.what));
+        let Some(what) = what else { return };
+        if timeout_action(what, verdict) == TimeoutAction::CancelFresh {
+            if let Ok(mut i) = state.inner.lock() {
+                i.cancel_wait_slept(id);
             }
             return;
         }
@@ -5209,5 +5230,23 @@ mod tests {
         assert_eq!(l.day.len(), 10, "{l:?}");
         assert!((1..=7).contains(&l.weekday) && l.minute < 1440, "{l:?}");
         assert!(matches!(platform::sample_light(180), Sample::Front(_) | Sample::Away));
+    }
+
+    #[test]
+    fn a_sleep_cancels_only_a_fresh_wait() {
+        use AnswerTimeout::*;
+        for what in [WaitFor::Confirm, WaitFor::Start, WaitFor::Resume] {
+            assert_eq!(timeout_action(what, Slept), TimeoutAction::Expire, "{what:?}");
+            assert_eq!(timeout_action(what, Expired), TimeoutAction::Expire);
+            assert_eq!(timeout_action(what, Waiting), TimeoutAction::Keep);
+        }
+        assert_eq!(timeout_action(WaitFor::Fresh, Slept), TimeoutAction::CancelFresh);
+        assert_eq!(timeout_action(WaitFor::Fresh, Expired), TimeoutAction::Expire);
+        // After the expiry of a slept Start wait, the queued answer finds no wait and no nudge.
+        let mut i = up(start_cfg());
+        let Ok(StartAnswer::Wait { id, .. }) = i.answer_start("start", None, 0, &mon_10()) else { panic!() };
+        assert!(i.expire_wait(id).is_some());
+        let a = i.apply_config(running(&start_cfg()), 9_000);
+        assert!(a.answered.is_none() && !a.refresh_start && !a.closed_start);
     }
 }
