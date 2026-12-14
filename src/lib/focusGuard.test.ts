@@ -38,6 +38,7 @@ import {
   DEFAULT_GUARD_PREFS,
   effectiveAllow,
   getGuardPrefs,
+  guardTask,
   isGuardSupported,
   isValidReason,
   localDay,
@@ -48,6 +49,7 @@ import {
   timerStateFromStatus,
   type GuardLogEntry,
 } from "./focusGuard";
+import { START_OFF } from "./startNudge";
 
 describe("normalizeTaskKey", () => {
   it("lowercases, trims and collapses whitespace", () => {
@@ -572,5 +574,34 @@ describe("automation permissions", () => {
   it("advice names the app and where to switch it on", () => {
     expect(automationAdvice(t("Google Chrome", "browser", "denied"))).toContain("turn on Google Chrome");
     expect(automationAdvice(t("Safari", "browser", "not_running"))).toBe("Open Safari to check.");
+  });
+});
+
+describe("start nudge preferences", () => {
+  it("defaults", () => {
+    expect(DEFAULT_GUARD_PREFS.startNudge).toEqual({ enabled: false, start: "09:00", end: "18:00", days: [1, 2, 3, 4, 5, 6, 7] });
+    expect(normalizePrefs(null).startNudge.days).not.toBe(DEFAULT_GUARD_PREFS.startNudge.days);
+    expect(normalizePrefs({ enabled: true, graceSecs: 30 }).startNudge).toEqual(DEFAULT_GUARD_PREFS.startNudge);
+  });
+  it("normalizes stored values", () => {
+    expect(normalizePrefs({ startNudge: { enabled: true, start: "08:30", end: "17:00", days: [5, 1, 1, 9, 0, 3] } }).startNudge)
+      .toEqual({ enabled: true, start: "08:30", end: "17:00", days: [1, 3, 5] });
+    expect(normalizePrefs({ startNudge: { days: [] } }).startNudge.days).toEqual([]);
+    expect(normalizePrefs({ startNudge: { start: "25:00", days: "all" } }).startNudge).toEqual(DEFAULT_GUARD_PREFS.startNudge);
+    expect(normalizePrefs({ startNudge: { days: ["1", 2.5, 3] } }).startNudge.days).toEqual([3]);
+    expect(normalizePrefs({ startNudge: "x" }).startNudge).toEqual(DEFAULT_GUARD_PREFS.startNudge);
+  });
+});
+
+describe("guardTask", () => {
+  it("picks the Focus line, else the Today timer title", () => {
+    expect(guardTask({ text: "Write the DMs", done: false }, "Send the slides to Sam")).toEqual({ text: "Write the DMs", done: false });
+    expect(guardTask({ text: "Write the DMs", done: true }, "Send the slides to Sam")).toEqual({ text: "Send the slides to Sam", done: false });
+    expect(guardTask(null, "  ")).toBeNull();
+  });
+  it("feeds buildGuardConfig and carries the start payload", () => {
+    const prefs = { ...DEFAULT_GUARD_PREFS, enabled: true };
+    const c = buildGuardConfig(prefs, guardTask(null, "Send the slides to Sam"), "running", {});
+    expect([c.hasTask, c.taskKey, c.start]).toEqual([true, "send the slides to sam", START_OFF]);
   });
 });

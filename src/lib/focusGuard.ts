@@ -15,6 +15,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isDemo } from "./demo";
 import { isTauri, storeGet, storeSet } from "./store";
+import { START_OFF, type StartConfigPayload } from "./startNudge";
 
 // ---------------------------------------------------------------------------------------
 // Pure helpers
@@ -459,6 +460,8 @@ export interface GuardPrefs {
   blur: boolean;
   /** Minutes without hardware input before the guard counts the user as away. */
   idleMins: number;
+  /** Start nudge (work hours, ISO weekdays 1 = Mon to 7 = Sun). Off by default. */
+  startNudge: { enabled: boolean; start: string; end: string; days: number[] };
 }
 
 export const DEFAULT_GUARD_PREFS: GuardPrefs = {
@@ -470,6 +473,7 @@ export const DEFAULT_GUARD_PREFS: GuardPrefs = {
   // opaque. See PREFS_VERSION for the one-time switch-off of the old default.
   blur: false,
   idleMins: 3,
+  startNudge: { enabled: false, start: "09:00", end: "18:00", days: [1, 2, 3, 4, 5, 6, 7] },
 };
 
 /** Mon–Sat. Fixed for now; the Rust side takes a list so this can become a setting. */
@@ -480,9 +484,13 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function normalizePrefs(raw: unknown): GuardPrefs {
   const d = DEFAULT_GUARD_PREFS;
-  if (!raw || typeof raw !== "object") return { ...d, workday: { ...d.workday } };
-  const r = raw as Omit<Partial<GuardPrefs>, "workday"> & { workday?: Partial<GuardPrefs["workday"]> };
+  if (!raw || typeof raw !== "object") return { ...d, workday: { ...d.workday }, startNudge: { ...d.startNudge, days: [...d.startNudge.days] } };
+  const r = raw as Omit<Partial<GuardPrefs>, "workday" | "startNudge"> & {
+    workday?: Partial<GuardPrefs["workday"]>;
+    startNudge?: Partial<Record<keyof GuardPrefs["startNudge"], unknown>>;
+  };
   const w: Partial<GuardPrefs["workday"]> = r.workday ?? {};
+  const sn = r.startNudge && typeof r.startNudge === "object" ? r.startNudge : {};
   return {
     enabled: r.enabled === true,
     graceSecs: (GRACE_OPTIONS as readonly number[]).includes(r.graceSecs as number) ? (r.graceSecs as number) : d.graceSecs,
@@ -495,6 +503,14 @@ export function normalizePrefs(raw: unknown): GuardPrefs {
     },
     blur: r.blur === true,
     idleMins: (IDLE_OPTIONS as readonly number[]).includes(r.idleMins as number) ? (r.idleMins as number) : d.idleMins,
+    startNudge: {
+      enabled: sn.enabled === true,
+      start: typeof sn.start === "string" && HHMM.test(sn.start) ? sn.start : d.startNudge.start,
+      end: typeof sn.end === "string" && HHMM.test(sn.end) ? sn.end : d.startNudge.end,
+      days: Array.isArray(sn.days)
+        ? [...new Set(sn.days.filter((x): x is number => Number.isInteger(x) && x >= 1 && x <= 7))].sort((a, b) => a - b)
+        : [...d.startNudge.days],
+    },
   };
 }
 
@@ -615,6 +631,34 @@ export interface GuardConfigPayload {
   blur: boolean;
   idleAfterSecs: number;
   pausedUntil: number;
+  start: StartConfigPayload;
+}
+
+/** The task the guard watches: an unfinished Focus line wins, else the title of the Today
+ * task the timer runs on, else the Focus line as given. */
+export function guardTask(
+  focus: { text: string; done: boolean } | null,
+  timerTodayTitle: string | null,
+): { text: string; done: boolean } | null {
+  if (focus && !focus.done && focus.text.trim()) return focus;
+  if (timerTodayTitle && timerTodayTitle.trim()) return { text: timerTodayTitle.trim(), done: false };
+  return focus;
+}
+
+/** What the nudge window gets from get_nudge_state. */
+export interface NudgePayload {
+  kind: "drift" | "preview" | "start";
+  task: string;
+  label: string | null;
+  appName: string | null;
+  domain: string | null;
+  driftCount: number;
+  reasonRequired: boolean;
+  minReasonChars: number;
+  view: "pick" | "start" | "resume" | null;
+  rows: string[];
+  firstStep: string | null;
+  snoozeReasonRequired: boolean;
 }
 
 export function buildGuardConfig(
@@ -624,6 +668,7 @@ export function buildGuardConfig(
   overrides: AllowOverrides,
   always: AlwaysAllow = { apps: [], domains: [] },
   pausedUntil = 0,
+  start: StartConfigPayload = START_OFF,
 ): GuardConfigPayload {
   const text = task && !task.done ? task.text : "";
   const allow = mergedAllow(text, overrides, always);
@@ -640,6 +685,7 @@ export function buildGuardConfig(
     blur: prefs.blur,
     idleAfterSecs: prefs.idleMins * 60,
     pausedUntil: Math.max(0, Math.floor(pausedUntil)),
+    start,
   };
 }
 
