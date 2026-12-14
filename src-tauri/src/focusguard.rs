@@ -15,6 +15,16 @@
 //!   `osascript`, re-activating an app, raising the nudge window), with no-op fallbacks so
 //!   the Windows build compiles;
 //! - the watcher thread, the nudge window, and the Tauri commands.
+//!
+//! The start nudge (`Mode::Start`) is the second job of the same machine: during work hours,
+//! with no timer running, ten minutes at the Mac (a light sample: idle time, lock state and
+//! the app in front, no browser tab) ask the main window for fresh Today data and then put a
+//! "pick / start / resume" nudge up. Everything it needs from the app arrives inside
+//! `guard_set_config` (the Today facts, the work hours and its memory of stops and snoozes),
+//! and every answer travels back the same way: Rust emits a `guard://start-*` event to the
+//! main window and reads the result off the next config push, with a 5 second wait
+//! ([`ANSWER_TIMEOUT`]) that is measured on the wall clock and ends the nudge if the hidden
+//! window never answers. No Tauri command was added for it.
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
@@ -41,12 +51,18 @@ const FOCUSED_CHUNK_MS: u64 = 60_000;
 const LONG_IDLE_MS: u64 = 15 * 60_000;
 /// Minimum length of a typed reason (trimmed, in characters).
 pub const MIN_REASON_CHARS: usize = 10;
+/// How long the native side waits for the hidden main window to answer a freshness request,
+/// "Looks right", "Start" or "Resume".
+pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
+/// The wait thread polls this often against the wall clock (see `answer_timeout`).
+const ANSWER_POLL: Duration = Duration::from_millis(250);
+/// A wait thread that wakes this much later than its deadline means the Mac slept (or the
+/// thread stalled): what the wait was for is long gone.
+const SLEPT_AFTER_MS: u64 = 15_000;
 
 /// Time at the Mac with no timer running before the start nudge asks to appear. Fixed.
-#[allow(dead_code)] // used by the watcher in the next task
 pub const START_AFTER_MS: u64 = 10 * 60_000;
 /// "10 more minutes" on the start nudge.
-#[allow(dead_code)]
 pub const START_SNOOZE_MS: u64 = 10 * 60_000;
 /// Snoozes in a row that need no typed reason; the next one does.
 pub const FREE_SNOOZES: u32 = 2;
@@ -333,7 +349,7 @@ pub struct LocalNow {
 
 /// Build a `LocalNow` from broken-down time. `mon0` is the 0-based month, `wday0` counts
 /// from Sunday = 0 (C's `tm_wday`); the weekday comes out ISO (Sunday = 7).
-#[allow(dead_code)] // used by the watcher in the next task
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // only the macOS `local_now` calls it
 pub fn local_from_tm(year: i32, mon0: i32, mday: i32, wday0: i32, hour: i32, min: i32) -> LocalNow {
     LocalNow {
         day: format!("{year:04}-{:02}-{mday:02}", mon0 + 1),
@@ -363,18 +379,16 @@ pub fn effective_snoozes(m: &StartMemory, day: &str) -> u32 {
 }
 
 /// The memory after "10 more minutes" pressed at `now_epoch_ms` on local `day`.
-#[allow(dead_code)] // used by the answer handler in the next task
 pub fn snoozed(m: &StartMemory, now_epoch_ms: u64, day: &str) -> StartMemory {
     StartMemory {
-        snoozed_until: now_epoch_ms + START_SNOOZE_MS,
-        snoozes_in_row: effective_snoozes(m, day) + 1,
+        snoozed_until: now_epoch_ms.saturating_add(START_SNOOZE_MS),
+        snoozes_in_row: effective_snoozes(m, day).saturating_add(1),
         row_day: day.to_string(),
         stopped_day: m.stopped_day.clone(),
     }
 }
 
 /// The memory after "Stop for today" on local `day`.
-#[allow(dead_code)] // used by the answer handler in the next task
 pub fn stopped(m: &StartMemory, day: &str) -> StartMemory {
     StartMemory { stopped_day: day.to_string(), ..m.clone() }
 }
@@ -418,7 +432,6 @@ pub fn start_quiet_reason(cfg: &GuardConfig, now_epoch_ms: u64, local: &LocalNow
 
 /// The watcher's mode: the drift guard wins; else the start nudge when nothing keeps it
 /// quiet; else idle. `mode_for` and `effective_mode` are unchanged.
-#[allow(dead_code)] // used by the watcher in the next task
 pub fn watch_mode(cfg: &GuardConfig, now_epoch_ms: u64, local: &LocalNow) -> Mode {
     if effective_mode(cfg, now_epoch_ms) == Mode::Guard {
         Mode::Guard
@@ -642,10 +655,8 @@ pub enum Action {
     /// Seconds the user was away (idle or locked) while the guard was active.
     Away { task: String, secs: u64 },
     /// Ten minutes at the Mac: ask the main window for fresh Today data before showing.
-    #[allow(dead_code)] // handled by the watcher in the next task
     AskFresh,
     /// A start nudge closed on its own; the reason is for the log ("mode", "call", "locked").
-    #[allow(dead_code)]
     StartClosed(&'static str),
 }
 
@@ -735,13 +746,11 @@ impl Machine {
     }
 
     /// Whether the ten minutes ran out and the fresh Today data is awaited.
-    #[allow(dead_code)] // used by the watcher in the next task
     pub fn asking(&self) -> bool {
         self.ask.is_some()
     }
 
     /// Show the start nudge for the pending ask. None when nothing is asked or a nudge is up.
-    #[allow(dead_code)] // used by the watcher in the next task
     pub fn open_start(&mut self, snoozes_in_row: u32) -> Option<NudgeKind> {
         if self.nudge.is_some() {
             return None;
@@ -757,7 +766,6 @@ impl Machine {
     }
 
     /// Give up the pending ask (fresh data says nothing is due): a full ten minutes again.
-    #[allow(dead_code)] // used by the watcher in the next task
     pub fn drop_ask(&mut self) {
         self.ask = None;
         self.start_ms = 0;
@@ -773,7 +781,9 @@ impl Machine {
         }
     }
 
-    /// `step_at` with the wall clock equal to the monotonic one (no sleep can show).
+    /// `step_at` with the wall clock equal to the monotonic one (no sleep can show). Tests only:
+    /// the watcher passes the real wall clock.
+    #[cfg(test)]
     pub fn step(
         &mut self,
         cfg: &GuardConfig,
@@ -1569,10 +1579,33 @@ mod platform {
     /// and the (IOKit) video check runs instead. Below it, the video check is skipped, which
     /// keeps the 2s loop cheap.
     pub fn sample(idle_after_secs: u64) -> Sample {
-        objc2::rc::autoreleasepool(|_| sample_inner(idle_after_secs))
+        objc2::rc::autoreleasepool(|_| sample_inner(idle_after_secs, true))
     }
 
-    fn sample_inner(idle_after_secs: u64) -> Sample {
+    /// `sample` for the start nudge: idle time, lock state and the app in front, and nothing
+    /// else. No browser tab is read (no `osascript`, so no Automation permission and no
+    /// `LAST_HOST` bookkeeping): the domain is None and `tab_unreadable` false.
+    pub fn sample_light(idle_after_secs: u64) -> Sample {
+        objc2::rc::autoreleasepool(|_| sample_inner(idle_after_secs, false))
+    }
+
+    /// The local calendar moment (`libc::localtime_r`, so the system time zone). A failure
+    /// gives `LocalNow::default()` (weekday 0), which the start rules read as "outside work
+    /// hours": no nudge on a bad clock.
+    pub fn local_now() -> super::LocalNow {
+        let mut t: libc::time_t = 0;
+        // SAFETY: `time` only writes through the pointer it is given.
+        unsafe { libc::time(&mut t) };
+        // SAFETY: an all-zero `tm` is a valid value; `localtime_r` fills it in.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        let ok = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
+        if !ok {
+            return super::LocalNow::default();
+        }
+        super::local_from_tm(1900 + tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_wday, tm.tm_hour, tm.tm_min)
+    }
+
+    fn sample_inner(idle_after_secs: u64, read_tab: bool) -> Sample {
         let idle_secs = hid_idle_secs();
         let idle = idle_secs >= idle_after_secs.max(1);
         let ws = NSWorkspace::sharedWorkspace();
@@ -1593,7 +1626,7 @@ mod platform {
         let pid = app.processIdentifier();
         let is_self = pid == std::process::id() as i32;
         let browser = match &bundle_id {
-            Some(b) if !is_self => BROWSERS.iter().find(|(id, _)| id == b),
+            Some(b) if !is_self && read_tab => BROWSERS.iter().find(|(id, _)| id == b),
             _ => None,
         };
         let mut tab_note: Option<String> = None;
@@ -1730,6 +1763,12 @@ mod platform {
     pub fn sample(_idle_after_secs: u64) -> Sample {
         Sample::Away
     }
+    pub fn sample_light(_idle_after_secs: u64) -> Sample {
+        Sample::Away
+    }
+    pub fn local_now() -> super::LocalNow {
+        super::LocalNow::default()
+    }
     pub fn take_tab_denied() -> Option<String> {
         None
     }
@@ -1778,10 +1817,10 @@ mod platform {
 
 /// What the nudge window renders. Fetched by the nudge on mount (`get_nudge_state`) rather
 /// than pushed by event, so a window that loads late can't miss it.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct NudgePayload {
-    /// "drift" | "preview"
+    /// "drift" | "preview" | "start"
     pub kind: String,
     pub task: String,
     /// The off-task site if known, else the app name.
@@ -1793,6 +1832,84 @@ pub struct NudgePayload {
     /// typed reason. Switching always does.
     pub reason_required: bool,
     pub min_reason_chars: usize,
+    /// Start nudge only: "pick" (Today's three, to confirm) | "start" | "resume". None for
+    /// a drift nudge and the preview.
+    pub view: Option<String>,
+    /// The pick view's three titles; empty in the other views.
+    pub rows: Vec<String>,
+    /// The first step of the task shown, when it has one.
+    pub first_step: Option<String>,
+    /// "10 more minutes" needs a typed reason (the third in a row).
+    pub snooze_reason_required: bool,
+}
+
+/// What an open wait on the main window is waiting for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitFor {
+    /// Fresh Today data, before the nudge is shown.
+    Fresh,
+    /// "Looks right": the three confirmed.
+    Confirm,
+    /// "Start": the timer running.
+    Start,
+    /// "Resume": the timer running again.
+    Resume,
+}
+
+#[derive(Debug)]
+struct StartWait {
+    id: u64,
+    what: WaitFor,
+}
+
+/// A wait that ended, by the app's answer or by its timeout.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Answered {
+    pub what: WaitFor,
+    /// The app to go back to (Start and Resume).
+    pub back_bundle: Option<String>,
+    /// The task for the log: the current title or Focus line, "" for the pick view.
+    pub task: String,
+}
+
+/// What `answer_start` decided; the caller does the side effects.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartAnswer {
+    /// The app was asked to act; the nudge stays up until its answer or the timeout.
+    Wait { id: u64, what: WaitFor },
+    /// Answered here: close the nudge, then go back to `back_bundle` or, with `to_main`, to Focusbox.
+    Done { log: &'static str, memory: Option<StartMemory>, back_bundle: Option<String>, to_main: bool },
+}
+
+/// A start nudge that was just put up, for the log.
+struct StartShown {
+    view: &'static str,
+    task: String,
+    /// Seconds since the Today data was loaded, when known.
+    age_secs: Option<u64>,
+}
+
+/// How a wait thread's clock stands against its deadline (see `answer_timeout`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnswerTimeout {
+    Waiting,
+    Expired,
+    /// Woke far past the deadline: the Mac slept.
+    Slept,
+}
+
+/// Wall-clock verdict for a wait started at `started` (epoch ms). Not the monotonic clock:
+/// that stops while the Mac sleeps, so a 5 s timer would run on after wake-up.
+fn answer_timeout(started: u64, now: u64) -> AnswerTimeout {
+    let waited = now.saturating_sub(started);
+    let limit = ANSWER_TIMEOUT.as_millis() as u64;
+    if waited < limit {
+        AnswerTimeout::Waiting
+    } else if waited < limit + SLEPT_AFTER_MS {
+        AnswerTimeout::Expired
+    } else {
+        AnswerTimeout::Slept
+    }
 }
 
 #[derive(Default)]
@@ -1813,6 +1930,23 @@ struct Inner {
     /// Whether the main window has pushed a config yet this run. The first push restores
     /// state (e.g. a pause that was already running before a restart), so it doesn't log.
     config_seen: bool,
+    /// The start nudge's memory as Rust knows it. It follows the pushes, except while an
+    /// answer (snooze, stop, a timer starting) waits to be handed to the app and echoed back
+    /// in a push: then Rust's own value stands, as `session_allow` does for an "Allow".
+    memory: StartMemory,
+    memory_pending: bool,
+    /// The one wait on the main window that is open (a freshness request, or an answer).
+    start_wait: Option<StartWait>,
+    wait_seq: u64,
+    /// Epoch ms of the last `guard://start-day` poke.
+    last_day_poke: u64,
+    /// Epoch ms (wall clock) the freshness request went out; a reply that comes a sleep later
+    /// is stale (see `open_after_fresh`).
+    fresh_asked_at: u64,
+    /// While a wait is open the Today facts of the last push that did not answer it are kept
+    /// here and `cfg.start.today` keeps its old value: a reload that blinks through "empty"
+    /// must not close the nudge or drop the ask. Adopted when the wait ends.
+    held_today: Option<TodayFacts>,
 }
 
 /// What a config push changed, for the caller to act on outside the lock.
@@ -1822,6 +1956,14 @@ struct Applied {
     pause_started: Option<u64>,
     /// Pausing closed an open nudge.
     closed_nudge: bool,
+    /// An open wait on the main window was answered by this push.
+    answered: Option<Answered>,
+    /// The start memory changed here (a timer started): tell the app.
+    memory_changed: Option<StartMemory>,
+    /// The pause rule closed a start nudge.
+    closed_start: bool,
+    /// An open start nudge's payload changed: the window must re-read it.
+    refresh_start: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1860,20 +2002,66 @@ impl Inner {
         } else {
             pause_started(self.cfg.paused_until, paused_until, now)
         };
+        // An open start nudge with no wait open: did this push change what it shows?
+        let before = self.open_start_payload();
         // Pausing answers an open nudge (no reason needed). Pausing is only offered in
         // Settings and the tray, never on the nudge itself.
         let closed_nudge = pause_started.is_some() && self.machine.nudge().is_some();
+        let mut closed_start = false;
         if closed_nudge {
+            closed_start = matches!(self.machine.nudge(), Some(NudgeKind::Start { .. }));
             self.machine.resolve();
+            // The wait belonged to that nudge; the push below is taken whole.
+            self.start_wait = None;
+            self.held_today = None;
         }
-        let cfg = GuardConfig {
+        let mut start = config.start;
+        for t in start.today.rows.iter_mut() {
+            *t = clip(t);
+        }
+        start.today.current_id = clip(&start.today.current_id);
+        start.today.current_title = clip(&start.today.current_title);
+        start.today.first_step = clip(&start.today.first_step);
+        start.focus_line = clip(&start.focus_line);
+        // A snooze is at most ten minutes: a bad value can't silence the nudge for good.
+        start.memory.snoozed_until = start.memory.snoozed_until.min(now.saturating_add(START_SNOOZE_MS));
+        let mut cfg = GuardConfig {
             task_text: clip(&config.task_text),
             task_key: clip(&config.task_key),
             grace_secs: config.grace_secs.clamp(5, 3600),
             idle_after_secs: config.idle_after_secs.clamp(60, 3600),
             paused_until,
+            start,
             ..config
         };
+        // Memory handover, mirroring `session_allow`: an answer given here stands until the
+        // app's push carries it back; after that the app's value is the truth again.
+        if self.memory_pending {
+            if cfg.start.memory == self.memory {
+                self.memory_pending = false;
+            }
+        } else {
+            self.memory = cfg.start.memory.clone();
+        }
+        // The count of snoozes in a row goes back to zero when a timer starts.
+        let mut memory_changed = None;
+        if cfg.timer == TimerState::Running && self.memory.snoozes_in_row > 0 {
+            self.memory.snoozes_in_row = 0;
+            self.memory_pending = true;
+            memory_changed = Some(self.memory.clone());
+        }
+        cfg.start.memory = self.memory.clone();
+        // An open wait: this push either answers it or is held back (see `held_today`).
+        let answered_what = self.start_wait.as_ref().filter(|w| wait_answered(w, &cfg)).map(|w| w.what);
+        if answered_what.is_some() {
+            self.start_wait = None;
+            self.held_today = None;
+        } else if self.start_wait.is_some() {
+            self.held_today = Some(cfg.start.today.clone());
+            cfg.start.today = self.cfg.start.today.clone();
+        } else {
+            self.held_today = None;
+        }
         if let Some((apps, domains)) = self.session_allow.get_mut(&cfg.task_key) {
             apps.retain(|a| !cfg.allow_apps.iter().any(|x| x.trim().eq_ignore_ascii_case(a)));
             domains.retain(|d| !cfg.allow_domains.iter().any(|x| x.trim().eq_ignore_ascii_case(d)));
@@ -1882,7 +2070,25 @@ impl Inner {
             }
         }
         self.cfg = cfg;
-        Applied { pause_started, closed_nudge }
+        // "Start" and "Resume" are answered: that nudge is done, and which app to go back to
+        // is read off it before it goes.
+        let answered = answered_what.map(|what| match what {
+            WaitFor::Fresh => Answered { what, back_bundle: None, task: String::new() },
+            WaitFor::Confirm => Answered { what, back_bundle: None, task: String::new() },
+            WaitFor::Start | WaitFor::Resume => {
+                let back_bundle = match self.machine.nudge() {
+                    Some(NudgeKind::Start { back_bundle, .. }) => back_bundle.clone(),
+                    _ => None,
+                };
+                let task = self.start_task();
+                self.machine.resolve();
+                Answered { what, back_bundle, task }
+            }
+        });
+        // Only a nudge that is still up can re-read (a pause closed it, an answer ended it).
+        let after = self.open_start_payload();
+        let refresh_start = before.is_some() && after.is_some() && after != before;
+        Applied { pause_started, closed_nudge, answered, memory_changed, closed_start, refresh_start }
     }
 
     fn effective_cfg(&self) -> GuardConfig {
@@ -1891,7 +2097,19 @@ impl Inner {
             cfg.allow_apps.extend(apps.iter().cloned());
             cfg.allow_domains.extend(domains.iter().cloned());
         }
+        // Not only while pending: otherwise equal to what the app pushed.
+        cfg.start.memory = self.memory.clone();
         cfg
+    }
+
+    /// One watcher tick's view of the config: the config itself, the mode and the reason the
+    /// start nudge is quiet. All three come from one config and one clock reading, as the
+    /// machine's snooze rule needs.
+    fn tick_mode(&self, wall: u64, local: &LocalNow) -> (GuardConfig, Mode, Option<&'static str>) {
+        let cfg = self.effective_cfg();
+        let quiet = start_quiet_reason(&cfg, wall, local);
+        let mode = watch_mode(&cfg, wall, local);
+        (cfg, mode, quiet)
     }
 
     /// Some(blur) when a nudge (real, else preview) should be on screen.
@@ -1903,13 +2121,70 @@ impl Inner {
         }
     }
 
+    /// Which view a start nudge shows. The Focus line wins over Today (as for the guard); a
+    /// `has_task` that is only a paused Today task must not count, so it is not read here.
+    fn start_view(&self) -> &'static str {
+        let st = &self.cfg.start;
+        if !st.focus_line.is_empty() {
+            if self.cfg.timer == TimerState::Paused {
+                "resume"
+            } else {
+                "start"
+            }
+        } else if st.today.state == "proposal" {
+            "pick"
+        } else if self.cfg.timer == TimerState::Paused && st.today.current_on_timer {
+            "resume"
+        } else {
+            "start"
+        }
+    }
+
+    /// The task a start nudge is about, for its payload and the log: the Focus line, else
+    /// the current Today title; "" for the pick view.
+    fn start_task(&self) -> String {
+        let st = &self.cfg.start;
+        if !st.focus_line.is_empty() {
+            st.focus_line.clone()
+        } else if self.start_view() == "pick" {
+            String::new()
+        } else {
+            st.today.current_title.clone()
+        }
+    }
+
+    /// The payload of an open start nudge that no wait is open on (None otherwise): what a
+    /// push is compared on, to tell the window to re-read.
+    fn open_start_payload(&self) -> Option<NudgePayload> {
+        if self.start_wait.is_none() && matches!(self.machine.nudge(), Some(NudgeKind::Start { .. })) {
+            self.payload()
+        } else {
+            None
+        }
+    }
+
     fn payload(&self) -> Option<NudgePayload> {
         if self.machine.nudge().is_none() {
             return self.preview.as_ref().map(|p| p.payload.clone());
         }
         match self.machine.nudge()? {
-            // The start view's payload comes with the watcher wiring in the next task.
-            NudgeKind::Start { .. } => None,
+            NudgeKind::Start { snoozes_in_row, .. } => {
+                let st = &self.cfg.start;
+                let view = self.start_view();
+                let first_step = &st.today.first_step;
+                Some(NudgePayload {
+                    kind: "start".into(),
+                    task: self.start_task(),
+                    min_reason_chars: MIN_REASON_CHARS,
+                    view: Some(view.into()),
+                    rows: if view == "pick" { st.today.rows.clone() } else { Vec::new() },
+                    first_step: (st.focus_line.is_empty() && view != "pick" && !first_step.is_empty())
+                        .then(|| first_step.clone()),
+                    // The number `reason_needed` reads, so the button and the check agree.
+                    snooze_reason_required: *snoozes_in_row >= FREE_SNOOZES,
+                    ..Default::default()
+                })
+            }
             NudgeKind::Drift { app, count } => Some(NudgePayload {
                 kind: "drift".into(),
                 task: self.cfg.task_text.clone(),
@@ -1919,8 +2194,171 @@ impl Inner {
                 drift_count: *count,
                 reason_required: *count >= 2,
                 min_reason_chars: MIN_REASON_CHARS,
+                ..Default::default()
             }),
         }
+    }
+
+    // --- start nudge: waits on the main window ---
+
+    /// At most once per `START_AFTER_MS`: whether to poke the app about facts from another
+    /// day. Records the poke.
+    fn take_day_poke(&mut self, now: u64) -> bool {
+        if now.saturating_sub(self.last_day_poke) >= START_AFTER_MS {
+            self.last_day_poke = now;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Open a wait (replacing any other) and return its id.
+    fn begin_wait(&mut self, what: WaitFor) -> u64 {
+        self.wait_seq += 1;
+        let id = self.wait_seq;
+        self.start_wait = Some(StartWait { id, what });
+        if what == WaitFor::Fresh {
+            self.fresh_asked_at = now_epoch_ms();
+        }
+        id
+    }
+
+    /// End the open wait without answering it; the Today facts held back meanwhile are adopted.
+    fn drop_wait(&mut self) {
+        self.start_wait = None;
+        if let Some(t) = self.held_today.take() {
+            self.cfg.start.today = t;
+        }
+    }
+
+    /// A wait whose subject is gone goes too: a Fresh wait once the ask is gone, an answer
+    /// wait once its nudge is. Otherwise its timeout would bring Focusbox forward over a nudge
+    /// that closed by itself (a lock, a call, the end of work hours).
+    fn reap_wait(&mut self) {
+        let live = match &self.start_wait {
+            None => return,
+            Some(w) if w.what == WaitFor::Fresh => self.machine.asking(),
+            Some(_) => matches!(self.machine.nudge(), Some(NudgeKind::Start { .. })),
+        };
+        if !live {
+            self.drop_wait();
+        }
+    }
+
+    /// The wait `id` ran out of time. Only the wait that is open counts: a timeout for a wait
+    /// that was answered or replaced does nothing. An answer wait also ends its nudge here.
+    fn expire_wait(&mut self, id: u64) -> Option<Answered> {
+        let what = self.start_wait.as_ref().filter(|w| w.id == id)?.what;
+        self.drop_wait();
+        if what == WaitFor::Fresh {
+            return Some(Answered { what, back_bundle: None, task: String::new() });
+        }
+        let Some(NudgeKind::Start { back_bundle, .. }) = self.machine.nudge().cloned() else { return None };
+        let task = self.start_task();
+        self.machine.resolve();
+        Some(Answered { what, back_bundle, task })
+    }
+
+    /// The wait `id` woke up a sleep late: nothing it was for is still true. End it and, for
+    /// a freshness request, drop the ask (the machine restarts the ten minutes by itself on
+    /// its next tick, but this can run first).
+    fn cancel_wait_slept(&mut self, id: u64) -> Option<WaitFor> {
+        let what = self.start_wait.as_ref().filter(|w| w.id == id)?.what;
+        self.drop_wait();
+        if what == WaitFor::Fresh {
+            self.machine.drop_ask();
+        }
+        Some(what)
+    }
+
+    /// Fresh data arrived, or its wait ran out: show the nudge when something is due. Only
+    /// for a pending ask; a stale request (the ask went away, the Mac slept since) never opens one.
+    fn open_after_fresh(&mut self, now: u64, local: &LocalNow) -> Option<NudgeKind> {
+        if !self.machine.asking() {
+            return None;
+        }
+        let cfg = self.effective_cfg();
+        // The machine drops the ask itself when it sees the wall clock jump by "Idle after",
+        // but a reply or a timeout can get here before its next tick.
+        let slept = now.saturating_sub(self.fresh_asked_at) >= cfg.idle_after_secs.saturating_mul(1000);
+        if slept || start_quiet_reason(&cfg, now, local).is_some() {
+            self.machine.drop_ask();
+            return None;
+        }
+        self.machine.open_start(effective_snoozes(&cfg.start.memory, &local.day))
+    }
+
+    /// `open_after_fresh`, plus the window bookkeeping that must happen under the same lock
+    /// (a preview gives way, the nudge goes on the monitor of the app that was in front).
+    fn show_start(&mut self, now: u64, local: &LocalNow) -> Option<StartShown> {
+        let NudgeKind::Start { pid, .. } = self.open_after_fresh(now, local)? else { return None };
+        self.preview = None;
+        self.target_pid = Some(if pid > 0 { pid } else { std::process::id() as i32 });
+        let loaded = self.cfg.start.today.loaded_at;
+        Some(StartShown {
+            view: self.start_view(),
+            task: self.start_task(),
+            age_secs: (loaded > 0).then(|| now.saturating_sub(loaded) / 1000),
+        })
+    }
+
+    /// The app is to start the timer; `None` there means a plain timer (a Focus line is the task).
+    fn start_timer_task(&self) -> Option<String> {
+        let st = &self.cfg.start;
+        st.focus_line.is_empty().then(|| st.today.current_id.clone())
+    }
+
+    /// The user answered the start nudge.
+    fn answer_start(
+        &mut self,
+        action: &str,
+        reason: Option<&str>,
+        now: u64,
+        local: &LocalNow,
+    ) -> Result<StartAnswer, String> {
+        let Some(kind @ NudgeKind::Start { .. }) = self.machine.nudge().cloned() else {
+            return Err("no nudge is open".into());
+        };
+        if self.start_wait.is_some() {
+            return Err("still waiting for the app, try again in a moment".into());
+        }
+        let view = self.start_view();
+        let wait = match (action, view) {
+            ("confirm", "pick") => Some(WaitFor::Confirm),
+            ("start", "start") => Some(WaitFor::Start),
+            ("resume", "resume") => Some(WaitFor::Resume),
+            ("confirm" | "start" | "resume", _) => return Err(format!("{action} is not available in this view")),
+            ("snooze" | "stop" | "open", _) => None,
+            _ => return Err(format!("unknown action: {action}")),
+        };
+        if let Some(what) = wait {
+            return Ok(StartAnswer::Wait { id: self.begin_wait(what), what });
+        }
+        if reason_needed(&kind, action) && !valid_reason(reason) {
+            return Err(format!("a reason of at least {MIN_REASON_CHARS} characters is required"));
+        }
+        let NudgeKind::Start { back_bundle, .. } = kind else { unreachable!() };
+        let (log, memory, back_bundle, to_main) = match action {
+            "snooze" => ("start_snooze", Some(snoozed(&self.memory, now, &local.day)), back_bundle, false),
+            "stop" => ("start_stop", Some(stopped(&self.memory, &local.day)), back_bundle, false),
+            _ => ("start_open", None, None, true),
+        };
+        if let Some(m) = &memory {
+            self.memory = m.clone();
+            self.memory_pending = true;
+        }
+        self.machine.resolve();
+        Ok(StartAnswer::Done { log, memory, back_bundle, to_main })
+    }
+}
+
+/// Whether this push answers the wait.
+fn wait_answered(w: &StartWait, cfg: &GuardConfig) -> bool {
+    match w.what {
+        // `>=`, never `==`: the app answers with the last id it saw.
+        WaitFor::Fresh => cfg.start.fresh_id >= w.id,
+        WaitFor::Confirm => cfg.start.today.state == "active",
+        WaitFor::Start | WaitFor::Resume => cfg.timer == TimerState::Running,
     }
 }
 
@@ -1967,6 +2405,7 @@ impl GuardState {
                 drift_count: 0,
                 reason_required: false,
                 min_reason_chars: MIN_REASON_CHARS,
+                ..Default::default()
             },
             blur,
         });
@@ -1976,6 +2415,22 @@ impl GuardState {
     /// Drop the preview. True if one was up.
     pub fn end_preview(&self) -> bool {
         self.inner.lock().map(|mut i| i.preview.take().is_some()).unwrap_or(false)
+    }
+
+    /// A start-nudge entry: `text` is the view or the reason it closed, `secs` the data age
+    /// or the snooze length.
+    fn log_start(&self, kind: &str, task: &str, text: Option<&str>, reason: Option<&str>, secs: Option<u64>) {
+        self.log(LogEntry {
+            ts: now_epoch_ms(),
+            kind: kind.into(),
+            task: clip(task),
+            app: None,
+            domain: None,
+            reason: reason.map(clip),
+            text: text.map(str::to_string),
+            secs,
+            tab: None,
+        });
     }
 
     fn log_kind(&self, kind: &str, task: &str, app: Option<&FrontApp>, reason: Option<&str>) {
@@ -2021,25 +2476,31 @@ fn watch<R: Runtime>(app: AppHandle<R>, state: Arc<GuardState>) {
     let mut warned_tabs: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
         std::thread::sleep(TICK);
-        let (cfg, mode) = {
+        // The wall clock is read once per tick and used for the mode, the quiet reason and
+        // `step_at` alike: a browser read (up to 1.5 s) between them must not move a snooze's
+        // end onto another step than the mode saw.
+        let local = platform::local_now();
+        let wall = now_epoch_ms();
+        let (cfg, mode, quiet, nudge_up) = {
             let Ok(inner) = state.inner.lock() else { return };
-            let cfg = inner.effective_cfg();
-            let mode = effective_mode(&cfg, now_epoch_ms());
-            (cfg, mode)
+            let (cfg, mode, quiet) = inner.tick_mode(wall, &local);
+            (cfg, mode, quiet, inner.machine.nudge().is_some())
         };
-        // Sample outside the lock: the browser read can take up to 1.5s.
-        let nudge_up = state.inner.lock().map(|i| i.machine.nudge().is_some()).unwrap_or(false);
         // A nudge is only answered through its buttons. If its window went off screen some
         // other way (Cmd+W is turned into a hide, see lib.rs), put it back rather than
         // staying frozen. A hidden window with no nudge up is just parked for reuse.
         if nudge_up && !nudge_visible(&app) {
             open_nudge_window(&app);
         }
-        // The call check runs even with a nudge up, so joining a call clears it.
+        // Sample outside the lock: the browser read can take up to 1.5s. The call check runs
+        // even with a nudge up, so joining a call clears it. A start nudge is sampled (light,
+        // no browser) even while it is up, so a locked screen closes it.
         let sample = if mode == Mode::Idle {
             None
         } else if platform::in_meeting() {
             Some(Sample::Meeting)
+        } else if mode == Mode::Start {
+            Some(platform::sample_light(cfg.idle_after_secs))
         } else if nudge_up {
             None
         } else {
@@ -2053,30 +2514,50 @@ fn watch<R: Runtime>(app: AppHandle<R>, state: Arc<GuardState>) {
         let now_ms = epoch.elapsed().as_millis() as u64;
         let actions = {
             let Ok(mut inner) = state.inner.lock() else { return };
-            inner.machine.step(&cfg, mode, sample.as_ref(), now_ms)
+            let actions = inner.machine.step_at(&cfg, mode, sample.as_ref(), now_ms, wall);
+            // A wait whose ask or nudge this step ended must not fire its timeout later.
+            inner.reap_wait();
+            actions
         };
         for action in actions {
             match action {
                 Action::OpenNudge(kind) => {
                     // A real nudge replaces any preview on screen (same window, refreshed).
                     state.end_preview();
-                    // The app in front when it fired (the drifted-to app), never
-                    // Focusbox's guess; else whatever the sample saw in front.
-                    let NudgeKind::Drift { app: off, .. } = &kind else { continue };
-                    let pid = match &sample {
-                        _ if off.pid > 0 => Some(off.pid),
-                        Some(Sample::Front(a)) if a.pid > 0 => Some(a.pid),
-                        _ => None,
-                    };
-                    if let Ok(mut i) = state.inner.lock() {
-                        i.target_pid = pid;
+                    match &kind {
+                        // The app in front when it fired (the drifted-to app), never
+                        // Focusbox's guess; else whatever the sample saw in front.
+                        NudgeKind::Drift { app: off, .. } => {
+                            let pid = match &sample {
+                                _ if off.pid > 0 => Some(off.pid),
+                                Some(Sample::Front(a)) if a.pid > 0 => Some(a.pid),
+                                _ => None,
+                            };
+                            if let Ok(mut i) = state.inner.lock() {
+                                i.target_pid = pid;
+                            }
+                            state.log_kind("drift", &cfg.task_text, Some(off), None);
+                            open_nudge_window(&app);
+                        }
+                        // The start nudge is opened by `AskFresh` and its answer, never here.
+                        NudgeKind::Start { .. } => {}
                     }
-                    state.log_kind("drift", &cfg.task_text, Some(off), None);
-                    open_nudge_window(&app);
                 }
                 Action::CloseNudge => close_nudge_window(&app),
-                // Only produced in Mode::Start, which the watcher does not use yet.
-                Action::AskFresh | Action::StartClosed(_) => {}
+                // Ten minutes at the Mac: ask the app for fresh data. Its answer (or the
+                // timeout) opens the nudge.
+                Action::AskFresh => {
+                    let id = state.inner.lock().map(|mut i| i.begin_wait(WaitFor::Fresh));
+                    if let Ok(id) = id {
+                        let _ = app.emit_to("main", "guard://start-fresh", serde_json::json!({ "id": id }));
+                        spawn_answer_timeout(&app, &state, id);
+                    }
+                }
+                Action::StartClosed(why) => {
+                    let why = if why == "mode" { quiet.unwrap_or("timer") } else { why };
+                    let task = state.inner.lock().map(|i| i.start_task()).unwrap_or_default();
+                    state.log_start("start_closed", &task, Some(why), None, None);
+                }
                 Action::Away { task, secs } => state.log(LogEntry {
                     ts: now_epoch_ms(),
                     kind: "away_secs".into(),
@@ -2101,7 +2582,72 @@ fn watch<R: Runtime>(app: AppHandle<R>, state: Arc<GuardState>) {
                 }),
             }
         }
+        // Yesterday's facts, and nothing else keeping the nudge quiet: ask the app to reload
+        // (it may be hidden and not know the day changed). At most once per ten minutes.
+        if quiet == Some("stale") && state.inner.lock().map(|mut i| i.take_day_poke(wall)).unwrap_or(false) {
+            let _ = app.emit_to("main", "guard://start-day", ());
+        }
     }
+}
+
+/// A thread that ends wait `id` when the main window has not answered in `ANSWER_TIMEOUT`.
+/// It holds no lock while it sleeps, ends early once the wait is answered or replaced, and
+/// measures the time on the wall clock in short naps: `thread::sleep` does not count the
+/// time the Mac spends asleep.
+fn spawn_answer_timeout<R: Runtime>(app: &AppHandle<R>, state: &Arc<GuardState>, id: u64) {
+    let (app, state) = (app.clone(), state.clone());
+    let started = now_epoch_ms();
+    let _ = std::thread::Builder::new().name("focus-guard-wait".into()).spawn(move || {
+        let verdict = loop {
+            std::thread::sleep(ANSWER_POLL);
+            let open = state.inner.lock().map(|i| i.start_wait.as_ref().is_some_and(|w| w.id == id)).unwrap_or(false);
+            if !open {
+                return; // answered, replaced or reaped
+            }
+            match answer_timeout(started, now_epoch_ms()) {
+                AnswerTimeout::Waiting => continue,
+                v => break v,
+            }
+        };
+        if verdict == AnswerTimeout::Slept {
+            let what = state.inner.lock().ok().and_then(|mut i| i.cancel_wait_slept(id));
+            // A nudge that stays up must not keep its buttons greyed out.
+            if matches!(what, Some(w) if w != WaitFor::Fresh) {
+                refresh_nudge_window(&app);
+            }
+            return;
+        }
+        let answered = state.inner.lock().ok().and_then(|mut i| i.expire_wait(id));
+        let Some(a) = answered else { return };
+        match a.what {
+            WaitFor::Fresh => present_start(&app, &state),
+            WaitFor::Confirm | WaitFor::Start | WaitFor::Resume => {
+                close_nudge_window(&app);
+                show_main(&app);
+                state.log_start("start_closed", &a.task, Some("no_answer"), None, None);
+            }
+        }
+    });
+}
+
+/// Show the start nudge if the pending ask still stands and something is due.
+fn present_start<R: Runtime>(app: &AppHandle<R>, state: &GuardState) {
+    let shown = state.inner.lock().ok().and_then(|mut i| i.show_start(now_epoch_ms(), &platform::local_now()));
+    if let Some(s) = shown {
+        state.log_start("start_shown", &s.task, Some(s.view), None, s.age_secs);
+        open_nudge_window(app);
+    }
+}
+
+/// Tell the nudge window to re-read its payload, on the main thread. No hide or show, and
+/// the app that was in front is not captured again.
+fn refresh_nudge_window<R: Runtime>(app: &AppHandle<R>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = handle.get_webview_window(NUDGE_LABEL) {
+            let _ = w.emit_to(NUDGE_LABEL, "nudge://refresh", ());
+        }
+    });
 }
 
 /// One step in presenting or dismissing a long-lived window (the nudge, the toast).
@@ -2478,6 +3024,7 @@ pub fn guard_set_config<R: Runtime>(
         (applied, inner.cfg.task_text.clone())
     };
     let (started, closed_nudge) = (applied.pause_started, applied.closed_nudge);
+    let local = platform::local_now();
     if let Some(secs) = started {
         state.log(LogEntry {
             ts: now,
@@ -2495,7 +3042,41 @@ pub fn guard_set_config<R: Runtime>(
     if closed_nudge {
         close_nudge_window(&app);
     }
+    if applied.closed_start {
+        state.log_start("start_closed", &start_task_now(&state), Some("paused"), None, None);
+    }
+    if let Some(m) = &applied.memory_changed {
+        let _ = app.emit_to("main", "guard://start-memory", m);
+    }
+    if applied.refresh_start {
+        refresh_nudge_window(&app);
+    }
+    if let Some(a) = applied.answered {
+        match a.what {
+            WaitFor::Fresh => {
+                let shown = state.inner.lock().ok().and_then(|mut i| i.show_start(now, &local));
+                if let Some(s) = shown {
+                    state.log_start("start_shown", &s.task, Some(s.view), None, s.age_secs);
+                    open_nudge_window(&app);
+                }
+            }
+            WaitFor::Confirm => {
+                state.log_start("start_confirm", &a.task, None, None, None);
+                refresh_nudge_window(&app);
+            }
+            WaitFor::Start | WaitFor::Resume => {
+                let kind = if a.what == WaitFor::Start { "start_started" } else { "start_resumed" };
+                state.log_start(kind, &a.task, None, None, None);
+                close_nudge_window(&app);
+                back_to_task(&app, a.back_bundle);
+            }
+        }
+    }
     Ok(())
+}
+
+fn start_task_now(state: &GuardState) -> String {
+    state.inner.lock().map(|i| i.start_task()).unwrap_or_default()
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -2593,6 +3174,9 @@ pub async fn nudge_resolve<R: Runtime>(
         )
     };
     let reason = reason.map(|r| clip(&r)).filter(|r| !r.is_empty());
+    if matches!(kind, NudgeKind::Start { .. }) {
+        return resolve_start(&app, &state, &action, reason.as_deref());
+    }
     if reason_needed(&kind, &action) && !valid_reason(reason.as_deref()) {
         return Err(format!("a reason of at least {MIN_REASON_CHARS} characters is required"));
     }
@@ -2654,6 +3238,45 @@ pub async fn nudge_resolve<R: Runtime>(
         _ => return Err(format!("unknown action: {action}")),
     }
     Ok(result)
+}
+
+/// The user answered a start nudge. `confirm`, `start` and `resume` ask the main window to
+/// act and wait for its answer (see `apply_config`); the rest are answered here.
+fn resolve_start<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &Arc<GuardState>,
+    action: &str,
+    reason: Option<&str>,
+) -> Result<String, String> {
+    let (answer, task, timer_task) = {
+        let mut inner = state.inner.lock().map_err(|_| "guard state poisoned".to_string())?;
+        let answer = inner.answer_start(action, reason, now_epoch_ms(), &platform::local_now())?;
+        (answer, inner.start_task(), inner.start_timer_task())
+    };
+    match answer {
+        StartAnswer::Wait { id, what } => {
+            let _ = match what {
+                WaitFor::Confirm => app.emit_to("main", "guard://start-confirm", ()),
+                WaitFor::Start => app.emit_to("main", "guard://start-timer", serde_json::json!({ "taskId": timer_task })),
+                _ => app.emit_to("main", "guard://start-resume", ()),
+            };
+            spawn_answer_timeout(app, state, id);
+        }
+        StartAnswer::Done { log, memory, back_bundle, to_main } => {
+            if let Some(m) = &memory {
+                let _ = app.emit_to("main", "guard://start-memory", m);
+            }
+            let secs = (log == "start_snooze").then_some(START_SNOOZE_MS / 1000);
+            state.log_start(log, &task, None, reason, secs);
+            close_nudge_window(app);
+            if to_main {
+                show_main(app);
+            } else {
+                back_to_task(app, back_bundle);
+            }
+        }
+    }
+    Ok("ok".into())
 }
 
 fn finish<R: Runtime>(state: &GuardState, app: &AppHandle<R>) {
@@ -4067,5 +4690,524 @@ mod tests {
         // The entering step counts nothing, so the ask comes 600 s after it.
         assert_eq!(asked(&run_start(&mut m, &c, &code, 1_302_000, 1_900_000)), 0);
         assert_eq!(asked(&run_start(&mut m, &c, &code, 1_902_000, 1_902_000)), 1);
+    }
+
+    // --- start nudge: watcher integration (Inner) ---
+
+    /// An `Inner` in Start mode with the ask raised and the nudge up (VS Code in front).
+    fn up(c: GuardConfig) -> Inner {
+        let mut i = Inner::default();
+        i.apply_config(c.clone(), 0);
+        let code = app("com.microsoft.VSCode", None);
+        assert_eq!(asked(&run_start(&mut i.machine, &c, &code, 0, 600_000)), 1);
+        let snoozes = effective_snoozes(&c.start.memory, &mon_10().day);
+        assert!(i.machine.open_start(snoozes).is_some());
+        i
+    }
+
+    /// An `Inner` whose machine asked for fresh data and whose Fresh wait is open.
+    fn asking_inner(c: &GuardConfig) -> (Inner, u64) {
+        let mut i = Inner::default();
+        i.apply_config(c.clone(), 0);
+        let code = app("com.microsoft.VSCode", None);
+        assert_eq!(asked(&run_start(&mut i.machine, c, &code, 0, 600_000)), 1);
+        let id = i.begin_wait(WaitFor::Fresh);
+        (i, id)
+    }
+
+    fn running(c: &GuardConfig) -> GuardConfig {
+        let mut r = c.clone();
+        r.timer = TimerState::Running;
+        r
+    }
+
+    #[test]
+    fn start_payload_views() {
+        let p = up(start_cfg()).payload().unwrap();
+        assert_eq!(
+            (p.kind.as_str(), p.view.as_deref(), p.task.as_str(), p.first_step.as_deref()),
+            ("start", Some("start"), "Send the slides to Sam", Some("Open the deck and export it as PDF"))
+        );
+        assert!(!p.snooze_reason_required);
+        assert_eq!((p.drift_count, p.reason_required, p.min_reason_chars), (0, false, MIN_REASON_CHARS));
+        assert_eq!((p.label, p.app_name, p.domain), (None, None, None));
+        assert!(p.rows.is_empty());
+
+        // Today's three not confirmed: the pick view lists them, no task, no first step.
+        let mut c = start_cfg();
+        c.start.today.state = "proposal".into();
+        let p = up(c).payload().unwrap();
+        assert_eq!((p.view.as_deref(), p.task.as_str(), p.first_step), (Some("pick"), "", None));
+        assert_eq!(p.rows, vec!["Send the slides to Sam", "Write the pricing page copy", "Answer Luxvps tickets"]);
+
+        // A paused timer on the current Today task: resume. Paused on something else: start.
+        let mut c = start_cfg();
+        c.timer = TimerState::Paused;
+        c.start.today.current_on_timer = true;
+        assert_eq!(up(c.clone()).payload().unwrap().view.as_deref(), Some("resume"));
+        c.start.today.current_on_timer = false;
+        assert_eq!(up(c).payload().unwrap().view.as_deref(), Some("start"));
+
+        // No first step: None, not "".
+        let mut c = start_cfg();
+        c.start.today.first_step = "".into();
+        assert_eq!(up(c).payload().unwrap().first_step, None);
+
+        // The Focus line wins: its text, no first step; paused means resume.
+        let mut c = start_cfg();
+        c.start.focus_line = "Write the DMs".into();
+        let p = up(c.clone()).payload().unwrap();
+        assert_eq!((p.view.as_deref(), p.task.as_str(), p.first_step), (Some("start"), "Write the DMs", None));
+        c.timer = TimerState::Paused;
+        assert_eq!(up(c).payload().unwrap().view.as_deref(), Some("resume"));
+
+        // `has_task` is also true for a paused Today task: it must not hide the first step.
+        let mut c = start_cfg();
+        c.has_task = true;
+        c.task_text = "Send the slides to Sam".into();
+        c.timer = TimerState::Paused;
+        c.start.today.current_on_timer = true;
+        let p = up(c).payload().unwrap();
+        assert_eq!(p.view.as_deref(), Some("resume"));
+        assert_eq!(p.first_step.as_deref(), Some("Open the deck and export it as PDF"));
+
+        // Two snoozes in a row today: the third needs a reason.
+        let mut c = start_cfg();
+        c.start.memory = StartMemory { snoozes_in_row: 2, row_day: "2026-12-14".into(), ..Default::default() };
+        assert!(up(c).payload().unwrap().snooze_reason_required);
+    }
+
+    #[test]
+    fn a_changed_push_refreshes_an_open_start_nudge() {
+        let mut i = up(start_cfg());
+        let mut c = start_cfg();
+        c.start.today.current_title = "Write the pricing page copy".into();
+        assert!(i.apply_config(c.clone(), 1_000).refresh_start);
+        assert!(!i.apply_config(c, 2_000).refresh_start, "the same push again changes nothing");
+    }
+
+    #[test]
+    fn stale_facts_poke_the_app_once_per_ten_minutes() {
+        let mut i = Inner::default();
+        assert!(i.take_day_poke(1_000_000));
+        assert!(!i.take_day_poke(1_599_999));
+        assert!(i.take_day_poke(1_600_000));
+    }
+
+    #[test]
+    fn snooze_stop_and_open_answers() {
+        let mut i = up(start_cfg());
+        match i.answer_start("snooze", None, 1_000, &mon_10()).unwrap() {
+            StartAnswer::Done { log: "start_snooze", memory: Some(m), back_bundle, to_main: false } => {
+                assert_eq!((m.snoozes_in_row, m.snoozed_until), (1, 601_000));
+                assert_eq!(back_bundle.as_deref(), Some("com.microsoft.VSCode"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(i.machine.nudge().is_none());
+        assert_eq!(start_quiet_reason(&i.effective_cfg(), 1_000, &mon_10()), Some("snoozed"));
+
+        // The third in a row needs a reason of 10 characters.
+        let mut c = start_cfg();
+        c.start.memory = StartMemory { snoozes_in_row: 2, row_day: "2026-12-14".into(), ..Default::default() };
+        let mut i = up(c);
+        assert!(i.answer_start("snooze", None, 1_000, &mon_10()).is_err());
+        assert!(i.answer_start("snooze", Some("short"), 1_000, &mon_10()).is_err());
+        assert!(i.machine.nudge().is_some(), "a refused answer leaves the nudge up");
+        match i.answer_start("snooze", Some("customer call now"), 1_000, &mon_10()).unwrap() {
+            StartAnswer::Done { log: "start_snooze", memory: Some(m), .. } => assert_eq!(m.snoozes_in_row, 3),
+            other => panic!("{other:?}"),
+        }
+
+        // Stop for today: always a reason of 10 characters (9 refused, 10 accepted).
+        let mut i = up(start_cfg());
+        assert!(i.answer_start("stop", None, 1_000, &mon_10()).is_err());
+        assert!(i.answer_start("stop", Some("123456789"), 1_000, &mon_10()).is_err());
+        match i.answer_start("stop", Some("done for the day, really"), 1_000, &mon_10()).unwrap() {
+            StartAnswer::Done { log: "start_stop", memory: Some(m), .. } => assert_eq!(m.stopped_day, "2026-12-14"),
+            other => panic!("{other:?}"),
+        }
+        let mut i = up(start_cfg());
+        assert!(i.answer_start("stop", Some("1234567890"), 1_000, &mon_10()).is_ok());
+
+        // Open the app: no memory, no app to go back to, Focusbox comes forward.
+        let mut i = up(start_cfg());
+        assert_eq!(
+            i.answer_start("open", None, 1_000, &mon_10()),
+            Ok(StartAnswer::Done { log: "start_open", memory: None, back_bundle: None, to_main: true })
+        );
+        assert!(i.machine.nudge().is_none());
+
+        // Wrong view, and a second answer while a wait is open.
+        let mut i = up(start_cfg());
+        assert!(i.answer_start("confirm", None, 0, &mon_10()).is_err(), "confirm is the pick view only");
+        assert!(i.answer_start("resume", None, 0, &mon_10()).is_err(), "resume is the resume view only");
+        assert!(i.answer_start("nonsense", None, 0, &mon_10()).is_err());
+        assert!(matches!(i.answer_start("start", None, 0, &mon_10()), Ok(StartAnswer::Wait { .. })));
+        assert!(i.answer_start("start", None, 0, &mon_10()).is_err());
+        assert!(i.answer_start("snooze", None, 0, &mon_10()).is_err());
+        let mut c = start_cfg();
+        c.start.today.state = "proposal".into();
+        assert!(up(c).answer_start("start", None, 0, &mon_10()).is_err(), "start is not the pick view");
+        // No nudge at all.
+        assert_eq!(Inner::default().answer_start("open", None, 0, &mon_10()), Err("no nudge is open".to_string()));
+    }
+
+    #[test]
+    fn an_answer_survives_a_racing_push_and_settings_resume_wins_after() {
+        let mut i = up(start_cfg());
+        let Ok(StartAnswer::Done { memory: Some(m), .. }) =
+            i.answer_start("stop", Some("done for the day, really"), 1_000, &mon_10())
+        else {
+            panic!()
+        };
+        i.apply_config(start_cfg(), 2_000); // raced the event
+        assert_eq!(start_quiet_reason(&i.effective_cfg(), 2_000, &mon_10()), Some("stopped"));
+        let mut back = start_cfg();
+        back.start.memory = m;
+        i.apply_config(back, 3_000); // handed over
+        assert_eq!(start_quiet_reason(&i.effective_cfg(), 3_000, &mon_10()), Some("stopped"));
+        i.apply_config(start_cfg(), 4_000); // Settings -> Resume
+        assert_eq!(start_quiet_reason(&i.effective_cfg(), 4_000, &mon_10()), None);
+    }
+
+    #[test]
+    fn a_snooze_is_capped_at_ten_minutes_from_now() {
+        let mut c = start_cfg();
+        c.start.memory = StartMemory { snoozed_until: u64::MAX, ..Default::default() };
+        let mut i = Inner::default();
+        i.apply_config(c, 5_000);
+        assert_eq!(i.effective_cfg().start.memory.snoozed_until, 5_000 + START_SNOOZE_MS);
+    }
+
+    #[test]
+    fn looks_right_waits_for_the_confirmed_three_then_shows_start() {
+        let mut c = start_cfg();
+        c.start.today.state = "proposal".into();
+        let mut i = up(c.clone());
+        let Ok(StartAnswer::Wait { id, what: WaitFor::Confirm }) = i.answer_start("confirm", None, 0, &mon_10()) else {
+            panic!()
+        };
+        assert!(i.apply_config(c.clone(), 1_000).answered.is_none());
+        let mut done = c.clone();
+        done.start.today.state = "active".into();
+        let a = i.apply_config(done, 2_000);
+        assert!(!a.refresh_start, "the Confirm answer refreshes the window itself, once");
+        assert_eq!(a.answered.map(|a| a.what), Some(WaitFor::Confirm));
+        assert!(i.machine.nudge().is_some());
+        assert_eq!(i.payload().unwrap().view.as_deref(), Some("start"));
+        assert_eq!(i.expire_wait(id), None);
+    }
+
+    #[test]
+    fn start_is_acknowledged_by_a_running_timer() {
+        let mut i = up(start_cfg());
+        let Ok(StartAnswer::Wait { what: WaitFor::Start, .. }) = i.answer_start("start", None, 0, &mon_10()) else {
+            panic!()
+        };
+        let a = i.apply_config(running(&start_cfg()), 1_000).answered.unwrap();
+        assert_eq!((a.what, a.back_bundle.as_deref()), (WaitFor::Start, Some("com.microsoft.VSCode")));
+        assert_eq!(a.task, "Send the slides to Sam");
+        assert!(i.machine.nudge().is_none());
+        assert!(i.start_wait.is_none());
+    }
+
+    #[test]
+    fn resume_is_acknowledged_by_a_running_timer() {
+        let mut c = start_cfg();
+        c.timer = TimerState::Paused;
+        c.start.today.current_on_timer = true;
+        let mut i = up(c.clone());
+        let Ok(StartAnswer::Wait { what: WaitFor::Resume, .. }) = i.answer_start("resume", None, 0, &mon_10()) else {
+            panic!()
+        };
+        assert!(i.apply_config(c.clone(), 500).answered.is_none(), "paused is not running");
+        assert_eq!(i.apply_config(running(&c), 1_000).answered.map(|a| a.what), Some(WaitFor::Resume));
+        assert!(i.machine.nudge().is_none());
+    }
+
+    #[test]
+    fn an_unanswered_start_times_out_and_a_late_answer_is_ignored() {
+        let mut i = up(start_cfg());
+        let Ok(StartAnswer::Wait { id, .. }) = i.answer_start("start", None, 0, &mon_10()) else { panic!() };
+        assert_eq!(i.expire_wait(id + 1), None);
+        assert!(i.machine.nudge().is_some(), "another wait's timeout touches nothing");
+        assert_eq!(i.expire_wait(id).map(|a| a.what), Some(WaitFor::Start));
+        assert!(i.machine.nudge().is_none());
+        assert!(i.apply_config(running(&start_cfg()), 9_000).answered.is_none());
+        assert_eq!(i.expire_wait(id), None, "a second timeout does nothing");
+    }
+
+    #[test]
+    fn fresh_data_or_a_timeout_opens_the_nudge() {
+        let c = start_cfg();
+        // The app answers: the nudge opens on the fresh data.
+        let (mut i, id) = asking_inner(&c);
+        let mut fresh = c.clone();
+        fresh.start.fresh_id = id;
+        assert_eq!(i.apply_config(fresh, 1_000).answered.map(|a| a.what), Some(WaitFor::Fresh));
+        assert!(matches!(i.open_after_fresh(1_000, &mon_10()), Some(NudgeKind::Start { .. })));
+        assert!(i.machine.nudge().is_some());
+
+        // A lower freshId is not an answer.
+        let (mut i, id) = asking_inner(&c);
+        let mut old = c.clone();
+        old.start.fresh_id = id - 1;
+        assert!(i.apply_config(old, 1_000).answered.is_none());
+
+        // Fresh data says nothing is due: no nudge, and a full ten minutes again.
+        let (mut i, id) = asking_inner(&c);
+        let mut fin = c.clone();
+        fin.start.fresh_id = id;
+        fin.start.today.state = "finished".into();
+        assert!(i.apply_config(fin, 1_000).answered.is_some());
+        assert_eq!(i.open_after_fresh(1_000, &mon_10()), None);
+        assert!(!i.machine.asking());
+        assert!(i.machine.nudge().is_none());
+
+        // No answer in 5 s: the last data is shown.
+        let (mut i, id) = asking_inner(&c);
+        assert_eq!(i.expire_wait(id).map(|a| a.what), Some(WaitFor::Fresh));
+        assert!(matches!(i.open_after_fresh(5_000, &mon_10()), Some(NudgeKind::Start { .. })));
+    }
+
+    #[test]
+    fn a_stale_ask_never_opens_a_nudge() {
+        let c = start_cfg();
+        // The ask went away (a call, the screen locked) while the answer was on its way.
+        let (mut i, id) = asking_inner(&c);
+        let out = i.machine.step_at(&c, Mode::Start, Some(&Sample::Meeting), 602_000, 602_000);
+        assert!(!i.machine.asking() && out.is_empty());
+        let mut fresh = c.clone();
+        fresh.start.fresh_id = id;
+        assert!(i.apply_config(fresh, 1_000).answered.is_some());
+        assert_eq!(i.open_after_fresh(1_000, &mon_10()), None);
+        assert!(i.machine.nudge().is_none());
+        // Same for the timeout.
+        let (mut i, id) = asking_inner(&c);
+        i.machine.drop_ask();
+        assert!(i.expire_wait(id).is_some());
+        assert_eq!(i.open_after_fresh(5_000, &mon_10()), None);
+    }
+
+    #[test]
+    fn an_answer_that_comes_after_a_sleep_does_not_open_the_nudge() {
+        let c = start_cfg();
+        let (mut i, id) = asking_inner(&c);
+        let asked_at = i.fresh_asked_at;
+        let mut fresh = c.clone();
+        fresh.start.fresh_id = id;
+        i.apply_config(fresh, asked_at + 3_600_000);
+        // The reply (or the timeout) beat the watcher's first tick after the lid opened.
+        assert_eq!(i.open_after_fresh(asked_at + 3_600_000, &mon_10()), None);
+        assert!(!i.machine.asking());
+        // Without a sleep, the same reply opens it.
+        let (mut i, _) = asking_inner(&c);
+        let asked_at = i.fresh_asked_at;
+        assert!(i.open_after_fresh(asked_at + 1_000, &mon_10()).is_some());
+    }
+
+    #[test]
+    fn the_timeout_tells_waiting_from_expired_from_slept() {
+        assert_eq!(answer_timeout(1_000, 1_000), AnswerTimeout::Waiting);
+        assert_eq!(answer_timeout(1_000, 5_999), AnswerTimeout::Waiting);
+        assert_eq!(answer_timeout(1_000, 6_000), AnswerTimeout::Expired);
+        assert_eq!(answer_timeout(1_000, 1_000 + 5_000 + SLEPT_AFTER_MS - 1), AnswerTimeout::Expired);
+        assert_eq!(answer_timeout(1_000, 1_000 + 5_000 + SLEPT_AFTER_MS), AnswerTimeout::Slept);
+        assert_eq!(answer_timeout(1_000, 3_601_000), AnswerTimeout::Slept);
+        assert_eq!(answer_timeout(5_000, 1_000), AnswerTimeout::Waiting, "a clock set back is not a timeout");
+    }
+
+    #[test]
+    fn pausing_closes_a_start_nudge_and_drops_its_wait() {
+        let mut i = up(start_cfg());
+        i.answer_start("start", None, 0, &mon_10()).unwrap();
+        let mut p = start_cfg();
+        p.paused_until = 10_000_000;
+        let a = i.apply_config(p, 1_000);
+        assert!(a.closed_nudge && a.closed_start);
+        assert!(i.machine.nudge().is_none());
+        assert!(i.start_wait.is_none());
+        // No wait open: the pause closes it, and a closed nudge has nothing to refresh.
+        let mut i = up(start_cfg());
+        let mut p = start_cfg();
+        p.paused_until = 10_000_000;
+        let a = i.apply_config(p, 1_000);
+        assert!(a.closed_start && !a.refresh_start);
+        // A drift nudge closed by a pause is not a start nudge.
+        let mut i = Inner::default();
+        let c = cfg();
+        i.apply_config(c.clone(), 0);
+        run(&mut i.machine, &c, &app("com.google.Chrome", Some("youtube.com")), 0, 30_000);
+        let mut p = c.clone();
+        p.paused_until = 1_000_000;
+        let a = i.apply_config(p, 1_000);
+        assert!(a.closed_nudge && !a.closed_start);
+    }
+
+    #[test]
+    fn a_started_timer_resets_the_snoozes_in_a_row() {
+        let mut c = start_cfg();
+        c.start.memory = StartMemory { snoozes_in_row: 2, row_day: "2026-12-14".into(), ..Default::default() };
+        let mut i = Inner::default();
+        i.apply_config(c.clone(), 0);
+        c.timer = TimerState::Running;
+        assert_eq!(i.apply_config(c.clone(), 1_000).memory_changed.map(|m| m.snoozes_in_row), Some(0));
+        assert_eq!(i.effective_cfg().start.memory.snoozes_in_row, 0);
+        // Not announced again while the app has not echoed it back.
+        assert_eq!(i.apply_config(c.clone(), 2_000).memory_changed, None);
+        // The echo hands over; later pushes follow the app again.
+        c.start.memory.snoozes_in_row = 0;
+        assert_eq!(i.apply_config(c, 3_000).memory_changed, None);
+        assert!(!i.memory_pending);
+    }
+
+    #[test]
+    fn a_transient_push_during_a_wait_changes_nothing_until_it_ends() {
+        let mut c = start_cfg();
+        c.start.today.state = "proposal".into();
+        let mut i = up(c.clone());
+        let Ok(StartAnswer::Wait { .. }) = i.answer_start("confirm", None, 0, &mon_10()) else { panic!() };
+        // The app reloads: for a moment Today looks empty. The nudge must not close.
+        let mut blank = c.clone();
+        blank.start.today.state = "empty".into();
+        blank.start.today.rows = vec![];
+        let a = i.apply_config(blank.clone(), 1_000);
+        assert!(a.answered.is_none() && !a.refresh_start);
+        assert_eq!(start_quiet_reason(&i.effective_cfg(), 1_000, &mon_10()), None);
+        assert_eq!(i.payload().unwrap().view.as_deref(), Some("pick"));
+        // The real answer lands.
+        let mut done = c.clone();
+        done.start.today.state = "active".into();
+        assert_eq!(i.apply_config(done.clone(), 2_000).answered.map(|a| a.what), Some(WaitFor::Confirm));
+        assert_eq!(i.payload().unwrap().view.as_deref(), Some("start"));
+
+        // A wait that times out adopts the latest data that was sent meanwhile.
+        let mut i = up(start_cfg());
+        let Ok(StartAnswer::Wait { id, .. }) = i.answer_start("start", None, 0, &mon_10()) else { panic!() };
+        let mut blank = start_cfg();
+        blank.start.today.state = "empty".into();
+        i.apply_config(blank, 1_000);
+        assert_eq!(start_quiet_reason(&i.effective_cfg(), 1_000, &mon_10()), None);
+        assert!(i.expire_wait(id).is_some());
+        assert_eq!(start_quiet_reason(&i.effective_cfg(), 2_000, &mon_10()), Some("nothing"));
+    }
+
+    #[test]
+    fn a_wait_does_not_outlive_its_nudge() {
+        let c = start_cfg();
+        let mut i = up(c.clone());
+        i.answer_start("start", None, 0, &mon_10()).unwrap();
+        // The screen locks: the machine closes the nudge and logs why.
+        let out = i.machine.step_at(&c, Mode::Start, Some(&Sample::Away), 602_000, 602_000);
+        assert!(closed_with(&out, "locked"));
+        i.reap_wait();
+        assert!(i.start_wait.is_none(), "no show_main and no no_answer five seconds later");
+        // A Fresh wait goes once the ask is gone, and stays while it is pending.
+        let (mut i, _) = asking_inner(&c);
+        i.reap_wait();
+        assert!(i.start_wait.is_some());
+        i.machine.drop_ask();
+        i.reap_wait();
+        assert!(i.start_wait.is_none());
+    }
+
+    #[test]
+    fn a_tick_derives_mode_and_quiet_reason_from_one_config() {
+        // The mode and the quiet reason come from one config and one clock reading.
+        let (cfg_now, mode, quiet) = up(start_cfg()).tick_mode(1_000, &mon_10());
+        assert_eq!((mode, quiet), (Mode::Start, None));
+        assert_eq!(cfg_now.start.memory, StartMemory::default());
+        let mut c = start_cfg();
+        c.timer = TimerState::Running;
+        c.has_task = true;
+        let (_, mode, quiet) = up_idle(c).tick_mode(1_000, &mon_10());
+        assert_eq!((mode, quiet), (Mode::Guard, Some("timer")));
+    }
+
+    /// An `Inner` with a config applied and nothing else.
+    fn up_idle(c: GuardConfig) -> Inner {
+        let mut i = Inner::default();
+        i.apply_config(c, 0);
+        i
+    }
+
+    #[test]
+    fn config_start_object_deserializes_from_the_frontend_shape() {
+        let c: GuardConfig = serde_json::from_str(
+            r#"{"enabled":true,"timer":"idle","start":{
+                "enabled":true,"workStartMin":480,"workEndMin":1020,"days":[1,3,5],
+                "today":{"state":"proposal","rows":["a","b","c"],"currentId":"t9","currentTitle":"Do it",
+                         "firstStep":"Open it","currentOnTimer":true,"loadedAt":1765700000000,"day":"2026-12-14"},
+                "memory":{"stoppedDay":"2026-12-13","snoozedUntil":1765700600000,"snoozesInRow":2,"rowDay":"2026-12-14"},
+                "freshId":7,"focusLine":"Write the DMs"}}"#,
+        )
+        .unwrap();
+        let s = &c.start;
+        assert!(s.enabled);
+        assert_eq!((s.work_start_min, s.work_end_min), (480, 1020));
+        assert_eq!(s.days, vec![1, 3, 5]);
+        assert_eq!(s.today.state, "proposal");
+        assert_eq!(s.today.rows, vec!["a", "b", "c"]);
+        assert_eq!((s.today.current_id.as_str(), s.today.current_title.as_str()), ("t9", "Do it"));
+        assert_eq!(s.today.first_step, "Open it");
+        assert!(s.today.current_on_timer);
+        assert_eq!((s.today.loaded_at, s.today.day.as_str()), (1_765_700_000_000, "2026-12-14"));
+        assert_eq!(
+            s.memory,
+            StartMemory {
+                stopped_day: "2026-12-13".into(),
+                snoozed_until: 1_765_700_600_000,
+                snoozes_in_row: 2,
+                row_day: "2026-12-14".into()
+            }
+        );
+        assert_eq!((s.fresh_id, s.focus_line.as_str()), (7, "Write the DMs"));
+        // And the memory goes back to the app in camelCase.
+        let v = serde_json::to_value(&s.memory).unwrap();
+        assert_eq!(v["stoppedDay"], "2026-12-13");
+        assert_eq!(v["snoozedUntil"], 1_765_700_600_000u64);
+        assert_eq!(v["snoozesInRow"], 2);
+        assert_eq!(v["rowDay"], "2026-12-14");
+        // An old frontend sends no `start` at all: the switch is off and nothing changes.
+        let old: GuardConfig = serde_json::from_str(r#"{"enabled":true,"hasTask":true}"#).unwrap();
+        assert_eq!(old.start, StartConfig::default());
+        assert_eq!(start_quiet_reason(&old, 1_000, &mon_10()), Some("off"));
+    }
+
+    #[test]
+    fn pushed_start_text_is_clipped() {
+        let mut c = start_cfg();
+        let long = "x".repeat(MAX_TEXT_CHARS + 50);
+        c.start.today.rows = vec![long.clone()];
+        c.start.today.current_title = long.clone();
+        c.start.today.first_step = long.clone();
+        c.start.focus_line = long;
+        let mut i = Inner::default();
+        i.apply_config(c, 0);
+        let s = i.effective_cfg().start;
+        for t in [&s.today.rows[0], &s.today.current_title, &s.today.first_step, &s.focus_line] {
+            assert_eq!(t.chars().count(), MAX_TEXT_CHARS);
+        }
+    }
+
+    #[test]
+    fn start_log_entries_use_the_existing_format() {
+        let (state, path) = state_logging_to_tmp("start");
+        state.log_start("start_shown", "Send the slides", Some("start"), None, Some(42));
+        state.log_start("start_snooze", "Send the slides", None, Some("customer call now"), Some(600));
+        let got = read_log_since(&path, 0);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].kind.as_str(), got[0].text.as_deref(), got[0].secs), ("start_shown", Some("start"), Some(42)));
+        assert_eq!((got[1].reason.as_deref(), got[1].secs), (Some("customer call now"), Some(600)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_local_time_is_plausible() {
+        let l = platform::local_now();
+        assert_eq!(l.day.len(), 10, "{l:?}");
+        assert!((1..=7).contains(&l.weekday) && l.minute < 1440, "{l:?}");
+        assert!(matches!(platform::sample_light(180), Sample::Front(_) | Sample::Away));
     }
 }
