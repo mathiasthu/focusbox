@@ -41,6 +41,15 @@ const FOCUSED_CHUNK_MS: u64 = 60_000;
 const LONG_IDLE_MS: u64 = 15 * 60_000;
 /// Minimum length of a typed reason (trimmed, in characters).
 pub const MIN_REASON_CHARS: usize = 10;
+
+/// Time at the Mac with no timer running before the start nudge asks to appear. Fixed.
+#[allow(dead_code)] // used by the watcher in the next task
+pub const START_AFTER_MS: u64 = 10 * 60_000;
+/// "10 more minutes" on the start nudge.
+#[allow(dead_code)]
+pub const START_SNOOZE_MS: u64 = 10 * 60_000;
+/// Snoozes in a row that need no typed reason; the next one does.
+pub const FREE_SNOOZES: u32 = 2;
 /// Anything longer from the webview is cut, so the log can't be bloated from JS.
 const MAX_TEXT_CHARS: usize = 500;
 /// Log entries older than this are dropped on startup.
@@ -174,6 +183,8 @@ pub struct GuardConfig {
     /// "Pause guard" from Settings or the tray: epoch ms. Until then the guard is idle (no
     /// sampling, nudges or logging); it resumes by itself once this passes. 0 = not paused.
     pub paused_until: u64,
+    /// The start nudge: Today facts, work hours and its memory, pushed by the main window.
+    pub start: StartConfig,
 }
 
 impl Default for GuardConfig {
@@ -191,6 +202,74 @@ impl Default for GuardConfig {
             blur: false,
             idle_after_secs: 180,
             paused_until: 0,
+            start: StartConfig::default(),
+        }
+    }
+}
+
+/// What the start nudge remembers between answers. Kept by the main window (localStorage on
+/// this Mac) and pushed back in every config; Rust never persists it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StartMemory {
+    /// "Stop for today": the local day it was pressed ("YYYY-MM-DD"), "" when none.
+    pub stopped_day: String,
+    /// "10 more minutes": epoch ms until which the nudge stays quiet, 0 = none.
+    pub snoozed_until: u64,
+    pub snoozes_in_row: u32,
+    /// The local day `snoozes_in_row` belongs to; a different day counts it as 0.
+    pub row_day: String,
+}
+
+/// The Today card as the main window last saw it. Rust only reads it.
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TodayFacts {
+    /// "proposal" | "active" | "finished" | "empty" | "none" | "" (never sent).
+    pub state: String,
+    /// Titles of the three, in card order.
+    pub rows: Vec<String>,
+    pub current_id: String,
+    pub current_title: String,
+    /// "" when the current task has none.
+    pub first_step: String,
+    /// The timer was started on the current task.
+    pub current_on_timer: bool,
+    /// Epoch ms of the last Today load.
+    pub loaded_at: u64,
+    /// The "YYYY-MM-DD" these facts belong to.
+    pub day: String,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StartConfig {
+    /// Start-nudge switch on AND Today view on AND a Todoist key (the frontend decides).
+    pub enabled: bool,
+    /// Work hours, minutes after local midnight.
+    pub work_start_min: u32,
+    pub work_end_min: u32,
+    /// ISO weekdays, 1 = Monday … 7 = Sunday.
+    pub days: Vec<u32>,
+    pub today: TodayFacts,
+    pub memory: StartMemory,
+    /// The last freshness request the main window answered.
+    pub fresh_id: u64,
+    /// The unfinished notes Focus line, "" when none.
+    pub focus_line: String,
+}
+
+impl Default for StartConfig {
+    fn default() -> Self {
+        StartConfig {
+            enabled: false,
+            work_start_min: 540,
+            work_end_min: 1080,
+            days: vec![1, 2, 3, 4, 5, 6, 7],
+            today: TodayFacts::default(),
+            memory: StartMemory::default(),
+            fresh_id: 0,
+            focus_line: String::new(),
         }
     }
 }
@@ -201,6 +280,8 @@ pub enum Mode {
     Idle,
     /// A task is active: count off-task time.
     Guard,
+    /// No timer, work hours, something due today: count time at the Mac for the start nudge.
+    Start,
 }
 
 /// The guard's mode for a config.
@@ -237,6 +318,115 @@ pub fn effective_mode(cfg: &GuardConfig, now_epoch_ms: u64) -> Mode {
 pub fn pause_started(old_until: u64, new_until: u64, now_epoch_ms: u64) -> Option<u64> {
     (new_until > now_epoch_ms && new_until > old_until.max(now_epoch_ms))
         .then(|| (new_until - now_epoch_ms) / 1000)
+}
+
+/// The local calendar moment, handed in by the caller (the pure logic reads no clock).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct LocalNow {
+    /// "YYYY-MM-DD", the same format as `localDay` in focusGuard.ts.
+    pub day: String,
+    /// ISO weekday, 1 = Monday … 7 = Sunday; 0 = unknown.
+    pub weekday: u32,
+    /// Minutes after local midnight, 0..1440.
+    pub minute: u32,
+}
+
+/// Build a `LocalNow` from broken-down time. `mon0` is the 0-based month, `wday0` counts
+/// from Sunday = 0 (C's `tm_wday`); the weekday comes out ISO (Sunday = 7).
+#[allow(dead_code)] // used by the watcher in the next task
+pub fn local_from_tm(year: i32, mon0: i32, mday: i32, wday0: i32, hour: i32, min: i32) -> LocalNow {
+    LocalNow {
+        day: format!("{year:04}-{:02}-{mday:02}", mon0 + 1),
+        weekday: if wday0 == 0 { 7 } else { wday0 as u32 },
+        minute: (hour * 60 + min).max(0) as u32,
+    }
+}
+
+/// Whether `minute` (after local midnight) is inside the work hours. A start after the end
+/// crosses midnight; equal start and end is never.
+pub fn in_work_hours(start_min: u32, end_min: u32, minute: u32) -> bool {
+    use std::cmp::Ordering::*;
+    match start_min.cmp(&end_min) {
+        Less => start_min <= minute && minute < end_min,
+        Greater => minute >= start_min || minute < end_min,
+        Equal => false,
+    }
+}
+
+/// Snoozes in a row that still count: midnight resets them with no event.
+pub fn effective_snoozes(m: &StartMemory, day: &str) -> u32 {
+    if m.row_day == day {
+        m.snoozes_in_row
+    } else {
+        0
+    }
+}
+
+/// The memory after "10 more minutes" pressed at `now_epoch_ms` on local `day`.
+#[allow(dead_code)] // used by the answer handler in the next task
+pub fn snoozed(m: &StartMemory, now_epoch_ms: u64, day: &str) -> StartMemory {
+    StartMemory {
+        snoozed_until: now_epoch_ms + START_SNOOZE_MS,
+        snoozes_in_row: effective_snoozes(m, day) + 1,
+        row_day: day.to_string(),
+        stopped_day: m.stopped_day.clone(),
+    }
+}
+
+/// The memory after "Stop for today" on local `day`.
+#[allow(dead_code)] // used by the answer handler in the next task
+pub fn stopped(m: &StartMemory, day: &str) -> StartMemory {
+    StartMemory { stopped_day: day.to_string(), ..m.clone() }
+}
+
+/// Why the start nudge must stay quiet now, first match wins; None = it may count and show.
+/// Pure: the clock and the local time come in as arguments.
+pub fn start_quiet_reason(cfg: &GuardConfig, now_epoch_ms: u64, local: &LocalNow) -> Option<&'static str> {
+    let st = &cfg.start;
+    if !cfg.enabled || !st.enabled {
+        return Some("off");
+    }
+    if now_epoch_ms < cfg.paused_until {
+        return Some("paused");
+    }
+    if cfg.timer == TimerState::Running {
+        return Some("timer");
+    }
+    if !st.days.contains(&local.weekday) || !in_work_hours(st.work_start_min, st.work_end_min, local.minute) {
+        return Some("hours");
+    }
+    // Yesterday's facts are never offered; the app is asked to reload instead.
+    if !st.today.day.is_empty() && st.today.day != local.day {
+        return Some("stale");
+    }
+    let due = match st.today.state.as_str() {
+        "proposal" => !st.today.rows.is_empty(),
+        "active" => !st.today.current_title.trim().is_empty(),
+        _ => false,
+    };
+    if !due {
+        return Some("nothing");
+    }
+    if !st.memory.stopped_day.is_empty() && st.memory.stopped_day == local.day {
+        return Some("stopped");
+    }
+    if now_epoch_ms < st.memory.snoozed_until {
+        return Some("snoozed");
+    }
+    None
+}
+
+/// The watcher's mode: the drift guard wins; else the start nudge when nothing keeps it
+/// quiet; else idle. `mode_for` and `effective_mode` are unchanged.
+#[allow(dead_code)] // used by the watcher in the next task
+pub fn watch_mode(cfg: &GuardConfig, now_epoch_ms: u64, local: &LocalNow) -> Mode {
+    if effective_mode(cfg, now_epoch_ms) == Mode::Guard {
+        Mode::Guard
+    } else if start_quiet_reason(cfg, now_epoch_ms, local).is_none() {
+        Mode::Start
+    } else {
+        Mode::Idle
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -438,6 +628,9 @@ pub fn is_on_task(cfg: &GuardConfig, app: &FrontApp) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NudgeKind {
     Drift { app: FrontApp, count: u32 },
+    /// "Start" nudge. `back_bundle`/`pid`: the app that was in front when the ten minutes ran
+    /// out (None for Focusbox itself).
+    Start { back_bundle: Option<String>, pid: i32, snoozes_in_row: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -448,6 +641,12 @@ pub enum Action {
     Focused { task: String, secs: u64 },
     /// Seconds the user was away (idle or locked) while the guard was active.
     Away { task: String, secs: u64 },
+    /// Ten minutes at the Mac: ask the main window for fresh Today data before showing.
+    #[allow(dead_code)] // handled by the watcher in the next task
+    AskFresh,
+    /// A start nudge closed on its own; the reason is for the log ("mode", "call", "locked").
+    #[allow(dead_code)]
+    StartClosed(&'static str),
 }
 
 #[derive(Debug)]
@@ -462,6 +661,13 @@ pub struct Machine {
     last_on_task_bundle: Option<String>,
     nudge: Option<NudgeKind>,
     away_ms: u64,
+    /// Start mode: time at the Mac with no timer running, towards START_AFTER_MS.
+    start_ms: u64,
+    /// The wall clock at the last step. The monotonic clock stops while the Mac sleeps; this
+    /// one does not, so a jump bigger than "Idle after" means it slept.
+    last_wall_ms: Option<u64>,
+    /// The app in front when the ten minutes ran out, while the fresh Today data is awaited.
+    ask: Option<FrontApp>,
 }
 
 impl Default for Machine {
@@ -477,6 +683,9 @@ impl Default for Machine {
             last_on_task_bundle: None,
             nudge: None,
             away_ms: 0,
+            start_ms: 0,
+            last_wall_ms: None,
+            ask: None,
         }
     }
 }
@@ -517,8 +726,45 @@ impl Machine {
         }
     }
 
-    /// Advance by one sample taken at monotonic time `now_ms`. `sample` is None when the
-    /// caller skipped sampling (idle mode).
+    /// Whether the ten minutes ran out and the fresh Today data is awaited.
+    #[allow(dead_code)] // used by the watcher in the next task
+    pub fn asking(&self) -> bool {
+        self.ask.is_some()
+    }
+
+    /// Show the start nudge for the pending ask. None when nothing is asked or a nudge is up.
+    #[allow(dead_code)] // used by the watcher in the next task
+    pub fn open_start(&mut self, snoozes_in_row: u32) -> Option<NudgeKind> {
+        if self.nudge.is_some() {
+            return None;
+        }
+        let front = self.ask.take()?;
+        let back_bundle = match &front.bundle_id {
+            Some(b) if !front.is_self && !b.eq_ignore_ascii_case(SELF_BUNDLE_ID) => Some(b.clone()),
+            _ => None,
+        };
+        let kind = NudgeKind::Start { back_bundle, pid: front.pid, snoozes_in_row };
+        self.nudge = Some(kind.clone());
+        Some(kind)
+    }
+
+    /// Give up the pending ask (fresh data says nothing is due): a full ten minutes again.
+    #[allow(dead_code)] // used by the watcher in the next task
+    pub fn drop_ask(&mut self) {
+        self.ask = None;
+        self.start_ms = 0;
+    }
+
+    /// Close a start nudge that is up; `why` goes to the log.
+    fn close_start(&mut self, why: &'static str, out: &mut Vec<Action>) {
+        if matches!(self.nudge, Some(NudgeKind::Start { .. })) {
+            self.nudge = None;
+            out.push(Action::CloseNudge);
+            out.push(Action::StartClosed(why));
+        }
+    }
+
+    /// `step_at` with the wall clock equal to the monotonic one (no sleep can show).
     pub fn step(
         &mut self,
         cfg: &GuardConfig,
@@ -526,12 +772,33 @@ impl Machine {
         sample: Option<&Sample>,
         now_ms: u64,
     ) -> Vec<Action> {
+        self.step_at(cfg, mode, sample, now_ms, now_ms)
+    }
+
+    /// Advance by one sample taken at monotonic time `now_ms`; `wall_ms` is the epoch clock
+    /// at the same moment. `sample` is None when the caller skipped sampling (idle mode).
+    pub fn step_at(
+        &mut self,
+        cfg: &GuardConfig,
+        mode: Mode,
+        sample: Option<&Sample>,
+        now_ms: u64,
+        wall_ms: u64,
+    ) -> Vec<Action> {
         let mut out = Vec::new();
         let dt = self
             .last_ms
             .map(|l| now_ms.saturating_sub(l).min(MAX_STEP_MS))
             .unwrap_or(0);
         self.last_ms = Some(now_ms);
+        // The monotonic clock stands still while the Mac sleeps, the wall clock does not: a
+        // wall jump of "Idle after" or more between two ticks means it slept (or the clock
+        // was set). Waking up restarts the ten minutes.
+        let slept = mode == Mode::Start
+            && self
+                .last_wall_ms
+                .is_some_and(|l| wall_ms.saturating_sub(l) >= cfg.idle_after_secs.saturating_mul(1000));
+        self.last_wall_ms = Some(wall_ms);
 
         // A different task is a new task session.
         if cfg.task_key != self.task_key {
@@ -553,17 +820,62 @@ impl Machine {
                 self.flush_focused(&mut out);
             }
             self.flush_away(&mut out);
-            let keep = matches!((&self.nudge, mode), (Some(NudgeKind::Drift { .. }), Mode::Guard));
+            let keep = matches!(
+                (&self.nudge, mode),
+                (Some(NudgeKind::Drift { .. }), Mode::Guard) | (Some(NudgeKind::Start { .. }), Mode::Start)
+            );
             if self.nudge.is_some() && !keep {
+                let was_start = matches!(self.nudge, Some(NudgeKind::Start { .. }));
                 self.nudge = None;
                 out.push(Action::CloseNudge);
+                if was_start {
+                    out.push(Action::StartClosed("mode"));
+                }
             }
             self.off_ms = 0;
+            // A step that changes the mode counts no start time.
+            self.start_ms = 0;
+            self.ask = None;
             self.mode = mode;
+            if mode == Mode::Start {
+                return out;
+            }
+        }
+        if slept {
+            self.start_ms = 0;
         }
 
         match (mode, sample) {
             (Mode::Idle, _) | (_, None) => {}
+            // Start mode: a call or a locked screen restarts the ten minutes and closes the
+            // nudge. No away time is logged here (that belongs to a running timer's task).
+            (Mode::Start, Some(Sample::Meeting)) => {
+                self.close_start("call", &mut out);
+                self.ask = None;
+                self.start_ms = 0;
+            }
+            (Mode::Start, Some(Sample::Away)) => {
+                self.close_start("locked", &mut out);
+                self.ask = None;
+                self.start_ms = 0;
+            }
+            (Mode::Start, Some(Sample::Front(app))) => {
+                // Frozen while a nudge is up or the fresh data is awaited. Idle time does not
+                // close a nudge that is already up.
+                if self.nudge.is_some() || self.ask.is_some() || slept {
+                    return out;
+                }
+                if is_away(cfg, app, false) {
+                    self.start_ms = 0;
+                    return out;
+                }
+                self.start_ms += dt;
+                if self.start_ms >= START_AFTER_MS {
+                    self.start_ms = 0;
+                    self.ask = Some(app.clone());
+                    out.push(Action::AskFresh);
+                }
+            }
             // In a call: never nudge, whatever is in front. A nudge already up goes away,
             // and the grace period starts fresh once the call ends.
             (_, Some(Sample::Meeting)) => {
@@ -626,6 +938,8 @@ impl Machine {
     pub fn resolve(&mut self) {
         self.nudge = None;
         self.off_ms = 0;
+        self.start_ms = 0;
+        self.ask = None;
     }
 }
 
@@ -643,6 +957,13 @@ pub fn reason_needed(kind: &NudgeKind, action: &str) -> bool {
         NudgeKind::Drift { count, .. } => match action {
             "switch" => true,
             "back" | "park" | "allow" => *count >= 2,
+            _ => false,
+        },
+        // The first two snoozes in a row are one click; from the third a reason. Stopping
+        // for the day always needs one.
+        NudgeKind::Start { snoozes_in_row, .. } => match action {
+            "snooze" => *snoozes_in_row >= FREE_SNOOZES,
+            "stop" => true,
             _ => false,
         },
     }
@@ -1563,6 +1884,8 @@ impl Inner {
             return self.preview.as_ref().map(|p| p.payload.clone());
         }
         match self.machine.nudge()? {
+            // The start view's payload comes with the watcher wiring in the next task.
+            NudgeKind::Start { .. } => None,
             NudgeKind::Drift { app, count } => Some(NudgePayload {
                 kind: "drift".into(),
                 task: self.cfg.task_text.clone(),
@@ -1715,7 +2038,7 @@ fn watch<R: Runtime>(app: AppHandle<R>, state: Arc<GuardState>) {
                     state.end_preview();
                     // The app in front when it fired (the drifted-to app), never
                     // Focusbox's guess; else whatever the sample saw in front.
-                    let NudgeKind::Drift { app: off, .. } = &kind;
+                    let NudgeKind::Drift { app: off, .. } = &kind else { continue };
                     let pid = match &sample {
                         _ if off.pid > 0 => Some(off.pid),
                         Some(Sample::Front(a)) if a.pid > 0 => Some(a.pid),
@@ -1728,6 +2051,8 @@ fn watch<R: Runtime>(app: AppHandle<R>, state: Arc<GuardState>) {
                     open_nudge_window(&app);
                 }
                 Action::CloseNudge => close_nudge_window(&app),
+                // Only produced in Mode::Start, which the watcher does not use yet.
+                Action::AskFresh | Action::StartClosed(_) => {}
                 Action::Away { task, secs } => state.log(LogEntry {
                     ts: now_epoch_ms(),
                     kind: "away_secs".into(),
@@ -2368,6 +2693,7 @@ mod tests {
             blur: true,
             idle_after_secs: 180,
             paused_until: 0,
+            start: StartConfig::default(),
         }
     }
 
@@ -3219,5 +3545,402 @@ mod tests {
         assert_eq!(d, GuardConfig::default());
         assert_eq!(d.grace_secs, 30);
         assert_eq!(d.workday.days, vec![1, 2, 3, 4, 5, 6]);
+    }
+
+    // --- start nudge (work-hours "start" mode) ---
+
+    fn start_cfg() -> GuardConfig {
+        GuardConfig {
+            has_task: false,
+            task_text: String::new(),
+            task_key: String::new(),
+            timer: TimerState::Idle,
+            start: StartConfig {
+                enabled: true,
+                work_start_min: 540,
+                work_end_min: 1080,
+                days: vec![1, 2, 3, 4, 5, 6, 7],
+                today: TodayFacts {
+                    state: "active".into(),
+                    rows: vec![
+                        "Send the slides to Sam".into(),
+                        "Write the pricing page copy".into(),
+                        "Answer Luxvps tickets".into(),
+                    ],
+                    current_id: "m1".into(),
+                    current_title: "Send the slides to Sam".into(),
+                    first_step: "Open the deck and export it as PDF".into(),
+                    day: "2026-12-14".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..cfg()
+        }
+    }
+
+    fn at(day: &str, weekday: u32, hh: u32, mm: u32) -> LocalNow {
+        LocalNow { day: day.into(), weekday, minute: hh * 60 + mm }
+    }
+
+    fn mon_10() -> LocalNow {
+        at("2026-12-14", 1, 10, 0)
+    }
+
+    /// Feed `s` in `Mode::Start` every 2s from `from` to `to` (ms). The wall clock runs
+    /// `wall_offset` ahead of the monotonic one (a sleep in between).
+    fn run_start_at(m: &mut Machine, c: &GuardConfig, s: &Sample, from: u64, to: u64, wall_offset: u64) -> Vec<Action> {
+        let mut out = Vec::new();
+        let mut t = from;
+        while t <= to {
+            out.extend(m.step_at(c, Mode::Start, Some(s), t, t + wall_offset));
+            t += 2000;
+        }
+        out
+    }
+
+    fn run_start(m: &mut Machine, c: &GuardConfig, s: &Sample, from: u64, to: u64) -> Vec<Action> {
+        run_start_at(m, c, s, from, to, 0)
+    }
+
+    fn asked(actions: &[Action]) -> usize {
+        actions.iter().filter(|a| matches!(a, Action::AskFresh)).count()
+    }
+
+    /// A machine in Start mode with the ask raised at 600_000 and the nudge up.
+    fn start_nudge_up() -> (GuardConfig, Machine) {
+        let c = start_cfg();
+        let mut m = Machine::default();
+        let code = app("com.microsoft.VSCode", None);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 0, 600_000)), 1);
+        assert!(m.open_start(0).is_some());
+        (c, m)
+    }
+
+    fn closed_with(actions: &[Action], why: &'static str) -> bool {
+        actions.contains(&Action::CloseNudge) && actions.contains(&Action::StartClosed(why))
+    }
+
+    #[test]
+    fn work_hours_can_cross_midnight_and_equal_means_never() {
+        assert!(!in_work_hours(540, 1080, 539));
+        assert!(in_work_hours(540, 1080, 540));
+        assert!(in_work_hours(540, 1080, 1079));
+        assert!(!in_work_hours(540, 1080, 1080));
+        assert!(in_work_hours(1320, 120, 1320));
+        assert!(in_work_hours(1320, 120, 60));
+        assert!(!in_work_hours(1320, 120, 120));
+        assert!(!in_work_hours(1320, 120, 600));
+        for m in [0, 600, 1439] {
+            assert!(!in_work_hours(600, 600, m));
+        }
+    }
+
+    #[test]
+    fn local_time_from_tm() {
+        assert_eq!(
+            local_from_tm(2026, 11, 14, 1, 9, 5),
+            LocalNow { day: "2026-12-14".into(), weekday: 1, minute: 545 }
+        );
+        assert_eq!(local_from_tm(2026, 11, 20, 0, 23, 59).weekday, 7);
+        assert_eq!(local_from_tm(2027, 0, 3, 0, 0, 0).day, "2027-01-03");
+    }
+
+    #[test]
+    fn each_quiet_reason() {
+        let now = 1_000_000;
+        let q = |c: &GuardConfig| start_quiet_reason(c, now, &mon_10());
+        assert_eq!(q(&start_cfg()), None);
+
+        let mut c = start_cfg();
+        c.enabled = false;
+        assert_eq!(q(&c), Some("off"));
+        let mut c = start_cfg();
+        c.start.enabled = false;
+        assert_eq!(q(&c), Some("off"));
+
+        let mut c = start_cfg();
+        c.paused_until = now + 1;
+        assert_eq!(q(&c), Some("paused"));
+        c.paused_until = now;
+        assert_eq!(q(&c), None);
+
+        let mut c = start_cfg();
+        c.timer = TimerState::Running;
+        assert_eq!(q(&c), Some("timer"));
+        c.timer = TimerState::Paused;
+        assert_eq!(q(&c), None);
+
+        assert_eq!(start_quiet_reason(&start_cfg(), now, &at("2026-12-14", 1, 8, 59)), Some("hours"));
+        assert_eq!(start_quiet_reason(&start_cfg(), now, &at("2026-12-14", 1, 18, 0)), Some("hours"));
+        let mut c = start_cfg();
+        c.start.days = vec![1, 2, 3, 4, 5];
+        c.start.today.day = "2026-12-19".into();
+        assert_eq!(start_quiet_reason(&c, now, &at("2026-12-19", 6, 10, 0)), Some("hours"));
+
+        for st in ["empty", "finished", "none", ""] {
+            let mut c = start_cfg();
+            c.start.today.state = st.into();
+            assert_eq!(q(&c), Some("nothing"), "state {st:?}");
+        }
+        let mut c = start_cfg();
+        c.start.today.state = "proposal".into();
+        c.start.today.rows = vec![];
+        assert_eq!(q(&c), Some("nothing"));
+        c.start.today.rows = vec!["a".into()];
+        assert_eq!(q(&c), None);
+        let mut c = start_cfg();
+        c.start.today.current_title = "  ".into();
+        assert_eq!(q(&c), Some("nothing"));
+        let mut c = start_cfg();
+        c.start.focus_line = "Write the DMs".into();
+        c.start.today.state = "empty".into();
+        assert_eq!(q(&c), Some("nothing"), "a notes Focus line alone does not count");
+
+        let mut c = start_cfg();
+        c.start.today.day = "2026-12-13".into();
+        assert_eq!(q(&c), Some("stale"));
+
+        let mut c = start_cfg();
+        c.start.memory.stopped_day = "2026-12-14".into();
+        assert_eq!(q(&c), Some("stopped"));
+        c.start.today.day = "2026-12-15".into();
+        assert_eq!(start_quiet_reason(&c, now, &at("2026-12-15", 2, 10, 0)), None);
+
+        let mut c = start_cfg();
+        c.start.memory.snoozed_until = now + 1;
+        assert_eq!(q(&c), Some("snoozed"));
+        c.start.memory.snoozed_until = now;
+        assert_eq!(q(&c), None);
+    }
+
+    #[test]
+    fn watch_mode_prefers_the_drift_guard() {
+        let now = 1_000_000;
+        assert_eq!(watch_mode(&start_cfg(), now, &mon_10()), Mode::Start);
+        let mut c = start_cfg();
+        c.has_task = true;
+        c.task_text = "Fix the build".into();
+        c.task_key = "fix the build".into();
+        c.timer = TimerState::Running;
+        assert_eq!(watch_mode(&c, now, &mon_10()), Mode::Guard);
+        let mut c = start_cfg();
+        c.timer = TimerState::Running;
+        assert_eq!(watch_mode(&c, now, &mon_10()), Mode::Idle);
+        assert_eq!(watch_mode(&start_cfg(), now, &at("2026-12-14", 1, 20, 0)), Mode::Idle);
+    }
+
+    #[test]
+    fn ten_minutes_at_the_mac_then_one_ask() {
+        let (c, mut m, code) = (start_cfg(), Machine::default(), app("com.microsoft.VSCode", None));
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 0, 598_000)), 0);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 600_000, 600_000)), 1);
+        assert!(m.asking());
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 602_000, 1_800_000)), 0, "waits for the answer");
+    }
+
+    #[test]
+    fn away_call_or_idle_restarts_the_count() {
+        let c = start_cfg();
+        let code = app("com.microsoft.VSCode", None);
+        for interrupt in [Sample::Away, Sample::Meeting, idle_app("com.microsoft.VSCode", None, 180, false)] {
+            let mut m = Machine::default();
+            run_start(&mut m, &c, &code, 0, 540_000);
+            m.step_at(&c, Mode::Start, Some(&interrupt), 542_000, 542_000);
+            assert_eq!(asked(&run_start(&mut m, &c, &code, 544_000, 1_140_000)), 0, "{interrupt:?}");
+            assert_eq!(asked(&run_start(&mut m, &c, &code, 1_142_000, 1_142_000)), 1, "{interrupt:?}");
+        }
+    }
+
+    #[test]
+    fn no_away_time_is_logged_in_start_mode() {
+        let c = start_cfg();
+        let mut m = Machine::default();
+        let code = app("com.microsoft.VSCode", None);
+        let mut out = run_start(&mut m, &c, &code, 0, 100_000);
+        out.extend(run_start(&mut m, &c, &Sample::Away, 102_000, 400_000));
+        assert_eq!(sum_secs(&out, true), 0);
+        assert_eq!(sum_secs(&out, false), 0);
+    }
+
+    #[test]
+    fn a_mode_change_into_start_counts_from_zero() {
+        let c = start_cfg();
+        let code = app("com.microsoft.VSCode", None);
+        let mut m = Machine::default();
+        run_start(&mut m, &c, &code, 0, 540_000);
+        m.step_at(&c, Mode::Idle, None, 542_000, 542_000);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 544_000, 1_142_000)), 0);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_144_000, 1_144_000)), 1);
+    }
+
+    #[test]
+    fn waking_from_sleep_restarts_the_ten_minutes() {
+        let c = start_cfg();
+        let code = app("com.microsoft.VSCode", None);
+        let mut m = Machine::default();
+        run_start(&mut m, &c, &code, 0, 540_000);
+        // Lid closed for an hour: the monotonic clock stood still, the wall clock did not.
+        assert_eq!(asked(&m.step_at(&c, Mode::Start, Some(&code), 542_000, 542_000 + 3_600_000)), 0);
+        assert_eq!(asked(&run_start_at(&mut m, &c, &code, 544_000, 1_140_000, 3_600_000)), 0);
+        assert_eq!(asked(&run_start_at(&mut m, &c, &code, 1_142_000, 1_142_000, 3_600_000)), 1);
+    }
+
+    #[test]
+    fn open_start_remembers_the_app_in_front() {
+        let c = start_cfg();
+        let mut m = Machine::default();
+        let Sample::Front(mut a) = app("com.microsoft.VSCode", None) else { unreachable!() };
+        a.pid = 4242;
+        let code = Sample::Front(a);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 0, 600_000)), 1);
+        assert_eq!(
+            m.open_start(1),
+            Some(NudgeKind::Start { back_bundle: Some("com.microsoft.VSCode".into()), pid: 4242, snoozes_in_row: 1 })
+        );
+        assert!(!m.asking());
+        assert!(m.nudge().is_some());
+        assert_eq!(m.open_start(0), None);
+
+        // Focusbox itself in front: nothing to go back to.
+        let mut m = Machine::default();
+        let Sample::Front(mut me) = app(SELF_BUNDLE_ID, None) else { unreachable!() };
+        me.is_self = true;
+        assert_eq!(asked(&run_start(&mut m, &c, &Sample::Front(me), 0, 600_000)), 1);
+        assert!(matches!(m.open_start(0), Some(NudgeKind::Start { back_bundle: None, .. })));
+
+        // Focusbox by bundle id alone (no is_self).
+        let mut m = Machine::default();
+        assert_eq!(asked(&run_start(&mut m, &c, &app(SELF_BUNDLE_ID, None), 0, 600_000)), 1);
+        assert!(matches!(m.open_start(0), Some(NudgeKind::Start { back_bundle: None, .. })));
+
+        // Dropping the ask: a full ten minutes again.
+        let mut m = Machine::default();
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 0, 600_000)), 1);
+        m.drop_ask();
+        assert!(!m.asking());
+        assert_eq!(m.open_start(0), None);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 602_000, 1_198_000)), 0);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_200_000, 1_200_000)), 1);
+    }
+
+    #[test]
+    fn start_nudge_closes_when_the_mode_leaves_start() {
+        let code = app("com.microsoft.VSCode", None);
+        let t = 602_000;
+
+        let (c, mut m) = start_nudge_up();
+        let out = m.step_at(&c, Mode::Idle, None, t, t);
+        assert!(closed_with(&out, "mode"), "{out:?}");
+        assert!(m.nudge().is_none());
+
+        let (c, mut m) = start_nudge_up();
+        let out = m.step_at(&c, Mode::Guard, Some(&code), t, t);
+        assert!(closed_with(&out, "mode"), "{out:?}");
+        assert!(m.nudge().is_none());
+
+        let (c, mut m) = start_nudge_up();
+        let out = m.step_at(&c, Mode::Start, Some(&Sample::Meeting), t, t);
+        assert!(closed_with(&out, "call"), "{out:?}");
+        assert!(m.nudge().is_none());
+
+        let (c, mut m) = start_nudge_up();
+        let out = m.step_at(&c, Mode::Start, Some(&Sample::Away), t, t);
+        assert!(closed_with(&out, "locked"), "{out:?}");
+        assert!(m.nudge().is_none());
+
+        // Idle at the keyboard does not close it, and nothing is asked again.
+        let (c, mut m) = start_nudge_up();
+        let long_idle = idle_app("com.microsoft.VSCode", None, 3600, false);
+        let out = run_start(&mut m, &c, &long_idle, t, t + 600_000);
+        assert!(!out.contains(&Action::CloseNudge));
+        assert_eq!(asked(&out), 0);
+        assert!(m.nudge().is_some());
+    }
+
+    #[test]
+    fn answering_restarts_the_ten_minutes() {
+        let (c, mut m) = start_nudge_up();
+        let code = app("com.microsoft.VSCode", None);
+        // The nudge is up, then answered; the next steps count from zero.
+        m.step_at(&c, Mode::Start, Some(&code), 602_000, 602_000);
+        m.resolve();
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 604_000, 1_200_000)), 0);
+        assert_eq!(asked(&run_start(&mut m, &c, &code, 1_202_000, 1_202_000)), 1);
+    }
+
+    #[test]
+    fn snooze_needs_a_reason_from_the_third_time_and_stop_always() {
+        let k = |n| NudgeKind::Start { back_bundle: None, pid: 0, snoozes_in_row: n };
+        assert!(!reason_needed(&k(0), "snooze"));
+        assert!(!reason_needed(&k(1), "snooze"));
+        assert!(reason_needed(&k(2), "snooze"));
+        assert!(reason_needed(&k(0), "stop"));
+        for a in ["confirm", "open", "start", "resume"] {
+            assert!(!reason_needed(&k(5), a));
+        }
+    }
+
+    #[test]
+    fn snooze_and_stop_memory() {
+        let s1 = snoozed(&StartMemory::default(), 1_000, "2026-12-14");
+        assert_eq!(
+            s1,
+            StartMemory { stopped_day: "".into(), snoozed_until: 601_000, snoozes_in_row: 1, row_day: "2026-12-14".into() }
+        );
+        let s2 = snoozed(&s1, 2_000, "2026-12-14");
+        assert_eq!((effective_snoozes(&s2, "2026-12-14"), effective_snoozes(&s2, "2026-12-15")), (2, 0));
+        assert_eq!(snoozed(&s2, 3_000, "2026-12-15").snoozes_in_row, 1);
+        assert_eq!(stopped(&s2, "2026-12-14").stopped_day, "2026-12-14");
+        assert_eq!(stopped(&s2, "2026-12-14").snoozes_in_row, 2, "the rest is kept");
+    }
+
+    #[test]
+    fn yesterdays_stop_and_snoozes_do_not_carry_over() {
+        let now = 1_000_000;
+        let mut c = start_cfg();
+        let three = (0..3).fold(StartMemory::default(), |m, _| snoozed(&m, 0, "2026-12-14"));
+        c.start.memory = stopped(&three, "2026-12-14");
+        assert_eq!(start_quiet_reason(&c, now, &at("2026-12-14", 1, 17, 59)), Some("stopped"));
+        assert_eq!(
+            start_quiet_reason(&c, now, &at("2026-12-15", 2, 9, 0)),
+            Some("stale"),
+            "yesterday's task is never offered"
+        );
+        c.start.today.day = "2026-12-15".into(); // the app reloaded
+        assert_eq!(start_quiet_reason(&c, now, &at("2026-12-15", 2, 9, 0)), None);
+        assert_eq!(effective_snoozes(&c.start.memory, "2026-12-15"), 0);
+    }
+
+    #[test]
+    fn start_config_deserializes_from_the_frontend_shape() {
+        let c: GuardConfig = serde_json::from_str(
+            r#"{"enabled":true,"start":{"enabled":true,"workStartMin":600,"workEndMin":1200,
+                "days":[1,2,3],"freshId":3,"focusLine":"x",
+                "today":{"state":"proposal","rows":["a","b"],"currentId":"i1","currentTitle":"t",
+                         "firstStep":"s","currentOnTimer":true,"loadedAt":5,"day":"2026-12-14"},
+                "memory":{"stoppedDay":"2026-12-13","snoozedUntil":9,"snoozesInRow":2,"rowDay":"2026-12-14"}}}"#,
+        )
+        .unwrap();
+        assert!(c.start.enabled);
+        assert_eq!((c.start.work_start_min, c.start.work_end_min), (600, 1200));
+        assert_eq!(c.start.days, vec![1, 2, 3]);
+        assert_eq!((c.start.fresh_id, c.start.focus_line.as_str()), (3, "x"));
+        assert_eq!(c.start.today.rows, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(c.start.today.current_id, "i1");
+        assert_eq!(c.start.today.first_step, "s");
+        assert!(c.start.today.current_on_timer);
+        assert_eq!((c.start.today.loaded_at, c.start.today.day.as_str()), (5, "2026-12-14"));
+        assert_eq!(c.start.memory.snoozes_in_row, 2);
+        assert_eq!(c.start.memory.row_day, "2026-12-14");
+
+        let d: GuardConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(d.start, StartConfig::default());
+        assert_eq!(
+            (d.start.enabled, d.start.work_start_min, d.start.work_end_min, d.start.days.clone()),
+            (false, 540, 1080, vec![1, 2, 3, 4, 5, 6, 7])
+        );
+        let v = serde_json::to_value(StartMemory { snoozes_in_row: 2, ..Default::default() }).unwrap();
+        assert_eq!(v["snoozesInRow"], 2);
     }
 }
