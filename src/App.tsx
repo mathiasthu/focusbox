@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadLater } from "./lib/loadLater";
 import { applyZoom, getStoredZoom, storeZoom, zoomForKey, zoomSupported } from "./lib/zoom";
+import { isReloadKey, reloadApp } from "./lib/reload";
 import type { Editor } from "@tiptap/react";
 import Timer, { type TimerHandle } from "./components/Timer";
 import StartTimerPrompt from "./components/StartTimerPrompt";
@@ -705,6 +706,32 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [changeZoom]);
+
+  // Reload: Cmd/Ctrl+R (Shift too) here, and View > Reload in the macOS menu (lib.rs sends
+  // "focusbox-reload"). Both save what is still waiting first (reload.ts).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isReloadKey(e)) return;
+      e.preventDefault();
+      void reloadApp();
+    };
+    window.addEventListener("keydown", onKey);
+    let unlisten: (() => void) | null = null;
+    let live = true;
+    if ("__TAURI_INTERNALS__" in window) {
+      void import("@tauri-apps/api/event").then(({ listen }) =>
+        listen("focusbox-reload", () => void reloadApp()).then((u) => {
+          if (live) unlisten = u;
+          else u();
+        }),
+      );
+    }
+    return () => {
+      live = false;
+      window.removeEventListener("keydown", onKey);
+      unlisten?.();
+    };
+  }, []);
 
   function changeAccent(id: AccentId) {
     setAccent(id);

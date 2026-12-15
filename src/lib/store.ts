@@ -98,6 +98,13 @@ export function saveState(partial: Partial<AppState>): void {
   saveTimer = setTimeout(() => void flush(), 500);
 }
 
+/** Write any change still waiting for the 500 ms debounce now (Reload calls this first). */
+export function flushState(): Promise<void> {
+  if (!saveTimer) return Promise.resolve();
+  clearTimeout(saveTimer);
+  return flush();
+}
+
 async function flush(): Promise<void> {
   saveTimer = null;
   const toWrite = pending;

@@ -91,6 +91,50 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+/// macOS: the standard menu bar plus View > Reload (Cmd+R). The menu item only asks the main
+/// window to reload; the page saves what is still waiting first (src/lib/reload.ts). Windows
+/// and Linux get no menu bar (one would appear inside the window), the shortcut covers them.
+#[cfg(target_os = "macos")]
+fn reload_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+    let menu = Menu::default(app)?;
+    let reload = MenuItem::with_id(app, RELOAD_MENU_ID, "Reload", true, Some("CmdOrCtrl+R"))?;
+    let view = menu.items()?.into_iter().find_map(|item| match item {
+        MenuItemKind::Submenu(sub) if sub.text().ok().as_deref() == Some("View") => Some(sub),
+        _ => None,
+    });
+    match view {
+        Some(view) => {
+            view.insert(&reload, 0)?;
+            view.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+        }
+        None => menu.append(&reload)?,
+    }
+    Ok(menu)
+}
+
+#[cfg(target_os = "macos")]
+const RELOAD_MENU_ID: &str = "focusbox-reload";
+
+#[cfg(target_os = "macos")]
+fn add_reload_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Emitter;
+    match reload_menu(app) {
+        Ok(menu) => {
+            if let Err(e) = app.set_menu(menu) {
+                eprintln!("Focusbox: could not set the menu: {e}");
+                return;
+            }
+            app.on_menu_event(|app, event| {
+                if event.id() == RELOAD_MENU_ID {
+                    let _ = app.emit_to("main", "focusbox-reload", ());
+                }
+            });
+        }
+        Err(e) => eprintln!("Focusbox: could not build the menu: {e}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // A relaunch after an update: wait for the old instance to exit first (relaunch.rs).
@@ -168,6 +212,8 @@ pub fn run() {
         .setup(|app| {
             focusguard::init(app.handle());
             todoist::init(app.handle());
+            #[cfg(target_os = "macos")]
+            add_reload_menu(app.handle());
             Ok(())
         })
         .invoke_handler(app_commands!())
