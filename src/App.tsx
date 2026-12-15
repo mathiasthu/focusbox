@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadLater } from "./lib/loadLater";
+import { applyZoom, getStoredZoom, storeZoom, zoomForKey, zoomSupported } from "./lib/zoom";
 import type { Editor } from "@tiptap/react";
 import Timer, { type TimerHandle } from "./components/Timer";
 import StartTimerPrompt from "./components/StartTimerPrompt";
@@ -160,6 +161,8 @@ export default function App() {
   };
   const [themeMode, setThemeMode] = useState<ThemeMode>(getStoredMode);
   const [accent, setAccent] = useState<AccentId>(getStoredAccent);
+  // Interface zoom, device-local (zoom.ts). main.tsx applied the saved value at startup.
+  const [zoom, setZoom] = useState<number>(getStoredZoom);
   const [playerVisible, setPlayerVisible] = useState<boolean>(getPlayerVisible);
   const [showTasks, setShowTasks] = useState<boolean>(getShowTasks);
   // Habit tracker. The habits themselves sync like tasks (their own "habits" blob, see
@@ -682,6 +685,27 @@ export default function App() {
     setThemeMode(mode);
     sync.notifySettingsChanged(Date.now());
   }
+  const changeZoom = useCallback((z: number) => {
+    setZoom(z);
+    storeZoom(z);
+    void applyZoom(z);
+  }, []);
+  // Cmd + / Cmd - / Cmd 0 (Ctrl on Windows), like a browser or Claude.
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  useEffect(() => {
+    if (!zoomSupported()) return;
+    const mac = /\bMac/i.test(navigator.userAgent || "");
+    const onKey = (e: KeyboardEvent) => {
+      const next = zoomForKey(e, zoomRef.current, mac);
+      if (next === null) return;
+      e.preventDefault();
+      if (next !== zoomRef.current) changeZoom(next);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [changeZoom]);
+
   function changeAccent(id: AccentId) {
     setAccent(id);
     sync.notifySettingsChanged(Date.now());
@@ -1106,6 +1130,8 @@ export default function App() {
           onThemeChange={changeTheme}
           accent={accent}
           onAccentChange={changeAccent}
+          zoom={zoomSupported() && !demo ? zoom : null}
+          onZoomChange={changeZoom}
           showTasks={showTasks}
           todayOn={todayOn}
           onShowTasksChange={changeShowTasks}

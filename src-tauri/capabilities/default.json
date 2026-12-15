@@ -22,6 +22,7 @@
     "core:window:allow-show",
     "core:window:allow-unminimize",
     "core:window:allow-set-focus",
+    "core:webview:allow-set-webview-zoom",
     "allow-app-store-read",
     "allow-app-store-write",
     "allow-guard-supported",

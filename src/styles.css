@@ -757,6 +757,12 @@ body.col-resizing * {
   outline: none;
   border-color: var(--accent);
 }
+/* A select that sits on the right of a settings row (Zoom), sized to its content. */
+.setting__select {
+  width: auto;
+  min-width: 96px;
+  flex: none;
+}
 .account__row {
   display: flex;
   gap: 10px;

@@ -5,6 +5,11 @@ import { SUPPORT_URL, SUPPORT_EMAIL, APP_VERSION } from "../lib/config";
 import { isTrayAvailable } from "../lib/tray";
 import { isAutostartAvailable } from "../lib/autostart";
 import { playChime, SOUNDS, type SoundId } from "../lib/chime";
+import { ZOOM_STEPS, zoomLabel } from "../lib/zoom";
+
+const zoomKeys = /\bMac/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
+  ? "use ⌘+, ⌘− and ⌘0"
+  : "use Ctrl +, Ctrl − and Ctrl 0";
 import AccountSync from "./AccountSync";
 import FocusGuardSettings from "./FocusGuardSettings";
 import TodaySettings, { ConnectionsSettings } from "./TodaySettings";
@@ -73,6 +78,9 @@ interface Props {
   onThemeChange: (mode: ThemeMode) => void;
   accent: AccentId;
   onAccentChange: (id: AccentId) => void;
+  /** Interface zoom (desktop app only); null hides the row. */
+  zoom: number | null;
+  onZoomChange: (z: number) => void;
   showTasks: boolean;
   /** Today view is on: the local Tasks list is hidden whatever this switch says. */
   todayOn: boolean;
@@ -158,6 +166,8 @@ function SettingsDialog({
   onThemeChange,
   accent,
   onAccentChange,
+  zoom,
+  onZoomChange,
   showTasks,
   todayOn,
   onShowTasksChange,
@@ -290,6 +300,32 @@ function SettingsDialog({
                 ))}
               </div>
             </div>
+
+            {/* Device-local (localStorage), not synced: a zoom that suits one screen doesn't suit another. */}
+            {zoom !== null && (
+              <div className="setting setting--col">
+                <div className="setting__row">
+                  <label className="setting__label" htmlFor="settings-zoom">
+                    Zoom
+                  </label>
+                  <select
+                    id="settings-zoom"
+                    className="account__input setting__select"
+                    value={String(zoom)}
+                    onChange={(e) => onZoomChange(Number(e.target.value))}
+                  >
+                    {ZOOM_STEPS.map((z) => (
+                      <option key={z} value={String(z)}>
+                        {zoomLabel(z)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <span className="setting__hint">
+                  Makes everything bigger or smaller. You can also {zoomKeys} to zoom in, out or back to 100%.
+                </span>
+              </div>
+            )}
 
             {/* Device-local (localStorage), not synced. The column needs a window at least 1100px wide. */}
             {!demo && (
