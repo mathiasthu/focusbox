@@ -122,6 +122,16 @@ let listed: ListTask[] = [
   lt("l7", "Record the onboarding video", "pr3", 3, `${day(2)}T11:00:00`),
   lt("l8", "Plan next week", "pr1", 1, day(3)),
   lt("l9", "Renew the domain", "pr2", 4, day(5)),
+  // Further out and undated, for the Later and No date views.
+  lt("l10", "Move DNS to the new host", "pr2", 1, day(21)),
+  lt("l11", "File the yearly accounts", "pr5", 3, day(40)),
+  lt("l12", "Look into a standing desk", "pr1", 1, null),
+  lt("l13", "Read the Stripe tax docs", "pr1", 2, null),
+  lt("l14", "Write a backup restore guide", "pr2", 3, null),
+  lt("l15", "Clean up old VPS plans", "pr2", 1, null),
+  lt("l16", "Record three short videos", "pr3", 3, null),
+  lt("l17", "Update the case studies page", "pr3", 1, null),
+  lt("l18", "Fix the bike light", "pr4", 1, null),
 ];
 function mockDue(text: string): { date: string; string: string } | null {
   const t = text.toLowerCase();

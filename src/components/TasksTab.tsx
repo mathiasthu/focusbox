@@ -3,18 +3,26 @@ import { errorText, getBridge, newRequestId, type TodayBridge } from "../lib/tod
 import {
   apiPriority,
   dueFieldText,
+  groupNoDate,
+  groupProject,
   groupTasks,
   normalizeQuick,
+  parseView,
+  projectCounts,
   QUICK_DATES,
+  quickFallback,
   quickPatch,
   readQuick,
   rowMeta,
   uiPriority,
+  viewKey,
   type GroupKey,
+  type QuickFallback,
   type QuickPicks,
   type ListTask,
   type ProjectRef,
   type TaskPatch,
+  type TasksView,
 } from "../lib/todoistTasks";
 import {
   groupByTopic,
@@ -42,11 +50,31 @@ interface Props {
 
 type RowState = { kind: "pending" } | { kind: "error"; message: string; retry: () => void };
 
-// The Tasks tab of the left column: what is overdue and due in the next 7 days, straight
-// from Todoist. Every change goes out at once; a row shows it is waiting, and on failure
-// it stays as it was with a Retry.
+/** The last view, device-local like the left column's tab (not in the synced settings). */
+const VIEW_KEY = "focusbox-tasks-view";
+function loadView(): TasksView {
+  try {
+    return parseView(localStorage.getItem(VIEW_KEY));
+  } catch {
+    return { kind: "upcoming" };
+  }
+}
+
+// The Tasks tab of the left column, straight from Todoist, in three views: Upcoming (overdue
+// and the next 7 days), No date, and one project (or all of them). Every change goes out at
+// once; a row shows it is waiting, and on failure it stays as it was with a Retry.
 export default function TasksTab({ onChanged, now, topics = false }: Props) {
   const [data, setData] = useState<{ tasks: ListTask[]; projects: ProjectRef[] } | null>(null);
+  const [view, setViewState] = useState<TasksView>(loadView);
+  const setView = (v: TasksView) => {
+    setViewState(v);
+    setEditing(null);
+    try {
+      localStorage.setItem(VIEW_KEY, viewKey(v));
+    } catch {
+      /* private mode: the view just isn't remembered */
+    }
+  };
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [editing, setEditing] = useState<string | null>(null);
@@ -86,9 +114,13 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
   const [topicCache, setTopicCache] = useState<TopicCache>(loadTopicCache);
   const topicBusy = useRef(false);
   const topicFailed = useRef(new Set<string>());
+  // The list now holds every open task, but topics only show in Upcoming, so only its tasks
+  // are sent (as before the other views existed).
+  const upcoming = useMemo(() => (data ? groupTasks(data.tasks, new Date(now)) : []), [data, now]);
   useEffect(() => {
     if (!topics || !data || topicBusy.current) return;
-    const need = tasksNeedingTopics(data.tasks, data.projects, topicCache).filter((t) => !topicFailed.current.has(t.id));
+    const shown = upcoming.flatMap((g) => g.tasks);
+    const need = tasksNeedingTopics(shown, data.projects, topicCache).filter((t) => !topicFailed.current.has(t.id));
     if (need.length === 0) return;
     topicBusy.current = true;
     void (async () => {
@@ -113,7 +145,7 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
         topicBusy.current = false;
       }
     })();
-  }, [topics, data, topicCache]);
+  }, [topics, data, upcoming, topicCache]);
 
   const setRow = (id: string, s: RowState | null) =>
     setRows((r) => {
@@ -183,8 +215,9 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
       const b = await getBridge();
       const added = await b.quickAddTask(normalizeQuick(text), requestId.current);
       requestId.current = null;
-      // Then what the pills say (and today when there is no date at all), on the new task.
-      const patch = quickPatch(text, added, picks);
+      // Then what the pills say (or the view's default: today in Upcoming, the open project in
+      // a project view), on the new task.
+      const patch = quickPatch(text, added, picks, fallback);
       if (added.id && Object.keys(patch).length > 0) {
         try {
           await b.updateTask(added.id, patch, newRequestId());
@@ -204,7 +237,28 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
     }
   };
 
-  const groups = useMemo(() => (data ? groupTasks(data.tasks, new Date(now)) : []), [data, now]);
+  // A remembered project that is gone (deleted or archived) falls back to Upcoming.
+  const projectGone = !!data && view.kind === "project" && view.projectId !== null && !data.projects.some((p) => p.id === view.projectId);
+  const shownView: TasksView = projectGone ? { kind: "upcoming" } : view;
+  const fallback = quickFallback(shownView);
+  const groups = !data
+    ? []
+    : shownView.kind === "nodate"
+      ? groupNoDate(data.tasks, data.projects)
+      : shownView.kind === "project"
+        ? groupProject(data.tasks, shownView.projectId, new Date(now))
+        : upcoming;
+  // The project name is in the group title (No date) or the tab (one project), so rows leave it out.
+  const showProject = !(shownView.kind === "nodate" || (shownView.kind === "project" && shownView.projectId !== null));
+  const showTopics = topics && shownView.kind === "upcoming";
+  const emptyText =
+    shownView.kind === "upcoming"
+      ? "Nothing overdue or due in the next 7 days."
+      : shownView.kind === "nodate"
+        ? "Every task has a date."
+        : shownView.projectId === null
+          ? "No open tasks."
+          : `Nothing open in ${data?.projects.find((p) => p.id === shownView.projectId)?.name ?? "this project"}.`;
   const renderItem = (t: ListTask, groupKey: GroupKey) =>
     data && (
       <li key={t.id} className="tasks-list__item">
@@ -221,6 +275,7 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
             task={t}
             group={groupKey}
             projects={data.projects}
+            showProject={showProject}
             state={rows[t.id]}
             onComplete={() => complete(t)}
             onOpen={() => setEditing(t.id)}
@@ -263,20 +318,21 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
             {adding ? "Adding" : "Add"}
           </button>
         )}
-        <AddPills text={addText} picks={picks} onPicks={setPicks} projects={data?.projects ?? []} />
+        <AddPills text={addText} picks={picks} onPicks={setPicks} projects={data?.projects ?? []} fallback={fallback} />
       </form>
       {addError && (
         <p className="tasks-tab__error" role="alert">
           {addError}. <button type="button" className="tasks-link" onClick={() => void add()}>Retry</button>
         </p>
       )}
+      <ViewTabs view={shownView} onView={setView} tasks={data?.tasks ?? []} projects={data?.projects ?? []} />
       {loadError && !data && (
         <p className="tasks-tab__error" role="alert">
           {loadError}. <button type="button" className="tasks-link" onClick={() => void load()}>Retry</button>
         </p>
       )}
       {!data && !loadError && <p className="setting__hint tasks-tab__note">Loading tasks</p>}
-      {data && groups.length === 0 && <p className="setting__hint tasks-tab__note">Nothing overdue or due in the next 7 days.</p>}
+      {data && groups.length === 0 && <p className="setting__hint tasks-tab__note">{emptyText}</p>}
       {data &&
         groups.map((g) => (
           <section key={g.key} className="tasks-group" aria-label={g.label}>
@@ -284,7 +340,7 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
               {g.label}
               <span className="tasks-group__count">{g.tasks.length}</span>
             </h3>
-            {topics
+            {showTopics
               ? groupByTopic(g.tasks, (id) => topicCache[id]?.topic ?? null).map((tg) => (
                   <div key={tg.topic ?? "-"} className="tasks-topic">
                     {tg.topic && <h4 className="tasks-topic__label">{tg.topic}</h4>}
@@ -302,6 +358,7 @@ function TaskRow({
   task,
   group,
   projects,
+  showProject,
   state,
   onComplete,
   onOpen,
@@ -309,6 +366,7 @@ function TaskRow({
   task: ListTask;
   group: GroupKey;
   projects: ProjectRef[];
+  showProject: boolean;
   state: RowState | undefined;
   onComplete: () => void;
   onOpen: () => void;
@@ -317,7 +375,7 @@ function TaskRow({
   const p = uiPriority(task.priority);
   // The priority shows as the colour of the check circle, the way Todoist does it, so it
   // is left out of the small text under the title.
-  const meta = rowMeta(task, group, projects).filter((m) => m !== `P${p}`);
+  const meta = rowMeta(task, group, projects, showProject).filter((m) => m !== `P${p}`);
   return (
     // A click anywhere on the row opens the task, not just on its title; the check circle and
     // the Retry link keep their own clicks. (The title stays a button for the keyboard.)
@@ -359,6 +417,125 @@ function TaskRow({
   );
 }
 
+/** The views under the add line: Upcoming, No date, and a third tab that opens a menu of
+ *  projects (and "All projects"). Once a project is picked, that tab shows its name. */
+function ViewTabs({
+  view,
+  onView,
+  tasks,
+  projects,
+}: {
+  view: TasksView;
+  onView: (v: TasksView) => void;
+  tasks: ListTask[];
+  projects: ProjectRef[];
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+  const counts = useMemo(() => projectCounts(tasks), [tasks]);
+  const inProject = view.kind === "project";
+  const picked = inProject ? view.projectId : undefined;
+  const projectLabel =
+    picked === undefined ? "Projects" : picked === null ? "All projects" : (projects.find((p) => p.id === picked)?.name ?? "Projects");
+  const pick = (projectId: string | null) => {
+    onView({ kind: "project", projectId });
+    setOpen(false);
+  };
+  const tab = (label: string, v: TasksView, on: boolean) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={on}
+      className={`tasks-views__opt${on ? " tasks-views__opt--active" : ""}`}
+      onClick={() => {
+        setOpen(false);
+        onView(v);
+      }}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div
+      className="tasks-views"
+      role="tablist"
+      aria-label="Which tasks"
+      ref={rootRef}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
+      {tab("Upcoming", { kind: "upcoming" }, view.kind === "upcoming")}
+      {tab("No date", { kind: "nodate" }, view.kind === "nodate")}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={inProject}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={`tasks-views__opt tasks-views__opt--menu${inProject ? " tasks-views__opt--active" : ""}`}
+        title={picked ? projectLabel : undefined}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {picked ? (
+          <span className="tasks-chip__hash" aria-hidden="true">
+            #
+          </span>
+        ) : null}
+        <span className="tasks-views__label">{projectLabel}</span>
+        <svg className="tasks-chip__caret" width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div className="habit__menu tasks-views__menu" role="menu" aria-label="Projects">
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={picked === null}
+            className={`habit__menu-item tasks-chip-menu__item tasks-views__item${picked === null ? " tasks-chip-menu__item--on" : ""}`}
+            onClick={() => pick(null)}
+          >
+            <span className="tasks-views__name">All projects</span>
+            <span className="tasks-views__count">{tasks.length}</span>
+          </button>
+          <div className="tasks-views__sep" role="separator" />
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={picked === p.id}
+              className={`habit__menu-item tasks-chip-menu__item tasks-views__item${picked === p.id ? " tasks-chip-menu__item--on" : ""}`}
+              onClick={() => pick(p.id)}
+            >
+              <span className="tasks-views__name">
+                <span className="tasks-chip__hash" aria-hidden="true">
+                  #
+                </span>
+                {p.name}
+              </span>
+              <span className="tasks-views__count">{counts.get(p.id) ?? 0}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The add row's date, priority and project pills (shown while the row is in use). A day or
  *  "p1" typed in the name shows here as well and wins over a picked value. */
 function AddPills({
@@ -366,17 +543,19 @@ function AddPills({
   picks,
   onPicks,
   projects,
+  fallback,
 }: {
   text: string;
   picks: QuickPicks;
   onPicks: (p: QuickPicks) => void;
   projects: ProjectRef[];
+  /** What an untouched pill means in this view. */
+  fallback: QuickFallback;
 }) {
   const typed = readQuick(text);
-  const pickedDate = QUICK_DATES.find((d) => d.due === picks.due)?.label;
-  const dateLabel = typed.day ?? pickedDate ?? "Today";
+  const dateLabel = typed.day ?? QUICK_DATES.find((d) => d.due === (picks.due ?? fallback.due))?.label ?? "Today";
   const prio = typed.prio ?? picks.prio ?? 4;
-  const projectName = projects.find((p) => p.id === picks.projectId)?.name ?? "Inbox";
+  const projectName = projects.find((p) => p.id === (picks.projectId ?? fallback.projectId))?.name ?? "Inbox";
   return (
     <div className="tasks-add__pills">
       <ChipMenu

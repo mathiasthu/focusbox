@@ -19,11 +19,7 @@ use crate::today::{get_paged, net_error, status_error, todoist_token, valid_id, 
 use crate::todoist::Todoist;
 
 const TASKS_URL: &str = "https://api.todoist.com/api/v1/tasks";
-const FILTER_URL: &str = "https://api.todoist.com/api/v1/tasks/filter";
 const PROJECTS_URL: &str = "https://api.todoist.com/api/v1/projects";
-/// Overdue plus the next 7 days (today included). Todoist's "7 days" may or may not carry
-/// the overdue ones along; asking for both and de-duplicating is safe either way.
-const FILTER_QUERY: &str = "overdue | 7 days";
 const MAX_CONTENT_CHARS: usize = 500;
 const MAX_DUE_CHARS: usize = 200;
 
@@ -90,8 +86,8 @@ pub fn parse_list_task(t: &Value) -> Option<ListTask> {
     })
 }
 
-/// Parse pages of results, dropping closed tasks and repeats (the two filter halves can
-/// both return the same task).
+/// Parse pages of results, dropping closed tasks and repeats (a task can move between
+/// pages while they load).
 pub fn parse_list(results: &[Value]) -> Vec<ListTask> {
     let mut seen = std::collections::HashSet::new();
     results.iter().filter_map(parse_list_task).filter(|t| seen.insert(t.id.clone())).collect()
@@ -105,19 +101,14 @@ pub fn parse_projects(results: &[Value]) -> Vec<ProjectOut> {
         .collect()
 }
 
-fn filter_url() -> String {
-    let mut u = url::Url::parse(FILTER_URL).expect("constant url");
-    u.query_pairs_mut().append_pair("query", FILTER_QUERY);
-    u.to_string()
-}
-
-/// Open tasks that are overdue or due in the next 7 days, plus the user's projects.
+/// Every open task, dated or not, plus the user's projects. The tab sorts them into its
+/// views (Upcoming, No date, one project) itself.
 #[tauri::command]
 pub async fn todoist_tasks_list(td: State<'_, Arc<Todoist>>, t: State<'_, Arc<Today>>) -> Result<TaskList, String> {
     let token = todoist_token(td.inner()).await?;
     let client = t.http();
     let projects = get_paged(client, &token, PROJECTS_URL).await?;
-    let tasks = get_paged(client, &token, &filter_url()).await?;
+    let tasks = get_paged(client, &token, TASKS_URL).await?;
     Ok(TaskList { tasks: parse_list(&tasks), projects: parse_projects(&projects) })
 }
 
@@ -324,13 +315,6 @@ mod tests {
     fn archived_projects_are_left_out() {
         let p = vec![json!({ "id": "1", "name": "Inbox" }), json!({ "id": "2", "name": "Old", "is_archived": true })];
         assert_eq!(parse_projects(&p), vec![ProjectOut { id: "1".into(), name: "Inbox".into() }]);
-    }
-
-    #[test]
-    fn the_filter_url_is_encoded() {
-        let u = filter_url();
-        assert!(u.starts_with(FILTER_URL), "{u}");
-        assert!(u.contains("query=overdue+%7C+7+days") || u.contains("query=overdue%20%7C%207%20days"), "{u}");
     }
 
     #[test]

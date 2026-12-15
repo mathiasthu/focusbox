@@ -141,12 +141,78 @@ export function groupTasks(tasks: ListTask[], now: Date, days = 7): TaskGroup[] 
   return out;
 }
 
-/** The due part of a row's small text: overdue rows say which day, the others only the time. */
+// ---- Views (the tabs under "Add a task") ----
+
+/** Upcoming (overdue and the next 7 days), every task with no date, or one project
+ *  (projectId null = every project). */
+export type TasksView = { kind: "upcoming" } | { kind: "nodate" } | { kind: "project"; projectId: string | null };
+
+/** The view as a short string, for localStorage. */
+export function viewKey(v: TasksView): string {
+  if (v.kind === "project") return v.projectId === null ? "project:*" : `project:${v.projectId}`;
+  return v.kind;
+}
+
+/** Read viewKey's string back; anything else is Upcoming. */
+export function parseView(s: string | null): TasksView {
+  if (s === "nodate") return { kind: "nodate" };
+  if (s === "project:*") return { kind: "project", projectId: null };
+  if (s?.startsWith("project:") && s.length > 8 && s.length <= 80) return { kind: "project", projectId: s.slice(8) };
+  return { kind: "upcoming" };
+}
+
+/** Every task with no date, one group per project in the user's project order (a task in a
+ *  project the list doesn't know goes under "Other", last). */
+export function groupNoDate(tasks: ListTask[], projects: ProjectRef[]): TaskGroup[] {
+  const known = new Set(projects.map((p) => p.id));
+  const byProject = new Map<string, ListTask[]>();
+  for (const t of tasks) {
+    if (t.due && dueParts(t.due.date)) continue;
+    const key = known.has(t.projectId) ? t.projectId : "";
+    byProject.set(key, [...(byProject.get(key) ?? []), t]);
+  }
+  const out: TaskGroup[] = [];
+  for (const p of projects) {
+    const list = byProject.get(p.id);
+    if (list) out.push({ key: `project:${p.id}`, label: p.name, tasks: list.sort(bySchedule) });
+  }
+  const other = byProject.get("");
+  if (other) out.push({ key: "project:", label: "Other", tasks: other.sort(bySchedule) });
+  return out;
+}
+
+/** One project's tasks (or every task when projectId is null): Overdue, Today and the next
+ *  `days` days as in Upcoming, then Later (further out) and No date. */
+export function groupProject(tasks: ListTask[], projectId: string | null, now: Date, days = 7): TaskGroup[] {
+  const mine = projectId === null ? tasks : tasks.filter((t) => t.projectId === projectId);
+  const lastDay = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days));
+  const later: ListTask[] = [];
+  const undated: ListTask[] = [];
+  for (const t of mine) {
+    const p = t.due ? dueParts(t.due.date) : null;
+    if (!p) undated.push(t);
+    else if (p.day > lastDay) later.push(t);
+  }
+  const out = groupTasks(mine, now, days);
+  if (later.length) out.push({ key: "later", label: "Later", tasks: later.sort(bySchedule) });
+  if (undated.length) out.push({ key: "nodate", label: "No date", tasks: undated.sort(bySchedule) });
+  return out;
+}
+
+/** Open tasks per project id, for the project menu. */
+export function projectCounts(tasks: ListTask[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const t of tasks) m.set(t.projectId, (m.get(t.projectId) ?? 0) + 1);
+  return m;
+}
+
+/** The due part of a row's small text: overdue and later rows say which day, the others only
+ *  the time (their group title is the day). */
 export function dueText(t: ListTask, group: GroupKey): string {
   const p = t.due ? dueParts(t.due.date) : null;
   if (!p) return "";
   const time = p.time ? clockLabel(p.time) : "";
-  if (group === "overdue") return [dayLabel(p.day), time].filter(Boolean).join(" ");
+  if (group === "overdue" || group === "later") return [dayLabel(p.day), time].filter(Boolean).join(" ");
   return time;
 }
 
@@ -162,9 +228,10 @@ export function dueFieldText(t: ListTask): string {
   return [`${d} ${MO[m - 1]}`, clock].filter(Boolean).join(" ");
 }
 
-/** Row small text: project, priority, due, joined by a middle dot. */
-export function rowMeta(t: ListTask, group: GroupKey, projects: ProjectRef[]): string[] {
-  const project = projects.find((p) => p.id === t.projectId)?.name;
+/** Row small text: project, priority, due, joined by a middle dot. The project is left out
+ *  where the view already says it (one project, or No date grouped by project). */
+export function rowMeta(t: ListTask, group: GroupKey, projects: ProjectRef[], showProject = true): string[] {
+  const project = showProject ? projects.find((p) => p.id === t.projectId)?.name : undefined;
   return [project, priorityLabel(t.priority), dueText(t, group)].filter((s): s is string => !!s);
 }
 
@@ -208,25 +275,45 @@ export const QUICK_DATES: { label: string; due: string }[] = [
 ];
 
 export interface QuickPicks {
-  /** A QUICK_DATES due word, or null for "whatever the words say, else today". */
+  /** A QUICK_DATES due word, or null for "whatever the words say, else the view's fallback". */
   due: string | null;
   prio: UiPriority | null;
   projectId: string | null;
 }
 
+/** What an untouched pill means in the current view: in Upcoming a task with no date goes on
+ *  today (else it would vanish from the list); in No date and in a project view it may stay
+ *  undated, and in a project view it goes into that project. */
+export interface QuickFallback {
+  /** A QUICK_DATES due word; "" for no date. */
+  due: string;
+  projectId: string | null;
+}
+
+export function quickFallback(view: TasksView): QuickFallback {
+  if (view.kind === "upcoming") return { due: "today", projectId: null };
+  return { due: "", projectId: view.kind === "project" ? view.projectId : null };
+}
+
 /**
  * What to set on the task Todoist just created. The typed words win over the pills (they
- * were already applied). Without a date in the words or a pill, it goes on today: the Tasks
- * tab only lists dated tasks, so a task added here with no date seemed to vanish.
+ * were already applied); an untouched pill means the view's fallback.
  */
-export function quickPatch(typed: string, added: { hasDue: boolean }, picks: QuickPicks): TaskPatch {
+export function quickPatch(
+  typed: string,
+  added: { hasDue: boolean },
+  picks: QuickPicks,
+  fallback: QuickFallback = { due: "today", projectId: null },
+): TaskPatch {
   const words = readQuick(typed);
   const patch: TaskPatch = {};
   if (!added.hasDue) {
-    if (picks.due === null) patch.dueString = "today";
-    else if (picks.due !== "") patch.dueString = picks.due;
+    const due = picks.due ?? fallback.due;
+    if (due !== "") patch.dueString = due;
   }
   if (picks.prio !== null && words.prio === null) patch.priority = apiPriority(picks.prio);
-  if (picks.projectId) patch.projectId = picks.projectId;
+  // A "#Project" typed in the name was already applied by Todoist; the view doesn't override it.
+  const project = picks.projectId ?? (/(^|\s)#\S/.test(typed) ? null : fallback.projectId);
+  if (project) patch.projectId = project;
   return patch;
 }
