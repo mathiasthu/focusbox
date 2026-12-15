@@ -2,11 +2,11 @@ import { useEditor, useEditorState, EditorContent, type Editor } from "@tiptap/r
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import TaskList from "@tiptap/extension-task-list";
-import TaskItem from "@tiptap/extension-task-item";
 import Placeholder from "@tiptap/extension-placeholder";
 import { useEffect, useRef, useState, type ReactNode, type DragEvent, type RefObject } from "react";
 import type { ChainedCommands } from "@tiptap/core";
 import type { NotesDoc } from "../lib/store";
+import { StepTaskItem } from "../lib/stepTaskItem";
 import { FocusedLine } from "../lib/focusedLineExtension";
 import { getPinned, storePinned, MAX_PINS, type ToolbarItemId } from "../lib/toolbarPins";
 
@@ -527,7 +527,7 @@ export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, 
       StarterKit.configure({ link: false }),
       SafeLink,
       TaskList,
-      TaskItem.configure({ nested: true }),
+      StepTaskItem.configure({ nested: true }),
       FocusedLine,
       Placeholder.configure({
         // U+00A0 after each symbol keeps "# heading", "- list", "[] checkbox" on one line.

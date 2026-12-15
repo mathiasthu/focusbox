@@ -24,6 +24,7 @@ import TasksTab from "./components/TasksTab";
 import UpNextCard from "./components/UpNextCard";
 import AskBar from "./components/AskBar";
 import { useToday } from "./hooks/useToday";
+import { useNotesThree } from "./hooks/useNotesThree";
 import { getBridge } from "./lib/todayBridge";
 import {
   getLeftTab,
@@ -233,6 +234,7 @@ export default function App() {
       }
       if (JSON.stringify(m.notesDoc) !== JSON.stringify(notesDoc)) {
         setNotesDoc(m.notesDoc);
+        notesThree.baseline(m.notesDoc);
         saveState({ notesDoc: m.notesDoc });
       }
       // Raw setter + save, no notify (no sync loop). Safe against habitsStore's loadOk
@@ -264,6 +266,7 @@ export default function App() {
       if (!active) return;
       setTasks(state.tasks);
       setNotesDoc(state.notesDoc);
+      notesThree.baseline(state.notesDoc);
       setHabits(savedHabits);
       setLoaded(true);
     });
@@ -533,6 +536,8 @@ export default function App() {
   }
 
   function updateNotes(next: NotesDoc) {
+    // A step of Today's 3 ticked or unticked here goes on to Todoist (only while Today is on).
+    notesThree.noteChanged(next);
     setNotesDoc(next);
     saveState({ notesDoc: next });
     sync.notifyNotesChanged(Date.now());
@@ -654,7 +659,16 @@ export default function App() {
   // Today view. With the switch Off (the default) `todayOn` is false and useToday does
   // nothing: no Keychain read, no network call, no timer, and none of its UI renders.
   const todayOn = todayEnabled && todayAvailable && !mobileWeb && !demo;
-  const todayView = useToday(todayOn, todayModel);
+  const todayView = useToday(todayOn, todayModel, (rows) => notesThree.run(rows));
+  // Today's 3 in Notes: write the confirmed three into the notes, sync step ticks to Todoist,
+  // jump to a task's line when its timer starts.
+  const notesThree = useNotesThree({
+    enabled: todayOn,
+    editorRef,
+    status: todayView.status,
+    tasks: todayView.tasks,
+    three: todayView.three.three,
+  });
   // What the guard watches: an unfinished Focus line wins, else the Today task the timer
   // runs on (nothing here changes the config pushed for a notes Focus line alone).
   const timerTodayTitle =
@@ -734,7 +748,10 @@ export default function App() {
       if (plan.reset) {
         // A task with 0 minutes restarts at the current duration, as startTodayTask treats 0.
         const minutes = plan.minutes && plan.minutes > 0 ? plan.minutes : null;
-        if (timerRef.current?.restart(minutes, false)) todayView.setActiveId(plan.id);
+        if (timerRef.current?.restart(minutes, false)) {
+          todayView.setActiveId(plan.id);
+          notesThree.jump(plan.id);
+        }
       } else {
         startTodayTask(plan.minutes, plan.id);
       }
@@ -801,7 +818,10 @@ export default function App() {
     const t = timerRef.current;
     if (!t) return;
     const started = minutes && minutes > 0 ? t.startFor(minutes) : t.start();
-    if (started && taskId) todayView.setActiveId(taskId);
+    if (started && taskId) {
+      todayView.setActiveId(taskId);
+      notesThree.jump(taskId);
+    }
   }
 
   async function connectCalendar() {

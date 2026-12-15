@@ -41,6 +41,7 @@
     "allow-today-tasks",
     "allow-today-close-task",
     "allow-today-add-subtasks",
+    "allow-today-reopen-task",
     "allow-todoist-tasks-list",
     "allow-todoist-task-quick-add",
     "allow-todoist-task-update",

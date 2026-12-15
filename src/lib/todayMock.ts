@@ -143,6 +143,7 @@ function mockDue(text: string): { date: string; string: string } | null {
   return { date: day(offset) + time, string: text };
 }
 
+let subSeq = 0;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const mockBridge: TodayBridge = {
@@ -157,8 +158,28 @@ export const mockBridge: TodayBridge = {
     listed = listed.filter((t) => t.id !== id);
   },
   addSubtasks: async (_p, items) => items.length,
-  claude: async (_model, system) => {
+  createSubtasks: async (_p, items) => {
+    await wait(200);
+    return items.map(() => `mock-sub-${++subSeq}`);
+  },
+  reopenTask: async (id) => {
+    await wait(100);
+    console.info("[mock] reopened", id);
+  },
+  claude: async (_model, system, user) => {
     await wait(300);
+    if (system.startsWith("You write small steps")) {
+      const ids = user.split("\n").slice(1).map((l) => l.split(" | ")[0]);
+      return {
+        stopReason: "end_turn",
+        text: JSON.stringify({
+          tasks: ids.map((id) => ({
+            id,
+            steps: ["Open the file or page it lives in", "Do the first small piece", "Check it and note what is left"],
+          })),
+        }),
+      };
+    }
     if (system.startsWith("You pick")) {
       return {
         stopReason: "end_turn",
