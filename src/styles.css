@@ -3029,6 +3029,13 @@ p.nudge__heading {
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
+/* The gap is too short for the whole title: one line, never over the next event. */
+.today-cal__upnext--tight {
+  padding-block: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .today-cal__upnext-tag {
   font-size: 9.5px;
   font-weight: 700;

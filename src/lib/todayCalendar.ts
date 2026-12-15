@@ -171,7 +171,7 @@ export function nowLine(now: number): number | null {
   return m < 0 || m > DAY_MINUTES ? null : minToPx(m);
 }
 
-/** The shortest slot the Up next block asks for, so its label always has room. */
+/** The shortest slot the Up next block asks for: one line of its label. */
 export const MIN_SLOT_MINUTES = 30;
 // The block's label ("▶ 11:30 · title") wraps at about this many characters in the
 // 280px column, and each line needs about this many pixels (padding included below).
@@ -225,9 +225,12 @@ function joined(list: Span[]): Span[] {
  * Where the Up next block goes, from the next five minutes (or 8 AM, before the day starts).
  *
  * With work blocks in the calendar today, only inside them, around the busy events they
- * hold: the first gap that fits the task's length and its label (`minSlot`, at least 30
- * minutes; see labelSlotMinutes), else the first gap with room for the label, cut to its
- * end. Null once the blocks are over. Without work blocks the whole day to 10 PM counts.
+ * hold: the first gap that fits the task's length (at least 30 minutes), else the first gap
+ * of 30 minutes, cut to its end. Null once the blocks are over. Without work blocks the
+ * whole day to 10 PM counts.
+ *
+ * `labelSlot` is what the full label needs (see labelSlotMinutes). It never moves the task:
+ * the block is drawn that tall when the gap allows, else `tight`, with a one-line label.
  *
  * Busy timed events block time; all-day events and events shown as "Free" don't.
  */
@@ -235,13 +238,12 @@ export function upNextBlock(
   now: number,
   minutes: number | null,
   events: CalEvent[] = [],
-  minSlot: number = MIN_SLOT_MINUTES,
-): { top: number; height: number; start: number } | null {
+  labelSlot: number = MIN_SLOT_MINUTES,
+): { top: number; height: number; start: number; tight: boolean } | null {
   const m = minutesIntoDay(now, now);
   if (m >= DAY_MINUTES) return null;
   const from = m < 0 ? 0 : Math.ceil(m / 5) * 5;
-  const room = Math.max(minSlot, MIN_SLOT_MINUTES);
-  const len = Math.max(room, minutes && minutes > 0 ? minutes : 0);
+  const len = Math.max(MIN_SLOT_MINUTES, minutes && minutes > 0 ? minutes : 0);
   const work = joined(spans(events.filter(isWorkBlock), now));
   const busy = joined(spans(events.filter((e) => e.busy !== false && !isWorkBlock(e)), now));
 
@@ -259,12 +261,13 @@ export function upNextBlock(
   }
 
   const size = ([a, b]: Span) => b - a;
-  const gap = gaps.find((g) => size(g) >= len) ?? (work.length ? gaps.find((g) => size(g) >= room) : undefined);
+  const gap = gaps.find((g) => size(g) >= len) ?? (work.length ? gaps.find((g) => size(g) >= MIN_SLOT_MINUTES) : undefined);
   if (!gap) return null;
   const start = gap[0];
   const at = new Date(dayStartMs(now));
   at.setHours(DAY_START_HOUR, 0, 0, 0);
-  return { top: minToPx(start), height: minToPx(Math.min(len, size(gap))), start: at.getTime() + start * 60_000 };
+  const drawn = Math.min(Math.max(len, labelSlot), size(gap));
+  return { top: minToPx(start), height: minToPx(drawn), start: at.getTime() + start * 60_000, tight: drawn < labelSlot };
 }
 
 /** "FRI 11 DEC" */

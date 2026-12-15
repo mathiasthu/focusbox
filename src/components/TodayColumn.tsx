@@ -163,6 +163,7 @@ function DayCalendar({
             top: now,
             height: Math.min(DAY_PX - now, Math.max(NOW_BLOCK_MIN_PX, (nowLine(running) ?? DAY_PX) - now)),
             start: today.now,
+            tight: false,
           }
         : null
       : upNext
@@ -217,8 +218,8 @@ function DayCalendar({
         </ul>
         {block && upNext && (
           <div
-            className="today-cal__upnext"
-            style={{ top: block.top, minHeight: block.height - 2 }}
+            className={`today-cal__upnext${block.tight ? " today-cal__upnext--tight" : ""}`}
+            style={{ top: block.top, [block.tight ? "height" : "minHeight"]: block.height - 2 }}
             title={
               running !== null
                 ? `On the timer until ${timeLabel(running)} · ${upNext.title}`

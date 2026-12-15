@@ -133,13 +133,31 @@ describe("upNextBlock: next free slot", () => {
     expect(startOf(upNextBlock(at(11, 3), 30, evs))).toBe("11:05");
   });
 
-  it("sizes the slot to the label, so a long title moves to a bigger gap", () => {
+  it("keeps a long title in the first gap that fits the task, marked tight", () => {
     expect(labelSlotMinutes("Send the slides to Sam")).toBe(30);
     const long = "Write the onboarding email sequence for the new pricing page launch";
     expect(labelSlotMinutes(long)).toBeGreaterThan(30);
     const evs = [ev("a", 11, 0, 11, 30), ev("b", 12, 0, 14, 0)];
-    expect(startOf(upNextBlock(at(11, 3), 5, evs, labelSlotMinutes("Short task")))).toBe("11:30");
-    expect(startOf(upNextBlock(at(11, 3), 5, evs, labelSlotMinutes(long)))).toBe("14:00");
+    const short = upNextBlock(at(11, 3), 5, evs, labelSlotMinutes("Short task"))!;
+    expect(startOf(short)).toBe("11:30");
+    expect(short.tight).toBe(false);
+    const b = upNextBlock(at(11, 3), 5, evs, labelSlotMinutes(long))!;
+    expect(startOf(b)).toBe("11:30");
+    expect(b.tight).toBe(true);
+    // Drawn to the next event and no further.
+    expect(b.height).toBeCloseTo(HOUR_PX / 2);
+    // With room, the block is as tall as its label needs.
+    const roomy = upNextBlock(at(14, 0), 5, evs, labelSlotMinutes(long))!;
+    expect(roomy.tight).toBe(false);
+    expect(roomy.height).toBeCloseTo((labelSlotMinutes(long) / 60) * HOUR_PX);
+  });
+
+  it("a 10-minute task fits the 45 minutes before the gym", () => {
+    const block: CalEvent = { ...ev("w", 11, 30, 15, 30), title: "Work / Focus", busy: false };
+    const evs = [block, ev("Gym", 15, 30, 17, 30), { ...block, id: "w2", start: new Date(at(18, 30)).toISOString(), end: new Date(at(20, 0)).toISOString() }];
+    expect(startOf(upNextBlock(at(14, 45), 10, evs, labelSlotMinutes("Reply to the accountant")))).toBe("14:45");
+    // The task's own length still counts.
+    expect(startOf(upNextBlock(at(14, 45), 60, evs, 30))).toBe("18:30");
   });
 
   it("returns null when nothing fits before 10 PM", () => {
@@ -190,7 +208,7 @@ describe("upNextBlock: work blocks", () => {
   it("suggests nothing once the work blocks are over", () => {
     expect(upNextBlock(at(20, 5), 30, day)).toBeNull();
   });
-  it("cuts a task that fits in no block to the first gap with room for its label", () => {
+  it("cuts a task that fits in no block to the first gap of 30 minutes", () => {
     const b = upNextBlock(at(19, 10), 120, day)!;
     expect(startOf(b)).toBe("19:10");
     expect(b.height).toBeCloseTo((50 / 60) * HOUR_PX);
