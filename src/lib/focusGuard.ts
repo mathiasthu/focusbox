@@ -456,7 +456,7 @@ export interface GuardPrefs {
   /** New-task prompt offers only "Park it". */
   blockCompletely: boolean;
   workday: { enabled: boolean; start: string; end: string; tz: string };
-  /** Unused since 0.2.44 (the nudge is opaque); kept so stored prefs still parse. */
+  /** Unused since 0.2.44 (the blur is always on); kept so stored prefs still parse. */
   blur: boolean;
   /** Minutes without hardware input before the guard counts the user as away. */
   idleMins: number;
@@ -625,8 +625,8 @@ export function buildGuardConfig(
     allowDomains: allow.domains,
     graceSecs: prefs.graceSecs,
     workday: { ...prefs.workday, days: WORKDAYS },
-    // The nudge is opaque since 0.2.44, so the native blur behind it is never wanted.
-    blur: false,
+    // Since 0.2.44 the screen behind the nudge is always blurred and the card is solid.
+    blur: true,
     idleAfterSecs: prefs.idleMins * 60,
     pausedUntil: Math.max(0, Math.floor(pausedUntil)),
     start,

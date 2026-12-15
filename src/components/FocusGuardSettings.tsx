@@ -283,7 +283,7 @@ function NudgeLook({ previewTask }: Pick<Props, "previewTask">) {
   async function preview() {
     setNote(null);
     try {
-      const r = await previewNudge(previewTask, false);
+      const r = await previewNudge(previewTask, true);
       if (r === "real_nudge_open") setNote("A real reminder is open right now.");
     } catch (err) {
       setNote(`Couldn't open the preview: ${String(err)}`);

@@ -2509,15 +2509,17 @@ body.col-resizing * {
 }
 
 /* ---------- Focus guard: full-screen nudge window ---------- */
-/* The nudge window is transparent on macOS (focusguard.rs), so the page paints the whole
-   screen itself: a solid background and a solid card. Nothing behind it shows through
-   (Mathias, 15 Dec 2026: the see-through look read as odd). */
+/* The nudge window is transparent on macOS (focusguard.rs) with the native blur behind it
+   (always on since 0.2.44). The page adds only a light tint over the blur; the card itself is
+   solid, so nothing shows through it (Mathias, 15 Dec 2026: a see-through card read as odd,
+   and an opaque full screen was too bright). Without the blur (Windows) the tint is darker. */
 .nudge-root,
 .nudge-root body,
 .nudge-root #root {
-  background: var(--bg);
+  background: transparent;
 }
 .nudge-root body {
+  background-color: transparent;
   background-image: none;
 }
 .nudge-root body::after {
@@ -2528,7 +2530,10 @@ body.col-resizing * {
   display: grid;
   place-items: center;
   padding: 32px;
-  background: var(--bg);
+  background: rgba(42, 37, 32, 0.28);
+}
+:root[data-theme="dark"] .nudge {
+  background: rgba(0, 0, 0, 0.4);
 }
 .nudge__panel {
   width: min(680px, 100%);

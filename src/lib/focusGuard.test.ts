@@ -174,7 +174,7 @@ describe("buildGuardConfig", () => {
     expect(c.allowDomains).toContain("github.com");
     expect(c.workday.days).toEqual([1, 2, 3, 4, 5, 6]);
     expect(c.graceSecs).toBe(30);
-    expect(c.blur).toBe(false);
+    expect(c.blur).toBe(true); // always blurred behind a solid card since 0.2.44
     expect(c.idleAfterSecs).toBe(180);
   });
   it("treats a done or missing card as no task", () => {
