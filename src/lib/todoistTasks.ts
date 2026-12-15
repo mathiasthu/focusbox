@@ -1,0 +1,169 @@
+// The Tasks tab's pure logic: priorities, due dates and grouping. No React, no Tauri.
+// Todoist's priority numbers run backwards: the API's 4 is P1 (urgent), 1 is P4 (none).
+
+export interface TaskDue {
+  /** "2026-12-16", "2026-12-16T15:00:00" (local time) or "2026-12-16T14:00:00Z" (an instant). */
+  date: string;
+  string: string | null;
+  recurring: boolean;
+}
+
+export interface ListTask {
+  id: string;
+  content: string;
+  projectId: string;
+  /** Todoist's number: 4 = P1 ... 1 = P4. */
+  priority: number;
+  due: TaskDue | null;
+  parentId: string | null;
+}
+
+export interface ProjectRef {
+  id: string;
+  name: string;
+}
+
+export interface TaskList {
+  tasks: ListTask[];
+  projects: ProjectRef[];
+}
+
+export interface TaskPatch {
+  content?: string;
+  /** Todoist's words ("tomorrow", "fri 3pm"); "" clears the date. */
+  dueString?: string;
+  /** Todoist's number (4 = P1). */
+  priority?: number;
+  projectId?: string;
+}
+
+export type UiPriority = 1 | 2 | 3 | 4;
+
+/** API number to the P-number people see: 4 -> 1 (P1), 1 -> 4 (P4). */
+export function uiPriority(api: number): UiPriority {
+  const n = Math.min(4, Math.max(1, Math.round(api) || 1));
+  return (5 - n) as UiPriority;
+}
+
+/** P-number to the API number. The same swap, so it is its own inverse. */
+export function apiPriority(ui: number): number {
+  return 5 - Math.min(4, Math.max(1, Math.round(ui) || 4));
+}
+
+/** "P1" to "P3"; P4 (no priority) shows nothing. */
+export function priorityLabel(api: number): string | null {
+  const p = uiPriority(api);
+  return p === 4 ? null : `P${p}`;
+}
+
+export function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export interface DueParts {
+  /** Local day, "YYYY-MM-DD". */
+  day: string;
+  /** Local "HH:MM", or null for a date without a time. */
+  time: string | null;
+}
+
+/** Split a Todoist due date into the user's local day and time. */
+export function dueParts(date: string): DueParts | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return { day: date, time: null };
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(date)) return null;
+  if (/(Z|[+-]\d{2}:?\d{2})$/.test(date)) {
+    const d = new Date(date);
+    if (Number.isNaN(d.getTime())) return null;
+    return { day: dayKey(d), time: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` };
+  }
+  return { day: date.slice(0, 10), time: date.slice(11, 16) };
+}
+
+/** "15:00" -> "3 PM", "15:30" -> "3:30 PM". */
+export function clockLabel(hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  const ap = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return m ? `${h12}:${String(m).padStart(2, "0")} ${ap}` : `${h12} ${ap}`;
+}
+
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MO = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "Wed 16 Dec" for a "YYYY-MM-DD" day. */
+export function dayLabel(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  return `${WD[dt.getDay()]} ${d} ${MO[dt.getMonth()]}`;
+}
+
+export type GroupKey = "overdue" | "today" | string;
+
+export interface TaskGroup {
+  key: GroupKey;
+  label: string;
+  tasks: ListTask[];
+}
+
+function sortKey(t: ListTask): [string, string, number] {
+  const p = t.due ? dueParts(t.due.date) : null;
+  // Untimed tasks after the timed ones of the same day.
+  return [p?.day ?? "9999-99-99", p?.time ?? "99:99", -t.priority];
+}
+
+function bySchedule(a: ListTask, b: ListTask): number {
+  const ka = sortKey(a);
+  const kb = sortKey(b);
+  return ka[0].localeCompare(kb[0]) || ka[1].localeCompare(kb[1]) || ka[2] - kb[2] || a.content.localeCompare(b.content);
+}
+
+/** Overdue, Today, then the next `days` days that have tasks. Undated tasks are left out. */
+export function groupTasks(tasks: ListTask[], now: Date, days = 7): TaskGroup[] {
+  const today = dayKey(now);
+  const last = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+  const lastDay = dayKey(last);
+  const overdue: ListTask[] = [];
+  const todayTasks: ListTask[] = [];
+  const byDay = new Map<string, ListTask[]>();
+  for (const t of tasks) {
+    const p = t.due ? dueParts(t.due.date) : null;
+    if (!p) continue;
+    if (p.day < today) overdue.push(t);
+    else if (p.day === today) todayTasks.push(t);
+    else if (p.day <= lastDay) byDay.set(p.day, [...(byDay.get(p.day) ?? []), t]);
+  }
+  const out: TaskGroup[] = [];
+  if (overdue.length) out.push({ key: "overdue", label: "Overdue", tasks: overdue.sort(bySchedule) });
+  if (todayTasks.length) out.push({ key: "today", label: "Today", tasks: todayTasks.sort(bySchedule) });
+  for (const day of [...byDay.keys()].sort()) {
+    out.push({ key: day, label: dayLabel(day), tasks: byDay.get(day)!.sort(bySchedule) });
+  }
+  return out;
+}
+
+/** The due part of a row's small text: overdue rows say which day, the others only the time. */
+export function dueText(t: ListTask, group: GroupKey): string {
+  const p = t.due ? dueParts(t.due.date) : null;
+  if (!p) return "";
+  const time = p.time ? clockLabel(p.time) : "";
+  if (group === "overdue") return [dayLabel(p.day), time].filter(Boolean).join(" ");
+  return time;
+}
+
+/** The text that fills the edit form's due field: what Todoist would show. */
+export function dueFieldText(t: ListTask): string {
+  if (!t.due) return "";
+  if (t.due.recurring && t.due.string) return t.due.string;
+  const p = dueParts(t.due.date);
+  if (!p) return t.due.string ?? "";
+  // "15 Dec 9:30am": plain words Todoist reads back, not an ISO stamp.
+  const [, m, d] = p.day.split("-").map(Number);
+  const clock = p.time ? clockLabel(p.time).replace(" ", "").toLowerCase() : "";
+  return [`${d} ${MO[m - 1]}`, clock].filter(Boolean).join(" ");
+}
+
+/** Row small text: project, priority, due, joined by a middle dot. */
+export function rowMeta(t: ListTask, group: GroupKey, projects: ProjectRef[]): string[] {
+  const project = projects.find((p) => p.id === t.projectId)?.name;
+  return [project, priorityLabel(t.priority), dueText(t, group)].filter((s): s is string => !!s);
+}

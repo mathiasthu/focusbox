@@ -230,6 +230,11 @@ impl Default for Today {
 }
 
 impl Today {
+    /// The short-call HTTP client (Todoist and Google), for todoist_tasks.rs.
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     async fn claude_key(self: &Arc<Self>) -> Result<Option<String>, String> {
         if let Some(k) = self.claude_key.peek() {
             return Ok(k);
@@ -308,7 +313,7 @@ impl Today {
 }
 
 /// Map an HTTP status to the short error code the frontend shows a message for.
-fn status_error(status: u16) -> String {
+pub(crate) fn status_error(status: u16) -> String {
     match status {
         401 | 403 => "auth".into(),
         429 => "rate_limited".into(),
@@ -317,7 +322,7 @@ fn status_error(status: u16) -> String {
     }
 }
 
-fn net_error(e: reqwest::Error) -> String {
+pub(crate) fn net_error(e: reqwest::Error) -> String {
     if e.is_timeout() {
         "timeout".into()
     } else {
@@ -330,7 +335,7 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-fn valid_request_id(id: &str) -> bool {
+pub(crate) fn valid_request_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
@@ -424,11 +429,11 @@ pub fn parse_tasks(results: &[Value], projects: &std::collections::HashMap<Strin
         .collect()
 }
 
-async fn todoist_token(td: &Arc<Todoist>) -> Result<String, String> {
+pub(crate) async fn todoist_token(td: &Arc<Todoist>) -> Result<String, String> {
     td.token_async().await.ok_or_else(|| "no_token".to_string())
 }
 
-async fn get_paged(client: &reqwest::Client, token: &str, base: &str) -> Result<Vec<Value>, String> {
+pub(crate) async fn get_paged(client: &reqwest::Client, token: &str, base: &str) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_TASK_PAGES {
@@ -467,7 +472,7 @@ pub async fn today_tasks(td: State<'_, Arc<Todoist>>, t: State<'_, Arc<Today>>) 
     Ok(parse_tasks(&tasks, &names))
 }
 
-async fn todoist_post(t: &Today, token: &str, url: &str, request_id: &str, body: Option<Value>) -> Result<Value, String> {
+pub(crate) async fn todoist_post(t: &Today, token: &str, url: &str, request_id: &str, body: Option<Value>) -> Result<Value, String> {
     let mut req = t.client.post(url).bearer_auth(token).header("X-Request-Id", request_id);
     if let Some(b) = body {
         req = req.header("Content-Type", "application/json").body(b.to_string());

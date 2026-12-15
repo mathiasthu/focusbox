@@ -8,6 +8,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
+import type { ListTask, TaskList, TaskPatch } from "./todoistTasks";
 
 export interface TodayStatus {
   todoist: boolean;
@@ -56,6 +57,11 @@ export interface TodayBridge {
   addSubtasks(parentId: string, items: SubtaskIn[]): Promise<number>;
   claude(model: string, system: string, user: string, schema: object | null, maxTokens: number): Promise<ClaudeReply>;
   events(timeMin: string, timeMax: string): Promise<CalEvent[]>;
+  /** The Tasks tab (todoist_tasks.rs): overdue and next 7 days, plus the projects. */
+  listTasks(): Promise<TaskList>;
+  quickAddTask(text: string, requestId: string): Promise<void>;
+  updateTask(id: string, patch: TaskPatch, requestId: string): Promise<ListTask>;
+  deleteTask(id: string, requestId: string): Promise<void>;
   todoistSetToken(token: string): Promise<string>;
   todoistClearToken(): Promise<void>;
   claudeSetKey(key: string): Promise<string>;
@@ -72,6 +78,10 @@ const real: TodayBridge = {
   claude: (model, system, user, schema, maxTokens) =>
     invoke<ClaudeReply>("claude_complete", { model, system, user, schema, maxTokens }),
   events: (timeMin, timeMax) => invoke<CalEvent[]>("google_events", { timeMin, timeMax }),
+  listTasks: () => invoke<TaskList>("todoist_tasks_list"),
+  quickAddTask: (text, requestId) => invoke("todoist_task_quick_add", { text, requestId }),
+  updateTask: (id, patch, requestId) => invoke<ListTask>("todoist_task_update", { id, patch, requestId }),
+  deleteTask: (id, requestId) => invoke("todoist_task_delete", { id, requestId }),
   todoistSetToken: (token) => invoke<string>("todoist_set_token", { token }),
   todoistClearToken: () => invoke("todoist_clear_token"),
   claudeSetKey: (key) => invoke<string>("claude_set_key", { key }),

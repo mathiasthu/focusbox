@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-todoist-tasks-list"
+description = "Enables the todoist_tasks_list command without any pre-configured scope."
+commands.allow = ["todoist_tasks_list"]
+
+[[permission]]
+identifier = "deny-todoist-tasks-list"
+description = "Denies the todoist_tasks_list command without any pre-configured scope."
+commands.deny = ["todoist_tasks_list"]

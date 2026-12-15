@@ -6,6 +6,7 @@ import type { GoogleState, TodayBridge, TodayStatus } from "./todayBridge";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
 import type { NudgePayload } from "./focusGuard";
+import type { ListTask, TaskPatch } from "./todoistTasks";
 
 const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
 // ?google=0 (not connected), ?google=reconnect, ?google=unavailable (no client in the build).
@@ -68,6 +69,49 @@ const status: TodayStatus = {
   googleEmail: initialGoogle === "connected" ? MOCK_EMAIL : null,
 };
 
+// Tasks tab: in-memory Todoist. Priorities use Todoist's numbers (4 = P1).
+const projects = [
+  { id: "pr1", name: "Inbox" },
+  { id: "pr2", name: "Luxvps" },
+  { id: "pr3", name: "Momentum Minds" },
+  { id: "pr4", name: "Home" },
+  { id: "pr5", name: "Admin" },
+];
+let nextTaskId = 100;
+function lt(id: string, content: string, projectId: string, priority: number, date: string | null, string: string | null = null): ListTask {
+  return { id, content, projectId, priority, due: date ? { date, string, recurring: false } : null, parentId: null };
+}
+let listed: ListTask[] = [
+  lt("l1", "Book the dentist", "pr4", 1, day(-4)),
+  lt("l2", "Send the slides to Sam", "pr4", 4, `${day(-1)}T10:00:00`),
+  lt("l3", "Write the pricing page copy", "pr2", 4, `${day(0)}T09:30:00`),
+  lt("l4", "Reply to the accountant", "pr5", 3, day(0)),
+  lt("l5", "Review the onboarding emails", "pr3", 2, `${day(0)}T15:00:00`),
+  lt("l6", "Pay the server invoice", "pr5", 2, day(1)),
+  lt("l7", "Record the onboarding video", "pr3", 3, `${day(2)}T11:00:00`),
+  lt("l8", "Plan next week", "pr1", 1, day(3)),
+  lt("l9", "Renew the domain", "pr2", 4, day(5)),
+];
+function mockDue(text: string): { date: string; string: string } | null {
+  const t = text.toLowerCase();
+  const names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  let offset: number | null = null;
+  if (/\btoday\b/.test(t)) offset = 0;
+  else if (/\btomorrow\b/.test(t)) offset = 1;
+  else {
+    const i = names.findIndex((n) => new RegExp(`\\b${n}`).test(t));
+    if (i >= 0) offset = ((i - new Date().getDay() + 6) % 7) + 1;
+  }
+  if (offset === null) return null;
+  const m = /(\d{1,2})\s*(am|pm)/.exec(t);
+  let time = "";
+  if (m) {
+    const h = (Number(m[1]) % 12) + (m[2] === "pm" ? 12 : 0);
+    time = `T${String(h).padStart(2, "0")}:00:00`;
+  }
+  return { date: day(offset) + time, string: text };
+}
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const mockBridge: TodayBridge = {
@@ -77,7 +121,9 @@ export const mockBridge: TodayBridge = {
     return tasks.map((t) => ({ ...t }));
   },
   closeTask: async (id) => {
+    await wait(300);
     tasks = tasks.filter((t) => t.id !== id);
+    listed = listed.filter((t) => t.id !== id);
   },
   addSubtasks: async (_p, items) => items.length,
   claude: async (_model, system) => {
@@ -117,6 +163,44 @@ export const mockBridge: TodayBridge = {
     return status.google === "connected"
       ? events()
       : Promise.reject(status.google === "reconnect" ? "reconnect" : "not_connected");
+  },
+  listTasks: async () => {
+    maybeFail();
+    await wait(150);
+    return { tasks: listed.map((t) => ({ ...t, due: t.due && { ...t.due } })), projects: projects.map((p) => ({ ...p })) };
+  },
+  quickAddTask: async (text) => {
+    await wait(300);
+    const pr = /#(\S+)/.exec(text);
+    const pm = /\bp([1-4])\b/i.exec(text);
+    const title = text.replace(/#\S+|\bp[1-4]\b/gi, "").replace(/\b(today|tomorrow|(mon|tue|wed|thu|fri|sat|sun)\w*)\b(\s+\d{1,2}\s*(am|pm))?/gi, "").replace(/\s+/g, " ").trim();
+    const due = mockDue(text);
+    listed.push({
+      id: `l${nextTaskId++}`,
+      content: title || text,
+      projectId: projects.find((p) => pr && p.name.toLowerCase().replace(/\s/g, "") === pr[1].toLowerCase())?.id ?? "pr1",
+      priority: pm ? 5 - Number(pm[1]) : 1,
+      due: due && { date: due.date, string: due.string, recurring: false },
+      parentId: null,
+    });
+  },
+  updateTask: async (id, patch: TaskPatch) => {
+    await wait(300);
+    if (patch.content?.includes("fail")) throw "offline";
+    const t = listed.find((x) => x.id === id);
+    if (!t) throw "http_404";
+    if (patch.content !== undefined) t.content = patch.content;
+    if (patch.priority !== undefined) t.priority = patch.priority;
+    if (patch.projectId !== undefined) t.projectId = patch.projectId;
+    if (patch.dueString !== undefined) {
+      const d = patch.dueString.trim() ? mockDue(patch.dueString) : null;
+      t.due = d && { date: d.date, string: d.string, recurring: false };
+    }
+    return { ...t, due: t.due && { ...t.due } };
+  },
+  deleteTask: async (id) => {
+    await wait(300);
+    listed = listed.filter((t) => t.id !== id);
   },
   todoistSetToken: async () => "ok",
   todoistClearToken: async () => {},

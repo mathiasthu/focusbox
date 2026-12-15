@@ -20,6 +20,7 @@ import HabitsPill from "./components/HabitsPill";
 import UndoToast from "./components/UndoToast";
 import { useHabitDelete } from "./hooks/useHabitDelete";
 import TodayColumn from "./components/TodayColumn";
+import TasksTab from "./components/TasksTab";
 import UpNextCard from "./components/UpNextCard";
 import AskBar from "./components/AskBar";
 import { useToday } from "./hooks/useToday";
@@ -911,9 +912,11 @@ export default function App() {
             <TodayColumn
               today={todayView}
               habitsOn={showHabits}
+              tasksOn={todayView.status?.todoist === true}
               tab={leftTab}
               onTab={setLeftTab}
               habits={habitTracker}
+              tasks={<TasksTab now={todayView.now} onChanged={() => void todayView.reload()} />}
               upNext={todayView.current}
               nowUntil={nowUntil}
               onConnectCalendar={() => void connectCalendar()}

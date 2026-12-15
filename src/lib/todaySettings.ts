@@ -12,7 +12,7 @@ import { isTauri } from "./store";
 export const todayAvailable: boolean = isTauri || import.meta.env.MODE === "mock";
 
 export type TodayModel = "haiku" | "sonnet";
-export type LeftTab = "today" | "habits";
+export type LeftTab = "today" | "tasks" | "habits";
 
 export const MODEL_IDS: Record<TodayModel, string> = {
   haiku: "claude-haiku-5-5",
@@ -58,8 +58,19 @@ export function storeTodayModel(m: TodayModel): void {
 }
 
 export function getLeftTab(): LeftTab {
-  return read(K_TAB) === "habits" ? "habits" : "today";
+  const v = read(K_TAB);
+  return v === "habits" || v === "tasks" ? v : "today";
 }
 export function storeLeftTab(t: LeftTab): void {
   write(K_TAB, t);
+}
+
+/** The left column's tabs, in order: Today always, Tasks and Habits when they are on. */
+export function leftTabs(tasksOn: boolean, habitsOn: boolean): LeftTab[] {
+  return ["today", ...(tasksOn ? (["tasks"] as const) : []), ...(habitsOn ? (["habits"] as const) : [])];
+}
+
+/** The stored tab, or Today when that tab isn't available right now. */
+export function effectiveLeftTab(tab: LeftTab, tabs: LeftTab[]): LeftTab {
+  return tabs.includes(tab) ? tab : "today";
 }
