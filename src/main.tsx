@@ -4,6 +4,7 @@ import "./styles.css";
 import { applyTheme, getStoredMode } from "./lib/theme";
 import { applyAccent, getStoredAccent } from "./lib/accent";
 import { applyZoom, getStoredZoom, ZOOM_DEFAULT } from "./lib/zoom";
+import { installScrollbarFade } from "./lib/scrollbars";
 
 // Apply the saved theme + accent before first paint to avoid a flash.
 applyTheme(getStoredMode());
@@ -17,6 +18,7 @@ const isNudge = view === "nudge";
 const isToast = view === "toast";
 if (isNudge) document.documentElement.classList.add("nudge-root");
 if (isToast) document.documentElement.classList.add("toast-root");
+installScrollbarFade();
 // The main window starts at the saved interface zoom (Settings > General > Zoom).
 if (!isNudge && !isToast && getStoredZoom() !== ZOOM_DEFAULT) void applyZoom(getStoredZoom());
 

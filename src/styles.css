@@ -2265,10 +2265,16 @@ body.col-resizing * {
 ::-webkit-scrollbar {
   width: 10px;
 }
+/* Hidden until the area scrolls (scrollbars.ts adds .is-scrolling) or the pointer is on the
+   bar, like macOS's own; a styled scrollbar would otherwise show all the time. */
 ::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
+  background: transparent;
   border-radius: 999px;
   border: 3px solid transparent;
+  background-clip: content-box;
+}
+.is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
