@@ -7,6 +7,12 @@ export interface TimerHandle {
   /** Set the timer to `minutes` and start it (Today view: Start on a task). Only from
    * idle, like start(); returns false when the timer is already running or finished. */
   startFor: (minutes: number) => boolean;
+  /** Start nudge: start a fresh countdown of `minutes` (clamped like startFor) or, when null,
+   * of the current duration. Returns false while the timer is running. With `keepTask` false
+   * it first does what Reset does (onReset, plus onTimeUpReset when the timer ran out). With
+   * `keepTask` true it calls neither, so the notes Focus line stays: it only starts a fresh
+   * countdown from the finished state, like the extend buttons after a finish. */
+  restart: (minutes: number | null, keepTask: boolean) => boolean;
 }
 
 const PRESETS = [
@@ -178,9 +184,33 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
     setRunning(true);
     return true;
   };
+  // Reads `finished`, `durationSec` and the callbacks of the latest render. It sets every
+  // piece of state itself instead of calling reset() then start(), which would read stale state.
+  const restartRef = useRef<(minutes: number | null, keepTask: boolean) => boolean>(() => false);
+  restartRef.current = (minutes: number | null, keepTask: boolean) => {
+    if (running) return false;
+    const wasFinished = finished;
+    const sec = minutes === null ? durationSec : Math.round(Math.min(999, Math.max(1, minutes)) * 60);
+    if (sec <= 0) return false;
+    if (!keepTask) {
+      onReset?.();
+      if (wasFinished) onTimeUpReset?.();
+    }
+    setDurationSec(sec);
+    setRemainingMs(sec * 1000);
+    endRef.current = Date.now() + sec * 1000;
+    firedRef.current = false;
+    setFinished(false);
+    setRunning(true);
+    return true;
+  };
   useImperativeHandle(
     controlRef,
-    () => ({ start: () => startRef.current(), startFor: (m: number) => startForRef.current(m) }),
+    () => ({
+      start: () => startRef.current(),
+      startFor: (m: number) => startForRef.current(m),
+      restart: (m: number | null, keepTask: boolean) => restartRef.current(m, keepTask),
+    }),
     [],
   );
   function reset() {

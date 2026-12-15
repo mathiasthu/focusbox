@@ -32,6 +32,7 @@ import {
   type GuardPrefs,
   type TodoistStatus,
 } from "../lib/focusGuard";
+import { hhmmToMin, WEEKDAYS } from "../lib/startNudge";
 
 interface Props {
   prefs: GuardPrefs;
@@ -52,6 +53,10 @@ export interface GuardExtras {
   pausedUntil: number;
   onPause: (minutes: number) => void;
   onResume: () => void;
+  /** "Stop for today" is in force for the start nudge (Settings shows "Stopped for today."). */
+  startStopped: boolean;
+  /** "Resume": clears the stop for today. */
+  onStartResume: () => void;
 }
 
 function Chip({ label, onRemove, muted, title }: { label: string; onRemove?: () => void; muted?: boolean; title?: string }) {
@@ -396,6 +401,8 @@ function NudgeLook({ prefs, onChange, previewTask }: Pick<Props, "prefs" | "onCh
 
 export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previewTask, extras }: Props) {
   const set = (patch: Partial<GuardPrefs>) => onChange({ ...prefs, ...patch });
+  const sn = prefs.startNudge;
+  const setStart = (patch: Partial<GuardPrefs["startNudge"]>) => set({ startNudge: { ...sn, ...patch } });
 
   return (
     <div className="setting setting--col guard-settings">
@@ -459,6 +466,70 @@ export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previ
               onChange={(v) => set({ blockCompletely: v })}
             />
           </div>
+
+          <div className="setting__row">
+            <span className="guard-settings__label">Start nudge</span>
+            <OnOff label="Start nudge" value={sn.enabled} onChange={(v) => setStart({ enabled: v })} />
+          </div>
+          <span className="setting__hint">
+            During work hours, asks you to start today's next task when no timer has run for 10 minutes. Needs the Today view.
+          </span>
+          {sn.enabled && (
+            <>
+              <div className="setting__row">
+                <span className="guard-settings__label">Work hours</span>
+                <div className="account__row guard-settings__keyrow">
+                  <input
+                    className="account__input"
+                    type="time"
+                    value={sn.start}
+                    aria-label="Work hours start"
+                    onChange={(e) => {
+                      if (hhmmToMin(e.target.value) !== null) setStart({ start: e.target.value });
+                    }}
+                  />
+                  <input
+                    className="account__input"
+                    type="time"
+                    value={sn.end}
+                    aria-label="Work hours end"
+                    onChange={(e) => {
+                      if (hhmmToMin(e.target.value) !== null) setStart({ end: e.target.value });
+                    }}
+                  />
+                </div>
+              </div>
+              <span className="guard-settings__label">Days</span>
+              <div className="segmented guard-settings__days" role="group" aria-label="Days">
+                {WEEKDAYS.map((d) => {
+                  const on = sn.days.includes(d.iso);
+                  return (
+                    <button
+                      key={d.iso}
+                      type="button"
+                      className={`segmented__opt${on ? " segmented__opt--active" : ""}`}
+                      aria-pressed={on}
+                      onClick={() =>
+                        setStart({
+                          days: (on ? sn.days.filter((x) => x !== d.iso) : [...sn.days, d.iso]).sort((a, b) => a - b),
+                        })
+                      }
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {extras.startStopped && (
+                <div className="setting__row">
+                  <span className="guard-settings__label">Stopped for today.</span>
+                  <button type="button" className="account__btn" onClick={extras.onStartResume}>
+                    Resume
+                  </button>
+                </div>
+              )}
+            </>
+          )}
         </>
       )}
 

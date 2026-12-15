@@ -118,6 +118,8 @@ export function useToday(enabled: boolean, model: TodayModel) {
   const [steps, setStepsState] = useState<Record<string, string>>({});
   /** A failed load is waiting to be retried. */
   const [retrying, setRetrying] = useState(false);
+  /** Local day of the last SUCCESSFUL task fetch (null = none since start). A failed load never moves it. */
+  const [tasksDay, setTasksDay] = useState<string | null>(null);
 
   const tasksRef = useRef<TodayTask[]>([]);
   const skippedRef = useRef<string[]>([]);
@@ -284,6 +286,7 @@ export function useToday(enabled: boolean, model: TodayModel) {
         tasksRef.current = tasks;
         setError(null);
         if (sigFor(tasks, st) !== rankedSig.current) await rank(tasks, st);
+        setTasksDay(dayKey(new Date()));
         return null;
       } catch (e) {
         setError(String(e));
@@ -595,7 +598,16 @@ export function useToday(enabled: boolean, model: TodayModel) {
     setActiveId,
     now,
     today,
+    /** Local day of the last successful task fetch; the start nudge reports this day to the guard, not `today`. */
+    tasksDay,
     refresh,
+    /** Epoch ms of the last finished load (0 = none yet). The start nudge reports it to the guard. */
+    loadedAt: () => lastLoadAt.current,
+    /** Bump the clock (a new day is picked up by the day-change effect), then reload when the data is over STALE_MS old. */
+    refreshIfStale: async () => {
+      setNow(Date.now());
+      if (Date.now() - lastLoadAt.current > STALE_MS) await refresh();
+    },
     /** Cmd/Ctrl+R and the Retry buttons: load everything now. */
     reload: refresh,
     refreshGoogle,

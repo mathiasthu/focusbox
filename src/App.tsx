@@ -115,7 +115,19 @@ import {
   type AllowOverrides,
   type GuardPrefs,
   guardInMeeting,
+  guardTask,
 } from "./lib/focusGuard";
+import {
+  buildStartConfig,
+  getStartMemory,
+  normalizeStartMemory,
+  planStartTimer,
+  resumeStart,
+  stoppedToday,
+  storeStartMemory,
+  todayFacts,
+  type StartMemory,
+} from "./lib/startNudge";
 
 export default function App() {
   const demo = isDemo();
@@ -175,6 +187,10 @@ export default function App() {
   // Apps/sites on task for every task, and "Pause guard". Device-local (localStorage).
   const [alwaysAllow, setAlwaysAllow] = useState<AlwaysAllow>(getAlwaysAllow);
   const [pausedUntil, setPausedUntil] = useState<number>(() => getPausedUntil());
+  // Start nudge memory (stopped / snoozed / snoozes in a row), owned by Rust, kept on this Mac.
+  const [startMemory, setStartMemory] = useState<StartMemory>(getStartMemory);
+  // Id of the last freshness request from the guard; changing it is the answer.
+  const [startFreshId, setStartFreshId] = useState(0);
   const [timerStatus, setTimerStatus] = useState("set timer");
   const [timerEndsAt, setTimerEndsAt] = useState<number | null>(null);
   const [guardStatsOpen, setGuardStatsOpen] = useState(false);
@@ -459,12 +475,6 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [startPromptWait === null, idleSince?.since, idleSince?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!guardSupported || !loaded) return;
-    const task = focusText === null ? null : { text: focusText, done: focusDone };
-    void pushGuardConfig(buildGuardConfig(guardPrefs, task, guardTimer, allowOverrides, alwaysAllow, pausedUntil));
-  }, [guardSupported, loaded, guardPrefs, focusText, focusDone, guardTimer, allowOverrides, alwaysAllow, pausedUntil]);
-
-  useEffect(() => {
     storeAlwaysAllow(alwaysAllow);
   }, [alwaysAllow]);
 
@@ -485,46 +495,6 @@ export default function App() {
       resume: () => setPausedUntil(0),
     });
     return () => setTrayGuardHandlers(null);
-  }, [guardSupported]);
-
-  // Events from the nudge window (via Rust). Handlers read the latest state through a ref,
-  // since the listeners are registered once.
-  const guardEventsRef = useRef({
-    onSwitch: () => {},
-    onAllow: (_: { taskKey: string; app?: string | null; domain?: string | null }) => {},
-  });
-  guardEventsRef.current = {
-    onSwitch: () => {
-      setSettingsOpen(false);
-      handleTimerReset();
-    },
-    onAllow: (e) => {
-      const next = addOverride(allowOverrides, e.taskKey, { app: e.app, domain: e.domain });
-      if (next === allowOverrides) return;
-      setAllowOverrides(next);
-      void saveAllowOverrides(next);
-    },
-  };
-  useEffect(() => {
-    if (!guardSupported) return;
-    let dead = false;
-    const unlisteners: (() => void)[] = [];
-    import("@tauri-apps/api/event")
-      .then(async ({ listen }) => {
-        const subs = await Promise.all([
-          listen("guard://switch", () => guardEventsRef.current.onSwitch()),
-          listen<{ taskKey: string; app?: string | null; domain?: string | null }>("guard://allow", (ev) =>
-            guardEventsRef.current.onAllow(ev.payload),
-          ),
-        ]);
-        if (dead) subs.forEach((u) => u());
-        else unlisteners.push(...subs);
-      })
-      .catch((err) => console.error("Focusbox: focus guard events unavailable", err));
-    return () => {
-      dead = true;
-      unlisteners.forEach((u) => u());
-    };
   }, [guardSupported]);
 
   // Create/destroy the macOS tray item as the setting is toggled (no-op off-mac/web).
@@ -681,6 +651,126 @@ export default function App() {
   // nothing: no Keychain read, no network call, no timer, and none of its UI renders.
   const todayOn = todayEnabled && todayAvailable && !mobileWeb && !demo;
   const todayView = useToday(todayOn, todayModel);
+  // What the guard watches: an unfinished Focus line wins, else the Today task the timer
+  // runs on (nothing here changes the config pushed for a notes Focus line alone).
+  const timerTodayTitle =
+    todayOn && todayView.activeId ? (todayView.ranked?.find((r) => r.task.id === todayView.activeId)?.title ?? null) : null;
+  const guardTaskNow = guardTask(focusText === null ? null : { text: focusText, done: focusDone }, timerTodayTitle);
+  // Start nudge: Today's facts and the remembered answers travel inside the guard config.
+  // The push depends on the serialised payload, never on todayView objects (App re-renders
+  // on every timer frame).
+  const startFacts = todayFacts(
+    todayOn ? todayView.three : null,
+    todayView.current,
+    todayView.activeId,
+    todayView.loadedAt(),
+    todayView.tasksDay ?? "",
+  );
+  const startReady = todayOn && todayView.status?.todoist === true;
+  const startConfig = buildStartConfig(
+    guardPrefs,
+    startReady,
+    startFacts,
+    startMemory,
+    startFreshId,
+    focusTask && !focusTask.done ? focusTask.text : "",
+  );
+  const startKey = JSON.stringify(startConfig);
+  useEffect(() => {
+    if (!guardSupported || !loaded) return;
+    void pushGuardConfig(
+      buildGuardConfig(guardPrefs, guardTaskNow, guardTimer, allowOverrides, alwaysAllow, pausedUntil, startConfig),
+    );
+  }, [guardSupported, loaded, guardPrefs, guardTaskNow?.text, guardTaskNow?.done, guardTimer, allowOverrides, alwaysAllow, pausedUntil, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!guardSupported) return;
+    storeStartMemory(startMemory);
+  }, [guardSupported, startMemory]);
+
+  // Events from the nudge window (via Rust). Handlers read the latest state through a ref,
+  // since the listeners are registered once.
+  const guardEventsRef = useRef({
+    onSwitch: () => {},
+    onAllow: (_: { taskKey: string; app?: string | null; domain?: string | null }) => {},
+    onStartFresh: (_: { id: number }) => {},
+    onStartConfirm: () => {},
+    onStartTimer: (_: { taskId: string | null }) => {},
+    onStartResume: () => {},
+    onStartMemory: (_: unknown) => {},
+    onStartDay: () => {},
+  });
+  guardEventsRef.current = {
+    onSwitch: () => {
+      setSettingsOpen(false);
+      handleTimerReset();
+    },
+    onAllow: (e) => {
+      const next = addOverride(allowOverrides, e.taskKey, { app: e.app, domain: e.domain });
+      if (next === allowOverrides) return;
+      setAllowOverrides(next);
+      void saveAllowOverrides(next);
+    },
+    // Rust wants fresh data before it shows the nudge. The answer is the next config push
+    // (freshId changes), which goes out after the re-render and so carries the reloaded
+    // data. A failed reload still answers: Rust shows the last data it has.
+    onStartFresh: ({ id }) => {
+      void (todayOn ? todayView.refreshIfStale() : Promise.resolve()).finally(() => setStartFreshId(id));
+    },
+    onStartConfirm: () => {
+      if (todayView.three.state === "proposal") todayView.confirmThree();
+    },
+    onStartTimer: ({ taskId }) => {
+      const plan = planStartTimer(timerStatus, taskId ?? null, [...todayView.three.three, ...(todayView.ranked ?? [])]);
+      if (plan.kind === "none") return; // Rust's 5 s timeout brings the window forward
+      if (plan.kind === "plain") {
+        if (plan.reset) timerRef.current?.restart(null, true);
+        else timerRef.current?.start();
+        return;
+      }
+      if (plan.reset) {
+        // A task with 0 minutes restarts at the current duration, as startTodayTask treats 0.
+        const minutes = plan.minutes && plan.minutes > 0 ? plan.minutes : null;
+        if (timerRef.current?.restart(minutes, false)) todayView.setActiveId(plan.id);
+      } else {
+        startTodayTask(plan.minutes, plan.id);
+      }
+    },
+    onStartResume: () => {
+      timerRef.current?.start();
+    },
+    onStartMemory: (m) => setStartMemory(normalizeStartMemory(m)),
+    onStartDay: () => {
+      if (todayOn) void todayView.refreshIfStale();
+    },
+  };
+  useEffect(() => {
+    if (!guardSupported) return;
+    let dead = false;
+    const unlisteners: (() => void)[] = [];
+    import("@tauri-apps/api/event")
+      .then(async ({ listen }) => {
+        const subs = await Promise.all([
+          listen("guard://switch", () => guardEventsRef.current.onSwitch()),
+          listen<{ taskKey: string; app?: string | null; domain?: string | null }>("guard://allow", (ev) =>
+            guardEventsRef.current.onAllow(ev.payload),
+          ),
+          listen<{ id: number }>("guard://start-fresh", (ev) => guardEventsRef.current.onStartFresh(ev.payload)),
+          listen("guard://start-confirm", () => guardEventsRef.current.onStartConfirm()),
+          listen<{ taskId: string | null }>("guard://start-timer", (ev) => guardEventsRef.current.onStartTimer(ev.payload)),
+          listen("guard://start-resume", () => guardEventsRef.current.onStartResume()),
+          listen<StartMemory>("guard://start-memory", (ev) => guardEventsRef.current.onStartMemory(ev.payload)),
+          listen("guard://start-day", () => guardEventsRef.current.onStartDay()),
+        ]);
+        if (dead) subs.forEach((u) => u());
+        else unlisteners.push(...subs);
+      })
+      .catch((err) => console.error("Focusbox: focus guard events unavailable", err));
+    return () => {
+      dead = true;
+      unlisteners.forEach((u) => u());
+    };
+  }, [guardSupported]);
+
   // Calendar block "Now": only while the timer runs on the current Today task.
   const nowUntil =
     guardTimer === "running" && todayView.current && todayView.activeId === todayView.current.task.id
@@ -962,7 +1052,7 @@ export default function App() {
         guardPrefs={guardPrefs}
         onGuardPrefsChange={setGuardPrefs}
         onOpenGuardStats={() => setGuardStatsOpen(true)}
-        guardPreviewTask={focusTask && !focusTask.done ? focusTask.text : ""}
+        guardPreviewTask={guardTaskNow && !guardTaskNow.done ? guardTaskNow.text : ""}
         guardExtras={{
           alwaysAllow,
           onAlwaysAllowChange: setAlwaysAllow,
@@ -974,6 +1064,8 @@ export default function App() {
           pausedUntil,
           onPause: (minutes) => setPausedUntil(pauseUntil(Date.now(), minutes)),
           onResume: () => setPausedUntil(0),
+          startStopped: stoppedToday(startMemory, localDay(Date.now())),
+          onStartResume: () => setStartMemory(resumeStart(startMemory)),
         }}
         sync={sync}
         demo={demo}

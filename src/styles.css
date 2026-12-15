@@ -2342,6 +2342,18 @@ body.col-resizing * {
 .guard-settings__keyrow {
   flex-wrap: nowrap;
 }
+/* Seven weekday buttons share the row equally instead of using the roomy pill padding. */
+.guard-settings__days {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+}
+.guard-settings__days .segmented__opt {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 0;
+  text-align: center;
+}
 .guard-settings__keyrow .account__input {
   flex: 1 1 auto;
   min-width: 0;
