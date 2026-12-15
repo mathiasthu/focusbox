@@ -4001,6 +4001,20 @@ p.nudge__heading {
   margin-top: 1px;
   color: var(--sage);
 }
+.ask__note span {
+  flex: 1;
+}
+.ask__note .ask__note-close {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  margin: -4px -6px -4px 0;
+  color: var(--ink-faint);
+}
+.ask__note .ask__note-close svg {
+  margin: 0;
+  color: inherit;
+}
 .ask__nokey {
   margin: 0;
   font-size: 13.5px;

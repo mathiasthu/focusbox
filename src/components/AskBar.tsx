@@ -16,6 +16,8 @@ import {
 import { remainingEvents, clockLabel } from "../lib/todayCalendar";
 import { MODEL_IDS, type TodayModel } from "../lib/todaySettings";
 
+const NOTE_KEY = "focusbox-ask-note-hidden";
+
 interface Props {
   today: TodayState;
   model: TodayModel;
@@ -40,6 +42,22 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
+  // "AI only suggests…": shown until dismissed once, then never again on this device.
+  const [noteHidden, setNoteHidden] = useState(() => {
+    try {
+      return localStorage.getItem(NOTE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const hideNote = () => {
+    setNoteHidden(true);
+    try {
+      localStorage.setItem(NOTE_KEY, "1");
+    } catch {
+      /* private mode: it just shows again next launch */
+    }
+  };
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -61,10 +79,11 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  // The panel rises from the bar, which would cover the timer's Pause/Reset. Park its bottom
-  // edge just above the timer controls instead and cap its height to the room above them;
-  // the list inside scrolls. Plain CSS can't do this: the controls' position depends on the
-  // window height and on whether the timer runs.
+  // The panel rises straight from the bar (CSS: bottom 8 px above it) and is capped to the
+  // room between the bar and the timer's buttons, so it covers the Up next card but never the
+  // timer or its Start / Pause / Reset; the list inside scrolls. (It used to be parked above
+  // the timer buttons, which left it floating over the dial, far from the bar.) Plain CSS
+  // can't size it: the buttons' position depends on the window height and the timer state.
   useLayoutEffect(() => {
     if (!open) return;
     const root = rootRef.current;
@@ -75,13 +94,15 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
     const fit = () => {
       const controls = column.querySelector<HTMLElement>(".timer__controls");
       if (!controls) return;
-      const bar = root.getBoundingClientRect();
+      // root is the .ask wrapper (padding included) and the panel's containing block.
+      const panelBottom = root.getBoundingClientRect().top - 8;
       const ctl = controls.getBoundingClientRect();
       const floor = column.getBoundingClientRect().top + 72; // clear of the wordmark and gear
-      // bar is the .ask wrapper (padding included), which is also the panel's containing block,
-      // so this puts the panel's bottom edge 8 px above the controls.
-      panel.style.bottom = `calc(100% + ${Math.max(bar.top - ctl.top, 0) + 8}px)`;
-      panel.style.maxHeight = `min(62vh, 560px, ${Math.max(ctl.top - 8 - floor, 160)}px)`;
+      // Room down to the timer's buttons; on a very short window it may reach over them
+      // rather than shrink below a usable 200 px, but never past the wordmark.
+      const room = Math.max(panelBottom - ctl.bottom - 8, 200);
+      const cap = Math.max(panelBottom - floor, 160);
+      panel.style.maxHeight = `min(62vh, 560px, ${Math.min(room, cap)}px)`;
     };
     // The controls can move without anything resizing the column (the Up next card above
     // them changes height, the column scrolls under the sticky bar), so watch every child
@@ -206,12 +227,19 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
                 )}
               </div>
             ))}
-            <div className="ask__note">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z" />
-              </svg>
-              <span>AI only suggests. Nothing changes in Todoist or your calendar until you tap a button.</span>
-            </div>
+            {!noteHidden && (
+              <div className="ask__note">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z" />
+                </svg>
+                <span>AI only suggests. Nothing changes in Todoist or your calendar until you tap a button.</span>
+                <button type="button" className="iconbtn ask__note-close" aria-label="Got it, hide this note" title="Got it" onClick={hideNote}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                    <path d="M6 6l12 12M18 6L6 18" />
+                  </svg>
+                </button>
+              </div>
+            )}
           </div>
           <div className="ask__chips" role="group" aria-label="Quick questions">
             {QUICK_PROMPTS.map((q) => (
