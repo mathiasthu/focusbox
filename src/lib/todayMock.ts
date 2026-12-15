@@ -2,7 +2,7 @@
 // Today view can be checked headless in a browser without Todoist, Claude or Google.
 // Never part of a real build: todayBridge.ts imports this only when MODE === "mock".
 // Sentinel for the dist check: FOCUSBOX_TODAY_MOCK_BUILD
-import type { GoogleState, TodayBridge, TodayStatus } from "./todayBridge";
+import type { GoogleState, TodayBridge, TodayStatus, WritableCalendar } from "./todayBridge";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
 import type { NudgePayload } from "./focusGuard";
@@ -11,6 +11,8 @@ import type { ListTask, TaskPatch } from "./todoistTasks";
 const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
 // ?google=0 (not connected), ?google=reconnect, ?google=unavailable (no client in the build).
 const googleParam = params.get("google");
+// ?canEdit=0: Google is connected read-only (the reconnect message on the card and on a drag).
+const canEditParam = params.get("canEdit") !== "0";
 // ?fail=N: the first N task and event loads fail as "offline", to see the retry.
 let failsLeft = Math.max(0, Number(params.get("fail")) || 0);
 function maybeFail(): void {
@@ -49,16 +51,44 @@ function at(h: number, m = 0): string {
 }
 
 // Built on each call, so a day rollover gets the new day's events (like Google would).
-const events = (): CalEvent[] => [
-  { id: "e1", title: "Plan the day", start: at(8, 30), end: at(9, 0), allDay: false, calendar: 1 },
-  { id: "e2", title: "Deep work", start: at(9, 0), end: at(10, 30), allDay: false, busy: false, calendar: 0 },
-  { id: "e3", title: "Breakfast", start: at(10, 30), end: at(11, 30), allDay: false, busy: false, calendar: 2 },
-  { id: "e4", title: "Focus block", start: at(12, 0), end: at(18, 0), allDay: false, calendar: 0 },
-  { id: "e5", title: "Dentist", start: at(14, 0), end: at(15, 0), allDay: false, calendar: 1 },
-  { id: "e6", title: "Dinner", start: at(18, 0), end: at(19, 0), allDay: false, busy: false, calendar: 2 },
-  { id: "e7", title: "Focus block", start: at(19, 0), end: at(20, 0), allDay: false, calendar: 0 },
-  { id: "e8", title: "Free", start: at(20, 0), end: at(22, 0), allDay: false, busy: false, calendar: 3 },
-];
+const MOCK_CALENDARS: Record<number, { id: string; name: string; canEdit: boolean }> = {
+  0: { id: "primary", name: "Personal", canEdit: true },
+  1: { id: "work@example.com", name: "Work", canEdit: true },
+  2: { id: "family@example.com", name: "Family", canEdit: true },
+  3: { id: "holidays@example.com", name: "Holidays", canEdit: false },
+};
+function ev(e: CalEvent): CalEvent {
+  const c = MOCK_CALENDARS[e.calendar];
+  return { calendarId: c.id, calendarName: c.name, canEdit: c.canEdit, ...e };
+}
+// Created and deleted in memory, so the preview shows the whole flow.
+let created: CalEvent[] = [];
+const deleted = new Set<string>();
+const events = (): CalEvent[] =>
+  [
+    ev({ id: "e1", title: "Plan the day", start: at(8, 30), end: at(9, 0), allDay: false, calendar: 1, location: "Home office", description: "Look at the week and pick three things." }),
+    ev({ id: "e2", title: "Deep work", start: at(9, 0), end: at(10, 30), allDay: false, busy: false, calendar: 0 }),
+    ev({ id: "e3", title: "Breakfast", start: at(10, 30), end: at(11, 30), allDay: false, busy: false, calendar: 2 }),
+    ev({ id: "e4", title: "Focus block", start: at(12, 0), end: at(18, 0), allDay: false, calendar: 0 }),
+    ev({
+      id: "e5_20261215T070000Z",
+      title: "Dentist",
+      start: at(14, 0),
+      end: at(15, 0),
+      allDay: false,
+      calendar: 1,
+      location: "Smile Clinic, 12 Main Street",
+      htmlLink: "https://www.google.com/calendar/event?eid=mock",
+      description:
+        "<p>Bring the <b>insurance card</b>.</p><ul><li>Ask about the crown</li><li>Book the next visit</li></ul>Details: <a href=\"https://example.com\">clinic page</a> &amp; <script>alert(1)</script>",
+    }),
+    ev({ id: "e6", title: "Dinner", start: at(18, 0), end: at(19, 0), allDay: false, busy: false, calendar: 2 }),
+    ev({ id: "e7", title: "Focus block", start: at(19, 0), end: at(20, 0), allDay: false, calendar: 0 }),
+    ev({ id: "e8", title: "Free", start: at(20, 0), end: at(22, 0), allDay: false, busy: false, calendar: 3 }),
+    // A calendar the user can only read: no Delete on its card.
+    ev({ id: "h1", title: "Local holiday", start: at(11, 30), end: at(12, 0), allDay: false, calendar: 3, description: "Offices are closed." }),
+    ...created,
+  ].filter((e) => !deleted.has(`${e.calendarId}\u0000${e.id}`));
 
 // A placeholder account: this repo is public.
 const MOCK_EMAIL = "you@example.com";
@@ -67,6 +97,7 @@ const status: TodayStatus = {
   claude: true,
   google: initialGoogle,
   googleEmail: initialGoogle === "connected" ? MOCK_EMAIL : null,
+  canEdit: initialGoogle === "connected" && canEditParam,
 };
 
 // Tasks tab: in-memory Todoist. Priorities use Todoist's numbers (4 = P1).
@@ -211,12 +242,34 @@ export const mockBridge: TodayBridge = {
     await wait(600);
     status.google = "connected";
     status.googleEmail = MOCK_EMAIL;
+    status.canEdit = true;
     return "ok";
   },
   googleDisconnect: async () => {
     status.google = "disconnected";
     status.googleEmail = null;
+    status.canEdit = false;
   },
+  calendarCreate: async (calendarId, title, start, end) => {
+    await wait(500);
+    if (!status.canEdit) throw "no_edit_scope";
+    if (title.toLowerCase().includes("fail")) throw "forbidden";
+    const id = `new${created.length + 1}`;
+    const cal = Object.values(MOCK_CALENDARS).find((c) => c.id === calendarId) ?? MOCK_CALENDARS[0];
+    const calendar = Number(Object.keys(MOCK_CALENDARS).find((k) => MOCK_CALENDARS[Number(k)] === cal));
+    created = [...created, { id, title, start: new Date(start).toISOString(), end: new Date(end).toISOString(), allDay: false, calendar, calendarId: cal.id, calendarName: cal.name, canEdit: true }];
+    return id;
+  },
+  calendarDelete: async (calendarId, eventId) => {
+    await wait(400);
+    if (!status.canEdit) throw "no_edit_scope";
+    deleted.add(`${calendarId}\u0000${eventId}`);
+  },
+  calendarWritable: async (): Promise<WritableCalendar[]> =>
+    Object.values(MOCK_CALENDARS)
+      .filter((c) => c.canEdit)
+      .map((c) => ({ id: c.id, name: c.name, primary: c.id === "primary" })),
+  calendarOpen: async () => {},
 };
 
 // Canned payloads for the nudge window's start views: /?view=nudge&nudge=pick|start|resume|snooze3

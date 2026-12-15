@@ -40,6 +40,10 @@ const COMMANDS: &[&str] = &[
     "google_connect",
     "google_disconnect",
     "google_events",
+    "calendar_create_event",
+    "calendar_delete_event",
+    "calendar_list_writable",
+    "calendar_open_event",
     "app_relaunch",
 ];
 

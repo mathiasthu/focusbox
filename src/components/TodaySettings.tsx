@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
 import type { TodayModel } from "../lib/todaySettings";
+import CalendarTargetSetting from "./CalendarTargetSetting";
 
 interface Props {
   enabled: boolean;
@@ -182,7 +183,9 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
   const hint =
     state === "reconnect"
       ? "Google signed Focusbox out. Sign in again to see today's events."
-      : "Today's events in the day column. Read-only.";
+      : state === "connected" && !status.canEdit
+        ? "Today's events in the day column. To add or delete events from Focusbox, disconnect and connect again."
+        : "Today's events in the day column. Click one for details, or drag on empty time to add one.";
 
   return (
     <div className="today-settings__row">
@@ -211,6 +214,22 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
       {message && <span className="account__status today-settings__msg">{message}</span>}
     </div>
   );
+}
+
+// "New events go to": only while Google is connected with permission to edit.
+function CalendarTarget() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void getBridge()
+      .then((b) => b.status())
+      .then((st) => alive && setShow(st.google === "connected" && st.canEdit === true))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return show ? <CalendarTargetSetting /> : null;
 }
 
 // Settings → "Today": the switch and the model. It is Off by default (like the habit
@@ -252,7 +271,7 @@ export default function TodaySettings({ enabled, onEnabledChange, model, onModel
           <p className="setting__hint today-settings__order">
             Ranking order: deadline or money at risk, someone waiting, priority, makes money, longest overdue.
           </p>
-          {/* Slot for "New events go to" (calendar picker), added later by the lead. */}
+          <CalendarTarget />
         </>
       )}
     </>

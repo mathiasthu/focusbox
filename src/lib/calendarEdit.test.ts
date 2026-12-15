@@ -1,0 +1,157 @@
+import { afterEach, describe, expect, it } from "vitest";
+import "./testDomShim";
+import {
+  CALENDAR_TARGET_KEY,
+  MIN_DRAG_PX,
+  dragRange,
+  eventActions,
+  eventKey,
+  getCalendarTarget,
+  htmlToText,
+  isHttpUrl,
+  isRepeatingInstance,
+  minutesToMs,
+  minutesToPx,
+  pointerToMinutes,
+  setCalendarTarget,
+  toRfc3339,
+} from "./calendarEdit";
+import { HOUR_PX } from "./todayCalendar";
+
+describe("pointerToMinutes", () => {
+  it("maps the top of the grid to 8 AM and an hour of pixels to an hour", () => {
+    expect(pointerToMinutes(0, 1)).toBe(8 * 60);
+    expect(pointerToMinutes(HOUR_PX, 1)).toBe(9 * 60);
+    expect(pointerToMinutes(HOUR_PX * 14, 1)).toBe(22 * 60);
+  });
+  it("follows the fill scale: a taller grid means fewer minutes per pixel", () => {
+    expect(pointerToMinutes(HOUR_PX * 1.5, 1.5)).toBe(9 * 60);
+    expect(pointerToMinutes(HOUR_PX * 1.5 * 6, 1.5)).toBe(14 * 60);
+  });
+  it("is undone by minutesToPx", () => {
+    expect(minutesToPx(pointerToMinutes(123, 1.3), 1.3)).toBeCloseTo(123);
+  });
+});
+
+describe("dragRange", () => {
+  const px = (min: number, k = 1) => minutesToPx(min, k);
+  it("does nothing for a click or a tiny wobble", () => {
+    expect(dragRange(100, 100, 1)).toBeNull();
+    expect(dragRange(100, 100 + MIN_DRAG_PX - 1, 1)).toBeNull();
+  });
+  it("snaps the start down and the end up to 15 minutes", () => {
+    // 9:07 to 9:52 covers 9:00 to 10:00.
+    expect(dragRange(px(9 * 60 + 7), px(9 * 60 + 52), 1)).toEqual({ start: 9 * 60, end: 10 * 60 });
+    expect(dragRange(px(9 * 60), px(9 * 60 + 30), 1)).toEqual({ start: 9 * 60, end: 9 * 60 + 30 });
+  });
+  it("works dragging upwards", () => {
+    expect(dragRange(px(10 * 60), px(9 * 60), 1)).toEqual({ start: 9 * 60, end: 10 * 60 });
+  });
+  it("is never shorter than 15 minutes", () => {
+    // 5 px at k=1 is under 7 minutes: one 15-minute slot.
+    expect(dragRange(px(9 * 60 + 1), px(9 * 60 + 1) + 5, 1)).toEqual({ start: 9 * 60, end: 9 * 60 + 15 });
+  });
+  it("uses the scale", () => {
+    expect(dragRange(px(13 * 60, 1.4), px(14 * 60, 1.4), 1.4)).toEqual({ start: 13 * 60, end: 14 * 60 });
+  });
+  it("stays inside 8 AM to 10 PM", () => {
+    expect(dragRange(-50, px(8 * 60 + 20), 1)).toEqual({ start: 8 * 60, end: 8 * 60 + 30 });
+    expect(dragRange(px(21 * 60 + 50), px(23 * 60), 1)).toEqual({ start: 21 * 60 + 45, end: 22 * 60 });
+    expect(dragRange(px(22 * 60 + 100), px(22 * 60 + 200), 1)).toEqual({ start: 21 * 60 + 45, end: 22 * 60 });
+  });
+  it("refuses a bad scale", () => {
+    expect(dragRange(0, 100, 0)).toBeNull();
+  });
+});
+
+describe("times for Google", () => {
+  it("builds local clock times", () => {
+    const day = new Date(2026, 11, 15).getTime();
+    const d = new Date(minutesToMs(day, 9 * 60 + 45));
+    expect([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()]).toEqual([2026, 11, 15, 9, 45]);
+  });
+  it("writes RFC 3339 with the local offset", () => {
+    const s = toRfc3339(new Date(2026, 11, 15, 9, 5, 0).getTime());
+    expect(s).toMatch(/^2026-12-15T09:05:00[+-]\d\d:\d\d$/);
+    expect(new Date(s).getTime()).toBe(new Date(2026, 11, 15, 9, 5, 0).getTime());
+  });
+});
+
+describe("htmlToText", () => {
+  it("leaves plain text alone", () => {
+    expect(htmlToText("Bring the card.\nSecond line")).toBe("Bring the card.\nSecond line");
+    expect(htmlToText("")).toBe("");
+  });
+  it("removes tags and keeps line structure", () => {
+    expect(htmlToText("<p>Hello <b>there</b></p><p>Second</p>")).toBe("Hello there\n\nSecond");
+    expect(htmlToText("one<br>two<br/>three")).toBe("one\ntwo\nthree");
+    expect(htmlToText("<ul><li>A</li><li>B</li></ul>")).toBe("- A\n- B");
+  });
+  it("drops links but keeps their text, and never keeps script or style", () => {
+    expect(htmlToText('See <a href="https://x.test/a?b=1">the doc</a>.')).toBe("See the doc.");
+    expect(htmlToText("a<script>alert(1)</script>b<style>p{}</style>c")).toBe("abc");
+    expect(htmlToText('<img src=x onerror="alert(1)">hi')).toBe("hi");
+    expect(htmlToText("<b>unfinished")).toBe("unfinished");
+    expect(htmlToText("text <a href='x")).toBe("text");
+  });
+  it("decodes entities once, as text (an encoded tag stays text, it is never a tag)", () => {
+    expect(htmlToText("Tom &amp; Jerry &lt;3 &quot;hi&quot; &#39;x&#39; &#x41;&nbsp;B")).toBe("Tom & Jerry <3 \"hi\" 'x' A B");
+    expect(htmlToText("&lt;script&gt;alert(1)&lt;/script&gt;")).toBe("<script>alert(1)</script>");
+    expect(htmlToText("&amp;lt;")).toBe("&lt;");
+    expect(htmlToText("&#0; &#xD800; &bogus;")).toBe("&bogus;");
+  });
+  it("tidies blank lines and spaces", () => {
+    expect(htmlToText("<div>a</div>\n\n\n\n<div>   b   </div>")).toBe("a\n\nb");
+  });
+});
+
+describe("links and ids", () => {
+  it("opens only http and https", () => {
+    expect(isHttpUrl("https://x.test/a")).toBe(true);
+    expect(isHttpUrl("http://x.test/a")).toBe(true);
+    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "mailto:a@b.c", "x.test", "", undefined, null]) {
+      expect(isHttpUrl(bad as string)).toBe(false);
+    }
+  });
+  it("tells an occurrence of a repeating event from a single event", () => {
+    expect(isRepeatingInstance("abc123_20261215T023000Z")).toBe(true);
+    expect(isRepeatingInstance("abc123_20261215")).toBe(true);
+    expect(isRepeatingInstance("abc123def")).toBe(false);
+  });
+  it("keeps two calendars' events with the same id apart", () => {
+    expect(eventKey({ id: "x", calendarId: "a" })).not.toBe(eventKey({ id: "x", calendarId: "b" }));
+  });
+});
+
+describe("eventActions", () => {
+  const mine = { id: "e", calendarId: "primary", canEdit: true };
+  it("offers Delete on an editable calendar once Google editing is granted", () => {
+    expect(eventActions(mine, true)).toEqual({ canDelete: true, needsReconnect: false });
+  });
+  it("offers Reconnect, not Delete, until it is granted", () => {
+    expect(eventActions(mine, false)).toEqual({ canDelete: false, needsReconnect: true });
+  });
+  it("never offers either on a calendar the user can only read", () => {
+    expect(eventActions({ id: "h", calendarId: "holidays", canEdit: false }, true)).toEqual({ canDelete: false, needsReconnect: false });
+    expect(eventActions({ id: "h", calendarId: "holidays", canEdit: false }, false)).toEqual({ canDelete: false, needsReconnect: false });
+  });
+  it("needs full details to act on an event", () => {
+    expect(eventActions({ id: "e", canEdit: true }, true).canDelete).toBe(false);
+    expect(eventActions({ id: "e", calendarId: "primary" }, true).canDelete).toBe(false);
+  });
+});
+
+describe("calendar target", () => {
+  afterEach(() => localStorage.removeItem(CALENDAR_TARGET_KEY));
+  it("defaults to the primary calendar", () => {
+    expect(getCalendarTarget()).toBe("primary");
+  });
+  it("stores a pick on this device and drops it again for primary", () => {
+    setCalendarTarget("team@group.calendar.google.com");
+    expect(localStorage.getItem(CALENDAR_TARGET_KEY)).toBe("team@group.calendar.google.com");
+    expect(getCalendarTarget()).toBe("team@group.calendar.google.com");
+    setCalendarTarget("primary");
+    expect(localStorage.getItem(CALENDAR_TARGET_KEY)).toBeNull();
+    expect(getCalendarTarget()).toBe("primary");
+  });
+});

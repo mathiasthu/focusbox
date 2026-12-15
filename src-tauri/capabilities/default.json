@@ -51,6 +51,10 @@
     "allow-google-connect",
     "allow-google-disconnect",
     "allow-google-events",
+    "allow-calendar-create-event",
+    "allow-calendar-delete-event",
+    "allow-calendar-list-writable",
+    "allow-calendar-open-event",
     "allow-app-relaunch"
   ],
   "windows": ["main"]

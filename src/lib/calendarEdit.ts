@@ -1,0 +1,192 @@
+// Day calendar editing: the pure parts. Pointer position to snapped minutes, Google's
+// description HTML to plain text, which events can be deleted, and the device-local choice
+// of the calendar new events go into. The Google calls live in calendar_edit.rs.
+import { DAY_END_HOUR, DAY_START_HOUR, HOUR_PX, type CalEvent } from "./todayCalendar";
+
+/** A drawn block snaps to quarter hours. */
+export const SNAP_MINUTES = 15;
+/** Less pointer travel than this is a plain click, which does nothing. */
+export const MIN_DRAG_PX = 4;
+/** Device-local, never synced: the id of the calendar new events go into. */
+export const CALENDAR_TARGET_KEY = "focusbox-calendar-target";
+export const DEFAULT_CALENDAR = "primary";
+
+const FIRST_MIN = DAY_START_HOUR * 60;
+const LAST_MIN = DAY_END_HOUR * 60;
+
+/**
+ * Minutes after midnight at a pointer height `y` (pixels from the top of the grid). The
+ * grid is drawn `k` times its natural size so the day fills the column, so one hour is
+ * HOUR_PX * k pixels tall.
+ */
+export function pointerToMinutes(y: number, k: number): number {
+  return (y / (HOUR_PX * k)) * 60 + FIRST_MIN;
+}
+
+/** Minutes after midnight to pixels from the top of the grid (the inverse of the above). */
+export function minutesToPx(min: number, k: number): number {
+  return ((min - FIRST_MIN) / 60) * HOUR_PX * k;
+}
+
+export interface MinuteRange {
+  /** Minutes after midnight, on a quarter hour. */
+  start: number;
+  end: number;
+}
+
+/**
+ * The block a drag from `y0` to `y1` draws: dragging up or down both work, the start rounds
+ * down and the end rounds up to a quarter hour (so the block covers what was swept), it is
+ * at least 15 minutes long and stays inside 8 AM to 10 PM. Null for a click that barely moved.
+ */
+export function dragRange(y0: number, y1: number, k: number): MinuteRange | null {
+  if (!(k > 0) || Math.abs(y1 - y0) < MIN_DRAG_PX) return null;
+  const clamp = (m: number) => Math.min(LAST_MIN, Math.max(FIRST_MIN, m));
+  const a = clamp(pointerToMinutes(Math.min(y0, y1), k));
+  const b = clamp(pointerToMinutes(Math.max(y0, y1), k));
+  let start = Math.floor(a / SNAP_MINUTES) * SNAP_MINUTES;
+  let end = Math.ceil(b / SNAP_MINUTES) * SNAP_MINUTES;
+  if (end - start < SNAP_MINUTES) end = start + SNAP_MINUTES;
+  if (end > LAST_MIN) {
+    end = LAST_MIN;
+    start = Math.min(start, LAST_MIN - SNAP_MINUTES);
+  }
+  return { start, end };
+}
+
+/** Epoch ms of `minutes` after local midnight on the day starting at `dayStart`. */
+export function minutesToMs(dayStart: number, minutes: number): number {
+  const d = new Date(dayStart);
+  d.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
+  return d.getTime();
+}
+
+/** "2026-12-15T09:30:00+07:00": local time with its UTC offset, which Google accepts. */
+export function toRfc3339(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number, w = 2) => String(Math.abs(n)).padStart(w, "0");
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? "+" : "-";
+  return (
+    `${p(d.getFullYear(), 4)}-${p(d.getMonth() + 1)}-${p(d.getDate())}` +
+    `T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` +
+    `${sign}${p(Math.floor(Math.abs(off) / 60))}:${p(Math.abs(off) % 60)}`
+  );
+}
+
+/** The system time zone's name ("Asia/Bangkok"). The offset in the time already fixes the instant. */
+export function systemZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+};
+
+function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
+    if (body[0] === "#") {
+      const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      if (!Number.isFinite(code) || code < 32 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return " ";
+      return String.fromCodePoint(code);
+    }
+    return NAMED_ENTITIES[body.toLowerCase()] ?? whole;
+  });
+}
+
+/**
+ * Google event descriptions may hold HTML (links, lists, line breaks). Turn them into plain
+ * text for the card: tags are removed (never kept or injected), block ends and <br> become
+ * line breaks, list items get a dash, entities are decoded, and the result is shown as a
+ * text node only. A description with no tags passes through unchanged.
+ */
+export function htmlToText(html: string): string {
+  if (!html) return "";
+  const text = html
+    .replace(/<\s*(script|style)\b[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+    .replace(/<\s*br\s*\/?\s*>/gi, "\n")
+    .replace(/<\s*li\b[^>]*>/gi, "\n- ")
+    .replace(/<\s*\/\s*(p|div|ul|ol|h[1-6]|tr|table|blockquote)\s*>/gi, "\n")
+    .replace(/<\s*(p|div|h[1-6]|tr|table|blockquote)\b[^>]*>/gi, "\n")
+    // Any other tag, and an unfinished one at the very end.
+    .replace(/<\/?[a-z!][^>]*>?/gi, "");
+  return decodeEntities(text)
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t\f\v ]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** Only http and https links are ever opened. */
+export function isHttpUrl(s: string | undefined | null): s is string {
+  if (!s || s.length > 2000) return false;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/** A repeating event's occurrence has an id ending in its start ("…_20261215T023000Z"). */
+export function isRepeatingInstance(id: string): boolean {
+  return /_\d{8}(T\d{6}Z?)?$/.test(id);
+}
+
+export interface EventActions {
+  /** Delete is offered: the calendar is editable and Google editing is granted. */
+  canDelete: boolean;
+  /** The calendar is editable but Google editing isn't granted yet: offer Reconnect. */
+  needsReconnect: boolean;
+}
+
+/**
+ * What the card offers for an event. `accountCanEdit` is Google's grant (status.canEdit);
+ * `canEdit` on the event is its calendar's access role (owner or writer), so a holiday or
+ * other subscribed calendar never offers Delete, and never a pointless Reconnect either.
+ */
+export function eventActions(e: Pick<CalEvent, "id" | "calendarId" | "canEdit">, accountCanEdit: boolean): EventActions {
+  const editableCalendar = e.canEdit === true && !!e.calendarId && !!e.id;
+  return { canDelete: editableCalendar && accountCanEdit, needsReconnect: editableCalendar && !accountCanEdit };
+}
+
+/** The stable identity of an event: the same id can appear in two calendars. */
+export function eventKey(e: Pick<CalEvent, "id" | "calendarId">): string {
+  return `${e.calendarId ?? ""}\u0000${e.id}`;
+}
+
+export function getCalendarTarget(): string {
+  try {
+    const v = localStorage.getItem(CALENDAR_TARGET_KEY);
+    return v && v.length <= 256 ? v : DEFAULT_CALENDAR;
+  } catch {
+    return DEFAULT_CALENDAR;
+  }
+}
+
+export function setCalendarTarget(id: string): void {
+  try {
+    if (!id || id === DEFAULT_CALENDAR) localStorage.removeItem(CALENDAR_TARGET_KEY);
+    else localStorage.setItem(CALENDAR_TARGET_KEY, id);
+  } catch {
+    /* storage unavailable: the default stays */
+  }
+}

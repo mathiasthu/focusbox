@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-calendar-delete-event"
+description = "Enables the calendar_delete_event command without any pre-configured scope."
+commands.allow = ["calendar_delete_event"]
+
+[[permission]]
+identifier = "deny-calendar-delete-event"
+description = "Denies the calendar_delete_event command without any pre-configured scope."
+commands.deny = ["calendar_delete_event"]
