@@ -317,7 +317,7 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
         )}
         {!running && !finished && (
           <button className="btn btn--primary" onClick={start} disabled={remainingMs <= 0}>
-            {startLabel}
+            {status === "paused" ? "Resume" : startLabel}
           </button>
         )}
         {running && (
