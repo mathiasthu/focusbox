@@ -723,8 +723,8 @@ export type AutomationStatus = "granted" | "denied" | "needs_consent" | "not_run
 export interface AutomationTarget {
   bundleId: string;
   name: string;
-  /** "browser": the focus guard reads its open tab. "spotify": the mini-player. */
-  purpose: "browser" | "spotify";
+  /** "browser": the focus guard reads its open tab. */
+  purpose: "browser";
   status: AutomationStatus;
 }
 

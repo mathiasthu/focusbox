@@ -1,7 +1,6 @@
 mod appstore;
 mod focusguard;
 mod relaunch;
-mod spotify;
 mod toast;
 mod today;
 mod todoist;
@@ -11,8 +10,6 @@ mod todoist;
 macro_rules! app_commands {
     () => {
         tauri::generate_handler![
-            crate::spotify::spotify_control,
-            crate::spotify::spotify_state,
             crate::appstore::app_store_read,
             crate::appstore::app_store_write,
             crate::focusguard::guard_supported,
@@ -213,10 +210,9 @@ mod acl_tests {
 
         // Main: its commands go through. Only commands with required arguments are called
         // with an empty body, so they stop at argument parsing (an error that is not an ACL
-        // denial) and nothing touches the real store, Keychain or Spotify.
+        // denial) and nothing touches the real store or Keychain.
         assert!(call(&main, "guard_supported").is_ok());
         for cmd in [
-            "spotify_control",
             "app_store_write",
             "guard_set_config",
             "guard_log_newtask",
@@ -250,7 +246,6 @@ mod acl_tests {
             "todoist_set_token",
             "todoist_clear_token",
             "park",
-            "spotify_state",
             "guard_supported",
             "guard_log_newtask",
             "guard_preview_nudge",
@@ -292,8 +287,6 @@ mod acl_tests {
             "todoist_set_token",
             "todoist_clear_token",
             "park",
-            "spotify_state",
-            "spotify_control",
             "guard_running_apps",
             "guard_in_meeting",
             "guard_automation_status",

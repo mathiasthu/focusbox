@@ -22,8 +22,6 @@
     "core:window:allow-show",
     "core:window:allow-unminimize",
     "core:window:allow-set-focus",
-    "allow-spotify-control",
-    "allow-spotify-state",
     "allow-app-store-read",
     "allow-app-store-write",
     "allow-guard-supported",

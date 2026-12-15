@@ -40,7 +40,6 @@ import Notes, { LINE_DRAG_MIME } from "./components/Notes";
 import ColumnDividers, { useColumnLayout } from "./components/ColumnDividers";
 import FocusCard from "./components/FocusCard";
 import Settings from "./components/Settings";
-import SpotifyPlayer from "./components/SpotifyPlayer";
 import UpdateBanner from "./components/UpdateBanner";
 import NewTaskGuard from "./components/NewTaskGuard";
 import GuardStats from "./components/GuardStats";
@@ -64,7 +63,7 @@ import {
   storeAccent,
   type AccentId,
 } from "./lib/accent";
-import { getPlayerVisible, storePlayerVisible, isSpotifyAvailable } from "./lib/spotify";
+import { getPlayerVisible, storePlayerVisible } from "./lib/spotify";
 import { getShowTasks, storeShowTasks } from "./lib/tasksVisibility";
 import { getHabitsEnabled, storeHabitsEnabled } from "./lib/habitsVisibility";
 import { flushHabits, loadHabits, saveHabits } from "./lib/habitsStore";
@@ -314,7 +313,8 @@ export default function App() {
     storeAccent(accent);
   }, [accent]);
 
-  // Persist the Spotify-player visibility preference.
+  // The Spotify player is gone (0.2.44). Its synced setting is still carried, unchanged,
+  // so a device on an older version keeps its own choice.
   useEffect(() => {
     storePlayerVisible(playerVisible);
   }, [playerVisible]);
@@ -630,10 +630,6 @@ export default function App() {
   }
   function changeAccent(id: AccentId) {
     setAccent(id);
-    sync.notifySettingsChanged(Date.now());
-  }
-  function changePlayerVisible(visible: boolean) {
-    setPlayerVisible(visible);
     sync.notifySettingsChanged(Date.now());
   }
   // Saved from here, not from an effect on `habits`: an effect would also write the
@@ -959,14 +955,6 @@ export default function App() {
             pendingIds={habitDelete.pendingIds}
           />
         )}
-        {todayOn && (
-          <UpNextCard
-            today={todayView}
-            timerRunning={guardTimer === "running"}
-            onStart={startTodayTask}
-            onOpenSettings={() => setSettingsOpen(true)}
-          />
-        )}
         <Timer
           onTimeUpReset={handleTimeUpReset}
           onReset={handleTimerReset}
@@ -1000,7 +988,14 @@ export default function App() {
         )}
         {/* With the Today view on, Todoist is the task source, so Focusbox's own list hides. */}
         {showTasks && !todayOn && <TaskList tasks={visibleTasks(tasks)} onChange={updateTasks} />}
-        {isSpotifyAvailable && playerVisible && <SpotifyPlayer />}
+        {todayOn && (
+          <UpNextCard
+            today={todayView}
+            timerRunning={guardTimer === "running"}
+            onStart={startTodayTask}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        )}
         {todayOn && (
           <AskBar
             today={todayView}
@@ -1031,8 +1026,6 @@ export default function App() {
         onThemeChange={changeTheme}
         accent={accent}
         onAccentChange={changeAccent}
-        playerVisible={playerVisible}
-        onPlayerVisibleChange={changePlayerVisible}
         showTasks={showTasks}
         todayOn={todayOn}
         onShowTasksChange={changeShowTasks}

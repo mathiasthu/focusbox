@@ -2,7 +2,6 @@ import { useEffect, type CSSProperties } from "react";
 import type { ThemeMode } from "../lib/theme";
 import { ACCENTS, type AccentId } from "../lib/accent";
 import { SUPPORT_URL, SUPPORT_EMAIL, APP_VERSION } from "../lib/config";
-import { isSpotifyAvailable } from "../lib/spotify";
 import { isTrayAvailable } from "../lib/tray";
 import { isAutostartAvailable } from "../lib/autostart";
 import { playChime, SOUNDS, type SoundId } from "../lib/chime";
@@ -62,8 +61,6 @@ interface Props {
   onThemeChange: (mode: ThemeMode) => void;
   accent: AccentId;
   onAccentChange: (id: AccentId) => void;
-  playerVisible: boolean;
-  onPlayerVisibleChange: (visible: boolean) => void;
   showTasks: boolean;
   /** Today view is on: the local Tasks list is hidden whatever this switch says. */
   todayOn: boolean;
@@ -102,8 +99,6 @@ export default function Settings({
   onThemeChange,
   accent,
   onAccentChange,
-  playerVisible,
-  onPlayerVisibleChange,
   showTasks,
   todayOn,
   onShowTasksChange,
@@ -234,30 +229,6 @@ export default function Settings({
                 className={`segmented__opt${!habitsEnabled ? " segmented__opt--active" : ""}`}
                 aria-pressed={!habitsEnabled}
                 onClick={() => onHabitsEnabledChange(false)}
-              >
-                Off
-              </button>
-            </div>
-          </div>
-        )}
-
-        {isSpotifyAvailable && (
-          <div className="setting">
-            <span className="setting__label">Spotify player</span>
-            <div className="segmented" role="group" aria-label="Spotify player">
-              <button
-                type="button"
-                className={`segmented__opt${playerVisible ? " segmented__opt--active" : ""}`}
-                aria-pressed={playerVisible}
-                onClick={() => onPlayerVisibleChange(true)}
-              >
-                On
-              </button>
-              <button
-                type="button"
-                className={`segmented__opt${!playerVisible ? " segmented__opt--active" : ""}`}
-                aria-pressed={!playerVisible}
-                onClick={() => onPlayerVisibleChange(false)}
               >
                 Off
               </button>

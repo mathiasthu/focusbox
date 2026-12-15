@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { TodayState } from "../hooks/useToday";
 import {
   DAY_PX,
@@ -87,6 +87,35 @@ export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNex
 
 // Shortest "Now" block in pixels, so its label keeps a line of room.
 const NOW_BLOCK_MIN_PX = 24;
+// Space kept under the grid (the calendar's bottom padding).
+const GRID_BOTTOM_PX = 28;
+
+/**
+ * How much to stretch the 8 AM to 10 PM grid so it fills the column: the visible height of
+ * the column (not the content, which the grid itself makes taller) below the grid's top,
+ * over the grid's natural height. Never below 1, so a short window scrolls as before.
+ */
+function useFillScale(gridRef: React.RefObject<HTMLDivElement | null>, active: boolean): number {
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    const col = grid?.closest(".today-col");
+    const viewport = col?.parentElement;
+    if (!active || !grid || !col || !viewport) return;
+    const measure = () => {
+      const top = grid.getBoundingClientRect().top - col.getBoundingClientRect().top;
+      const room = viewport.clientHeight - top - GRID_BOTTOM_PX;
+      const next = Math.max(1, room / DAY_PX);
+      setScale((prev) => (Math.abs(prev - next) < 0.005 ? prev : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(viewport);
+    ro.observe(col);
+    return () => ro.disconnect();
+  }, [gridRef, active]);
+  return scale;
+}
 
 function DayCalendar({
   today,
@@ -102,8 +131,11 @@ function DayCalendar({
   connecting: boolean;
 }) {
   const nowRef = useRef<HTMLDivElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
   const scrolled = useRef(false);
   const connected = today.status?.google === "connected";
+  // Every pixel value below is drawn times k (the layout functions work in the 44 px hour).
+  const k = useFillScale(gridRef, connected);
 
   // Bring the now line into view once, when the calendar first shows.
   useEffect(() => {
@@ -191,35 +223,35 @@ function DayCalendar({
           </button>
         </p>
       )}
-      <div className="today-cal__grid" style={{ height: DAY_PX }}>
+      <div ref={gridRef} className="today-cal__grid" style={{ height: DAY_PX * k }}>
         {hourLabels().map((h) => (
-          <div key={h.label} className="today-cal__hour" style={{ top: h.top }} aria-hidden="true">
+          <div key={h.label} className="today-cal__hour" style={{ top: h.top * k }} aria-hidden="true">
             {/* The now label sits in the same gutter: drop an hour label it would cover. */}
-            {(now === null || Math.abs(now - h.top) > 14) && <span className="today-cal__hour-label">{h.label}</span>}
+            {(now === null || Math.abs(now - h.top) * k > 14) && <span className="today-cal__hour-label">{h.label}</span>}
           </div>
         ))}
         <ul className="today-cal__events" aria-label="Today's events">
           {placed.map((p) => (
             <li
               key={p.id + p.top}
-              className={`today-cal__event today-tint-${p.tint}${p.height < 30 ? " today-cal__event--short" : ""}`}
+              className={`today-cal__event today-tint-${p.tint}${p.height * k < 30 ? " today-cal__event--short" : ""}`}
               style={{
-                top: p.top,
-                height: p.height - 2,
+                top: p.top * k,
+                height: p.height * k - 2,
                 left: `calc(${(p.col / p.cols) * 100}% + 4px)`,
                 width: `calc(${100 / p.cols}% - 8px)`,
               }}
               title={`${p.title} · ${p.time}`}
             >
               <span className="today-cal__event-title">{p.title}</span>
-              {p.height >= 40 && <span className="today-cal__event-time">{p.time}</span>}
+              {p.height * k >= 40 && <span className="today-cal__event-time">{p.time}</span>}
             </li>
           ))}
         </ul>
         {block && upNext && (
           <div
             className={`today-cal__upnext${block.tight ? " today-cal__upnext--tight" : ""}`}
-            style={{ top: block.top, [block.tight ? "height" : "minHeight"]: block.height - 2 }}
+            style={{ top: block.top * k, [block.tight ? "height" : "minHeight"]: block.height * k - 2 }}
             title={
               running !== null
                 ? `On the timer until ${timeLabel(running)} · ${upNext.title}`
@@ -231,7 +263,7 @@ function DayCalendar({
           </div>
         )}
         {now !== null && (
-          <div ref={nowRef} className="today-cal__now" style={{ top: now }}>
+          <div ref={nowRef} className="today-cal__now" style={{ top: now * k }}>
             <span className="today-cal__now-label">{timeLabel(today.now)}</span>
           </div>
         )}

@@ -8,8 +8,6 @@
 // Adding a command: list it here AND in `generate_handler!` in lib.rs AND grant it in a
 // capability, or calls to it fail at runtime with "not allowed by ACL".
 const COMMANDS: &[&str] = &[
-    "spotify_control",
-    "spotify_state",
     "app_store_read",
     "app_store_write",
     "guard_supported",

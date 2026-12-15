@@ -550,7 +550,7 @@ describe("aggregateStats", () => {
 });
 
 describe("automation permissions", () => {
-  const t = (name: string, purpose: "browser" | "spotify", status: AutomationStatus): AutomationTarget => ({
+  const t = (name: string, purpose: "browser", status: AutomationStatus): AutomationTarget => ({
     bundleId: name,
     name,
     purpose,
@@ -565,8 +565,8 @@ describe("automation permissions", () => {
     expect(automationMissing("unknown")).toBe(false);
   });
 
-  it("blockedBrowser ignores Spotify and allowed browsers", () => {
-    expect(blockedBrowser([t("Spotify", "spotify", "denied"), t("Safari", "browser", "granted")])).toBeNull();
+  it("blockedBrowser ignores allowed browsers", () => {
+    expect(blockedBrowser([t("Safari", "browser", "granted")])).toBeNull();
     const chrome = t("Google Chrome", "browser", "denied");
     expect(blockedBrowser([t("Safari", "browser", "not_running"), chrome])).toBe(chrome);
   });

@@ -59,7 +59,6 @@ async function fix(t: AutomationTarget, refresh: (askFor?: string) => Promise<Au
 
 const PURPOSE: Record<AutomationTarget["purpose"], string> = {
   browser: "Focus guard reads the open tab",
-  spotify: "Mini-player controls playback",
 };
 
 const LABEL: Record<AutomationTarget["status"], string> = {

@@ -2989,7 +2989,6 @@ pub const AUTOMATION_TARGETS: &[(&str, &str, &str)] = &[
     ("com.google.Chrome", "Google Chrome", "browser"),
     ("company.thebrowser.Browser", "Arc", "browser"),
     ("com.apple.Safari", "Safari", "browser"),
-    ("com.spotify.client", "Spotify", "spotify"),
 ];
 
 /// Privacy & Security → Automation for one target app, as macOS reports it.
@@ -3024,7 +3023,7 @@ impl AutomationStatus {
 pub struct AutomationTarget {
     pub bundle_id: String,
     pub name: String,
-    /// "browser" (focus guard tab reading) or "spotify" (mini-player).
+    /// "browser": the focus guard reads its open tab.
     pub purpose: String,
     pub status: AutomationStatus,
 }

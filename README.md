@@ -40,7 +40,7 @@ I built it after [Rize started doing too much](https://focusbox.net/focusbox-vs-
   lists, and checklists. Toolbar or Markdown shortcuts (`# `, `- `, `1. `, `[ ] `).
 
 Plus the quiet extras: light & dark themes, a handful of accent colors, a
-macOS menubar countdown, an optional Spotify mini-player (macOS), and instant
+macOS menubar countdown, instant
 local autosave.
 
 ## Download
