@@ -11,18 +11,22 @@ import {
   labelSlotMinutes,
   timeLabel,
 } from "../lib/todayCalendar";
-import type { LeftTab } from "../lib/todaySettings";
+import { effectiveLeftTab, leftTabs, type LeftTab } from "../lib/todaySettings";
 import { GOOGLE_UNAVAILABLE } from "../lib/todayBridge";
 import type { RankedTask } from "../lib/todayRank";
 
 interface Props {
   today: TodayState;
-  /** The habit tracker is on too: show the Today | Habits switch. */
+  /** The habit tracker is on too: it gets a tab. */
   habitsOn: boolean;
+  /** Todoist is connected: the Tasks tab. */
+  tasksOn: boolean;
   tab: LeftTab;
   onTab: (t: LeftTab) => void;
   /** The current habits column, unchanged. */
   habits: ReactNode;
+  /** The Tasks tab's content. */
+  tasks: ReactNode;
   upNext: RankedTask | null;
   /** Epoch ms the running timer ends, when it runs on the current task. */
   nowUntil: number | null;
@@ -33,14 +37,17 @@ interface Props {
 // Left column of the Today view (wide windows only, like the habits column it shares a
 // slot with): a day calendar from 8 AM to 10 PM with today's Google Calendar events, the
 // "now" line and the Up next task as a clay block. Nothing here writes to the calendar.
-export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNext, nowUntil, onConnectCalendar, connecting }: Props) {
-  const showToday = !habitsOn || tab === "today";
+export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, onTab, habits, tasks, upNext, nowUntil, onConnectCalendar, connecting }: Props) {
+  const tabs = leftTabs(tasksOn, habitsOn);
+  const tab = effectiveLeftTab(storedTab, tabs);
+  const multi = tabs.length > 1;
+  const labels: Record<LeftTab, string> = { today: "Today", tasks: "Tasks", habits: "Habits" };
   return (
     <div className="today-col">
       <div className="today-col__head">
-        {habitsOn ? (
+        {multi ? (
           <div className="today-tabs" role="tablist" aria-label="Left column">
-            {(["today", "habits"] as const).map((t) => (
+            {tabs.map((t, i) => (
               <button
                 key={t}
                 type="button"
@@ -53,14 +60,15 @@ export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNex
                 onKeyDown={(e) => {
                   if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
                     e.preventDefault();
-                    const next = t === "today" ? "habits" : "today";
+                    const step = e.key === "ArrowRight" ? 1 : -1;
+                    const next = tabs[(i + step + tabs.length) % tabs.length];
                     onTab(next);
                     document.getElementById(`today-tab-${next}`)?.focus();
                   }
                 }}
                 tabIndex={tab === t ? 0 : -1}
               >
-                {t === "today" ? "Today" : "Habits"}
+                {labels[t]}
               </button>
             ))}
           </div>
@@ -72,11 +80,13 @@ export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNex
       <div
         id="today-col-panel"
         className="today-col__body"
-        role={habitsOn ? "tabpanel" : undefined}
-        aria-labelledby={habitsOn ? `today-tab-${tab}` : undefined}
+        role={multi ? "tabpanel" : undefined}
+        aria-labelledby={multi ? `today-tab-${tab}` : undefined}
       >
-        {showToday ? (
+        {tab === "today" ? (
           <DayCalendar today={today} upNext={upNext} nowUntil={nowUntil} onConnect={onConnectCalendar} connecting={connecting} />
+        ) : tab === "tasks" ? (
+          tasks
         ) : (
           habits
         )}

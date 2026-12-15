@@ -4,6 +4,7 @@ mod relaunch;
 mod toast;
 mod today;
 mod todoist;
+mod todoist_tasks;
 
 /// Every app command, in one place so the ACL test below exercises the same list `run()`
 /// registers. Each one must also be listed in build.rs and granted in capabilities/*.json.
@@ -32,6 +33,10 @@ macro_rules! app_commands {
             crate::today::today_tasks,
             crate::today::today_close_task,
             crate::today::today_add_subtasks,
+            crate::todoist_tasks::todoist_tasks_list,
+            crate::todoist_tasks::todoist_task_quick_add,
+            crate::todoist_tasks::todoist_task_update,
+            crate::todoist_tasks::todoist_task_delete,
             crate::today::claude_set_key,
             crate::today::claude_clear_key,
             crate::today::claude_complete,
@@ -222,6 +227,9 @@ mod acl_tests {
             "park",
             "today_close_task",
             "today_add_subtasks",
+            "todoist_task_quick_add",
+            "todoist_task_update",
+            "todoist_task_delete",
             "claude_set_key",
             "claude_complete",
             "google_events",
@@ -257,6 +265,10 @@ mod acl_tests {
             "today_tasks",
             "today_close_task",
             "today_add_subtasks",
+            "todoist_tasks_list",
+            "todoist_task_quick_add",
+            "todoist_task_update",
+            "todoist_task_delete",
             "claude_set_key",
             "claude_clear_key",
             "claude_complete",
@@ -295,6 +307,10 @@ mod acl_tests {
             "today_tasks",
             "today_close_task",
             "today_add_subtasks",
+            "todoist_tasks_list",
+            "todoist_task_quick_add",
+            "todoist_task_update",
+            "todoist_task_delete",
             "claude_set_key",
             "claude_clear_key",
             "claude_complete",
