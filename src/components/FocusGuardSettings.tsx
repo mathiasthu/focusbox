@@ -18,14 +18,9 @@ import {
   type AllowedApp,
   type AllowOverrides,
   type AlwaysAllow,
-  getNudgeOpacity,
   GRACE_OPTIONS,
   IDLE_OPTIONS,
-  NUDGE_OPACITY_MAX,
-  NUDGE_OPACITY_MIN,
-  NUDGE_OPACITY_STEP,
   previewNudge,
-  storeNudgeOpacity,
   todoistStatus,
   type GuardPrefs,
   type TodoistStatus,
@@ -281,16 +276,14 @@ function TodoistKeyHint({ onOpenConnections }: { onOpenConnections: () => void }
   );
 }
 
-/** "Nudge opacity", "Blur behind nudge" and "Preview nudge". Shown whether or not the
- * guard is on, so the look can be tuned first. */
-function NudgeLook({ prefs, onChange, previewTask }: Pick<Props, "prefs" | "onChange" | "previewTask">) {
-  const [opacity, setOpacity] = useState(getNudgeOpacity);
+/** "Preview nudge". Shown whether or not the guard is on, so it can be seen first. */
+function NudgeLook({ previewTask }: Pick<Props, "previewTask">) {
   const [note, setNote] = useState<string | null>(null);
 
   async function preview() {
     setNote(null);
     try {
-      const r = await previewNudge(previewTask, prefs.blur);
+      const r = await previewNudge(previewTask, false);
       if (r === "real_nudge_open") setNote("A real reminder is open right now.");
     } catch (err) {
       setNote(`Couldn't open the preview: ${String(err)}`);
@@ -300,31 +293,7 @@ function NudgeLook({ prefs, onChange, previewTask }: Pick<Props, "prefs" | "onCh
   return (
     <>
       <div className="setting__row">
-        <span className="guard-settings__label">Nudge opacity</span>
-        <div className="guard-settings__range">
-          <input
-            type="range"
-            min={NUDGE_OPACITY_MIN}
-            max={NUDGE_OPACITY_MAX}
-            step={NUDGE_OPACITY_STEP}
-            value={opacity}
-            aria-label="Nudge opacity"
-            aria-valuetext={`${opacity}%`}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setOpacity(v);
-              storeNudgeOpacity(v);
-            }}
-          />
-          <span className="guard-settings__value">{opacity}%</span>
-        </div>
-      </div>
-      <div className="setting__row">
-        <span className="guard-settings__label">Blur behind nudge</span>
-        <OnOff label="Blur behind nudge" value={prefs.blur} onChange={(v) => onChange({ ...prefs, blur: v })} />
-      </div>
-      <div className="setting__row">
-        <span className="setting__hint">Lower opacity shows more of your screen behind the reminder.</span>
+        <span className="setting__hint">See how the reminder looks.</span>
         <button type="button" className="account__btn" onClick={() => void preview()}>
           Preview nudge
         </button>
@@ -471,7 +440,7 @@ export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previ
       <AlwaysAllowed extras={extras} />
       {previewTask.trim() && <TaskAllowed task={previewTask} extras={extras} />}
 
-      <NudgeLook prefs={prefs} onChange={onChange} previewTask={previewTask} />
+      <NudgeLook previewTask={previewTask} />
 
       <TodoistKeyHint onOpenConnections={onOpenConnections} />
 

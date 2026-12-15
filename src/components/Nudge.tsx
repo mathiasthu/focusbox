@@ -8,11 +8,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  applyNudgeOpacity,
-  getNudgeOpacity,
   isValidReason,
   MIN_REASON_CHARS,
-  NUDGE_OPACITY_KEY,
   parkResultMessage,
   type NudgePayload,
 } from "../lib/focusGuard";
@@ -39,30 +36,6 @@ export default function Nudge() {
   // Same theme as the main window: main.tsx already applied the stored mode before the
   // first paint. Keep following it while the nudge is up: macOS switching light/dark
   // (for "system"), or the setting changing in the main window (same-origin storage).
-  // The tint strength (Settings → "Nudge opacity"). Re-read on `storage` events so the
-  // slider moves a preview live, plus a 1s re-read as a backstop in case storage events
-  // don't cross between this window and the main one.
-  useEffect(() => {
-    const root = document.documentElement;
-    let last = -1;
-    const sync = () => {
-      const p = getNudgeOpacity();
-      if (p !== last) {
-        last = p;
-        applyNudgeOpacity(root, p);
-      }
-    };
-    sync();
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === null || e.key === NUDGE_OPACITY_KEY) sync();
-    };
-    window.addEventListener("storage", onStorage);
-    const timer = window.setInterval(sync, 1000);
-    return () => {
-      window.removeEventListener("storage", onStorage);
-      window.clearInterval(timer);
-    };
-  }, []);
 
   useEffect(() => {
     const sync = () => applyTheme(getStoredMode());
