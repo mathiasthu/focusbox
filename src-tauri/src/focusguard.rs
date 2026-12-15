@@ -62,7 +62,7 @@ const SLEPT_AFTER_MS: u64 = 15_000;
 
 /// Time at the Mac with no timer running before the start nudge asks to appear. Fixed.
 pub const START_AFTER_MS: u64 = 10 * 60_000;
-/// "10 more minutes" on the start nudge.
+/// "Remind me in 10 minutes" on the start nudge.
 pub const START_SNOOZE_MS: u64 = 10 * 60_000;
 /// Snoozes in a row that need no typed reason; the next one does.
 pub const FREE_SNOOZES: u32 = 2;
@@ -230,7 +230,7 @@ impl Default for GuardConfig {
 pub struct StartMemory {
     /// "Stop for today": the local day it was pressed ("YYYY-MM-DD"), "" when none.
     pub stopped_day: String,
-    /// "10 more minutes": epoch ms until which the nudge stays quiet, 0 = none.
+    /// "Remind me in 10 minutes": epoch ms until which the nudge stays quiet, 0 = none.
     pub snoozed_until: u64,
     pub snoozes_in_row: u32,
     /// The local day `snoozes_in_row` belongs to; a different day counts it as 0.
@@ -378,7 +378,7 @@ pub fn effective_snoozes(m: &StartMemory, day: &str) -> u32 {
     }
 }
 
-/// The memory after "10 more minutes" pressed at `now_epoch_ms` on local `day`.
+/// The memory after "Remind me in 10 minutes" pressed at `now_epoch_ms` on local `day`.
 pub fn snoozed(m: &StartMemory, now_epoch_ms: u64, day: &str) -> StartMemory {
     StartMemory {
         snoozed_until: now_epoch_ms.saturating_add(START_SNOOZE_MS),
@@ -679,7 +679,7 @@ pub struct Machine {
     last_wall_ms: Option<u64>,
     /// The app in front when the ten minutes ran out, while the fresh Today data is awaited.
     ask: Option<FrontApp>,
-    /// The previous step was inside a "10 more minutes" snooze (wall clock before
+    /// The previous step was inside a "Remind me in 10 minutes" snooze (wall clock before
     /// `snoozed_until`). Lets `step_at` tell a snooze running out from any other way into Start.
     was_snoozed: bool,
     /// Start was entered because a snooze ran out: the ten minutes count as already served,
@@ -1839,7 +1839,7 @@ pub struct NudgePayload {
     pub rows: Vec<String>,
     /// The first step of the task shown, when it has one.
     pub first_step: Option<String>,
-    /// "10 more minutes" needs a typed reason (the third in a row).
+    /// "Remind me in 10 minutes" needs a typed reason (the third in a row).
     pub snooze_reason_required: bool,
 }
 

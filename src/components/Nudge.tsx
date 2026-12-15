@@ -256,7 +256,7 @@ export default function Nudge() {
     const links = (
       <div className="nudge__links">
         <button className="nudge__link" disabled={busy} onClick={() => (state.snoozeReasonRequired ? setMode("snooze") : void resolve("snooze"))}>
-          10 more minutes
+          Remind me in 10 minutes
         </button>
         <span aria-hidden="true">·</span>
         <button className="nudge__link" disabled={busy} onClick={() => setMode("stop")}>
@@ -315,7 +315,7 @@ export default function Nudge() {
             </ol>
           )}
 
-          {mode === "snooze" && reasonMode("Why wait?", "10 more minutes", "snooze")}
+          {mode === "snooze" && reasonMode("Why wait?", "Remind me in 10 minutes", "snooze")}
           {mode === "stop" && reasonMode("Why stop for today?", "Stop for today", "stop")}
           {(mode === "main" || mode === "park" || mode === "switch") && (
             <>
