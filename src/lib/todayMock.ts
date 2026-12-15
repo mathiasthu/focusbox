@@ -50,11 +50,11 @@ function at(h: number, m = 0): string {
 // Built on each call, so a day rollover gets the new day's events (like Google would).
 const events = (): CalEvent[] => [
   { id: "e1", title: "Plan the day", start: at(8, 30), end: at(9, 0), allDay: false, calendar: 1 },
-  { id: "e2", title: "Deep work", start: at(9, 0), end: at(10, 30), allDay: false, calendar: 0 },
-  { id: "e3", title: "Breakfast", start: at(10, 30), end: at(11, 30), allDay: false, calendar: 2 },
+  { id: "e2", title: "Deep work", start: at(9, 0), end: at(10, 30), allDay: false, busy: false, calendar: 0 },
+  { id: "e3", title: "Breakfast", start: at(10, 30), end: at(11, 30), allDay: false, busy: false, calendar: 2 },
   { id: "e4", title: "Focus block", start: at(12, 0), end: at(18, 0), allDay: false, calendar: 0 },
   { id: "e5", title: "Dentist", start: at(14, 0), end: at(15, 0), allDay: false, calendar: 1 },
-  { id: "e6", title: "Dinner", start: at(18, 0), end: at(19, 0), allDay: false, calendar: 2 },
+  { id: "e6", title: "Dinner", start: at(18, 0), end: at(19, 0), allDay: false, busy: false, calendar: 2 },
   { id: "e7", title: "Focus block", start: at(19, 0), end: at(20, 0), allDay: false, calendar: 0 },
   { id: "e8", title: "Free", start: at(20, 0), end: at(22, 0), allDay: false, busy: false, calendar: 3 },
 ];

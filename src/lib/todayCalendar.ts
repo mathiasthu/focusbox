@@ -21,6 +21,8 @@ export interface CalEvent {
   allDay: boolean;
   /** False for an event shown as "Free" in Google: Up next may go over it. Default busy. */
   busy?: boolean;
+  /** True for Google's own "Focus time" events. */
+  focusTime?: boolean;
   /** Index of its calendar: picks one of the tints. */
   calendar: number;
 }
@@ -188,11 +190,46 @@ export function labelSlotMinutes(title: string): number {
   return Math.max(MIN_SLOT_MINUTES, Math.ceil(((px / HOUR_PX) * 60) / 5) * 5);
 }
 
+// Titles that mean "time set aside for my own tasks". Free/busy can't tell: people mark
+// their blocks (and their meals) either way. "Work" alone is too common ("Work permit"), so
+// it only counts as the whole title or next to block, session, time or hours.
+const WORK_TITLE = /\bfocus\b|\bdeep work\b|\bhardest task\b|^\s*work\s*$|\bwork (block|session|time|hour)s?\b/i;
+
+/** Time set aside for tasks: a Google Focus time event, or a title that says so. */
+export function isWorkBlock(e: CalEvent): boolean {
+  return !e.allDay && (e.focusTime === true || WORK_TITLE.test(e.title));
+}
+
+type Span = [number, number];
+
+/** Timed events as [start, end] minutes into the day, broken ones dropped. */
+function spans(events: CalEvent[], now: number): Span[] {
+  return events
+    .filter((e) => !e.allDay)
+    .map((e): Span => [minutesIntoDay(Date.parse(e.start), now), minutesIntoDay(Date.parse(e.end), now)])
+    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a);
+}
+
+/** Overlapping or touching spans joined, in order. */
+function joined(list: Span[]): Span[] {
+  const out: Span[] = [];
+  for (const [a, b] of [...list].sort((p, q) => p[0] - q[0])) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
 /**
- * Where the Up next block goes: the first free slot from the next five minutes (or 8 AM,
- * before the day starts) that fits the task's length and its label (`minSlot`, at least
- * 30 minutes; see labelSlotMinutes). Busy timed events block time; all-day events and events shown as "Free" don't.
- * Null when nothing fits before 10 PM.
+ * Where the Up next block goes, from the next five minutes (or 8 AM, before the day starts).
+ *
+ * With work blocks in the calendar today, only inside them, around the busy events they
+ * hold: the first gap that fits the task's length and its label (`minSlot`, at least 30
+ * minutes; see labelSlotMinutes), else the first gap with room for the label, cut to its
+ * end. Null once the blocks are over. Without work blocks the whole day to 10 PM counts.
+ *
+ * Busy timed events block time; all-day events and events shown as "Free" don't.
  */
 export function upNextBlock(
   now: number,
@@ -202,26 +239,32 @@ export function upNextBlock(
 ): { top: number; height: number; start: number } | null {
   const m = minutesIntoDay(now, now);
   if (m >= DAY_MINUTES) return null;
-  const len = Math.max(minSlot, MIN_SLOT_MINUTES, minutes && minutes > 0 ? minutes : 0);
-  const busy = events
-    .filter((e) => !e.allDay && e.busy !== false)
-    .map((e) => [minutesIntoDay(Date.parse(e.start), now), minutesIntoDay(Date.parse(e.end), now)])
-    .filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b) && b > a);
-  let start = m < 0 ? 0 : Math.ceil(m / 5) * 5;
-  // Push past every busy event the slot overlaps, until a pass moves nothing.
-  for (let moved = true; moved; ) {
-    moved = false;
-    for (const [a, b] of busy) {
-      if (a < start + len && b > start) {
-        start = Math.ceil(b / 5) * 5;
-        moved = true;
-      }
+  const from = m < 0 ? 0 : Math.ceil(m / 5) * 5;
+  const room = Math.max(minSlot, MIN_SLOT_MINUTES);
+  const len = Math.max(room, minutes && minutes > 0 ? minutes : 0);
+  const work = joined(spans(events.filter(isWorkBlock), now));
+  const busy = joined(spans(events.filter((e) => e.busy !== false && !isWorkBlock(e)), now));
+
+  // The gaps between busy events, inside the work blocks (or the whole day).
+  const gaps: Span[] = [];
+  for (const [a, b] of work.length ? work : [[0, DAY_MINUTES] as Span]) {
+    const end = Math.min(b, DAY_MINUTES);
+    let start = Math.max(a, from);
+    for (const [x, y] of busy) {
+      if (y <= start || x >= end) continue;
+      if (x > start) gaps.push([start, x]);
+      start = Math.ceil(y / 5) * 5;
     }
+    if (end > start) gaps.push([start, end]);
   }
-  if (start + len > DAY_MINUTES) return null;
+
+  const size = ([a, b]: Span) => b - a;
+  const gap = gaps.find((g) => size(g) >= len) ?? (work.length ? gaps.find((g) => size(g) >= room) : undefined);
+  if (!gap) return null;
+  const start = gap[0];
   const at = new Date(dayStartMs(now));
   at.setHours(DAY_START_HOUR, 0, 0, 0);
-  return { top: minToPx(start), height: minToPx(len), start: at.getTime() + start * 60_000 };
+  return { top: minToPx(start), height: minToPx(Math.min(len, size(gap))), start: at.getTime() + start * 60_000 };
 }
 
 /** "FRI 11 DEC" */
@@ -232,11 +275,19 @@ export function dayHeading(now: number): string {
   return `${wd} ${d.getDate()} ${mo}`.toUpperCase();
 }
 
-/** Calendar lines for the Ask prompt: what's left of today, "14:00-15:00 Title". */
-export function remainingEvents(events: CalEvent[], now: number): { start: string; end: string; title: string }[] {
+/** Calendar lines for the Ask prompt: what's left of today, "14:00-15:00 Title", and what it is. */
+export function remainingEvents(
+  events: CalEvent[],
+  now: number,
+): { start: string; end: string; title: string; kind: "work block" | "busy" | "free" }[] {
   return events
     .filter((e) => !e.allDay && Date.parse(e.end) > now)
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
     .slice(0, 20)
-    .map((e) => ({ start: clockLabel(Date.parse(e.start)), end: clockLabel(Date.parse(e.end)), title: e.title }));
+    .map((e) => ({
+      start: clockLabel(Date.parse(e.start)),
+      end: clockLabel(Date.parse(e.end)),
+      title: e.title,
+      kind: isWorkBlock(e) ? "work block" : e.busy === false ? "free" : "busy",
+    }));
 }

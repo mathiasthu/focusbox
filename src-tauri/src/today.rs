@@ -961,6 +961,8 @@ pub struct EventOut {
     /// False for events shown as "Free" in Google (transparency "transparent"): the Up
     /// next block may be placed over them.
     pub busy: bool,
+    /// Google's own "Focus time" event: time set aside for tasks, whatever its title.
+    pub focus_time: bool,
     /// Index of the calendar in the list, for a stable tint.
     pub calendar: usize,
 }
@@ -999,6 +1001,7 @@ pub fn parse_events(items: &[Value], calendar: usize) -> Vec<EventOut> {
                 end,
                 all_day,
                 busy: e.get("transparency").and_then(Value::as_str) != Some("transparent"),
+                focus_time: e.get("eventType").and_then(Value::as_str) == Some("focusTime"),
                 calendar,
             })
         })
@@ -1196,10 +1199,14 @@ mod tests {
               "start": { "dateTime": "a" }, "end": { "dateTime": "b" } },
             { "id": "e4", "start": { "date": "2026-12-11" }, "end": { "date": "2026-12-12" } },
             { "id": "e5", "summary": "Free", "transparency": "transparent",
-              "start": { "dateTime": "2026-12-11T20:00:00+07:00" }, "end": { "dateTime": "2026-12-11T22:00:00+07:00" } }
+              "start": { "dateTime": "2026-12-11T20:00:00+07:00" }, "end": { "dateTime": "2026-12-11T22:00:00+07:00" } },
+            { "id": "e6", "summary": "Heads down", "eventType": "focusTime",
+              "start": { "dateTime": "2026-12-11T13:00:00+07:00" }, "end": { "dateTime": "2026-12-11T15:00:00+07:00" } }
         ]);
         let out = parse_events(raw.as_array().unwrap(), 2);
-        assert_eq!(out.len(), 3);
+        assert_eq!(out.len(), 4);
+        assert!(!out[0].focus_time);
+        assert!(out[3].focus_time);
         assert!(out[0].busy);
         assert!(!out[2].busy);
         assert_eq!(out[0].title, "Standup");

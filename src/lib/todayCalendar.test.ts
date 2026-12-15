@@ -10,6 +10,7 @@ import {
   remainingEvents,
   timeLabel,
   timeRange,
+  isWorkBlock,
   upNextBlock,
   type CalEvent,
 } from "./todayCalendar";
@@ -147,6 +148,59 @@ describe("upNextBlock: next free slot", () => {
   });
 });
 
+describe("isWorkBlock", () => {
+  it("knows Google Focus time and the usual titles", () => {
+    for (const title of ["Work / Focus", "Focus block", "Deep work", "Hardest task first", "Work", "Work session", "work block 2"]) {
+      expect(isWorkBlock({ ...ev("w", 12, 0, 18, 0), title }), title).toBe(true);
+    }
+    expect(isWorkBlock({ ...ev("w", 12, 0, 18, 0), title: "Anything", focusTime: true })).toBe(true);
+  });
+  it("leaves meals, the gym, errands and all-day events alone", () => {
+    for (const title of ["Dinner", "Shower & Breakfast", "Gym: Legs + Abs", "Workout", "Work permit appointment", "Wake up & Make to-do list", "Free", "Homework help"]) {
+      expect(isWorkBlock({ ...ev("w", 12, 0, 18, 0), title }), title).toBe(false);
+    }
+    expect(isWorkBlock({ ...ev("w", 12, 0, 18, 0), title: "Focus", allDay: true })).toBe(false);
+  });
+});
+
+describe("upNextBlock: work blocks", () => {
+  const startOf = (b: { start: number } | null) => (b ? new Date(b.start).toTimeString().slice(0, 5) : null);
+  const work = (h1: number, m1: number, h2: number, m2: number, busy = false): CalEvent => ({
+    ...ev(`work${h1}`, h1, m1, h2, m2),
+    title: "Work / Focus",
+    busy,
+  });
+  const free = (id: string, h1: number, m1: number, h2: number, m2: number): CalEvent => ({ ...ev(id, h1, m1, h2, m2), busy: false });
+  // A real day: every block and every meal is marked Free in Google.
+  const day = [work(9, 0, 10, 30), free("Breakfast", 10, 30, 11, 30), work(11, 30, 18, 0), free("Dinner", 18, 0, 19, 0), work(19, 0, 20, 0)];
+
+  it("goes inside the block that is running, marked busy or free", () => {
+    expect(startOf(upNextBlock(at(13, 4), 30, day))).toBe("13:05");
+    expect(startOf(upNextBlock(at(13, 4), 30, [work(12, 0, 18, 0, true)]))).toBe("13:05");
+  });
+  it("waits for the next block instead of landing on a meal", () => {
+    expect(startOf(upNextBlock(at(10, 40), 30, day))).toBe("11:30");
+    expect(startOf(upNextBlock(at(17, 45), 30, day))).toBe("19:00");
+  });
+  it("goes around a busy event inside the block", () => {
+    const evs = [work(12, 0, 18, 0), ev("Dentist", 14, 0, 15, 0)];
+    expect(startOf(upNextBlock(at(13, 4), 30, evs))).toBe("13:05");
+    expect(startOf(upNextBlock(at(13, 40), 30, evs))).toBe("15:00");
+  });
+  it("suggests nothing once the work blocks are over", () => {
+    expect(upNextBlock(at(20, 5), 30, day)).toBeNull();
+  });
+  it("cuts a task that fits in no block to the first gap with room for its label", () => {
+    const b = upNextBlock(at(19, 10), 120, day)!;
+    expect(startOf(b)).toBe("19:10");
+    expect(b.height).toBeCloseTo((50 / 60) * HOUR_PX);
+    expect(upNextBlock(at(19, 45), 120, day)).toBeNull();
+  });
+  it("treats blocks that touch as one", () => {
+    expect(startOf(upNextBlock(at(11, 3), 90, [work(11, 0, 12, 0), work(12, 0, 13, 0)]))).toBe("11:05");
+  });
+});
+
 describe("timeLabel / timeRange (calendar display)", () => {
   it("uses the same 12-hour style as the hour labels", () => {
     expect(timeLabel(at(13, 52))).toBe("1:52 PM");
@@ -160,8 +214,12 @@ describe("remainingEvents", () => {
   it("lists what's left of today in order", () => {
     const r = remainingEvents([ev("later", 14, 0, 15, 0), ev("past", 9, 0, 10, 0), ev("now", 11, 0, 12, 0)], NOW);
     expect(r).toEqual([
-      { start: "11:00", end: "12:00", title: "now" },
-      { start: "14:00", end: "15:00", title: "later" },
+      { start: "11:00", end: "12:00", title: "now", kind: "busy" },
+      { start: "14:00", end: "15:00", title: "later", kind: "busy" },
     ]);
+  });
+  it("says which lines are work blocks and which are marked free", () => {
+    const r = remainingEvents([{ ...ev("w", 12, 0, 18, 0), title: "Work / Focus", busy: false }, { ...ev("Dinner", 18, 0, 19, 0), busy: false }], NOW);
+    expect(r.map((x) => x.kind)).toEqual(["work block", "free"]);
   });
 });

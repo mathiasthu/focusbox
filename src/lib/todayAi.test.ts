@@ -183,6 +183,9 @@ describe("prompts", () => {
     expect(quickQuestion("Break this down", up)).toContain("(id a)");
     expect(quickQuestion("I'm stuck", null)).toContain("my top task");
     expect(askUserPrompt("What now?", "14:05", [up], [])).toContain("Question: What now?");
+    expect(
+      askUserPrompt("What now?", "14:05", [up], [{ start: "12:00", end: "18:00", title: "Work / Focus", kind: "work block" }]),
+    ).toContain("12:00-18:00 Work / Focus [work block]");
   });
 });
 
