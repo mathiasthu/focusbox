@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { TodayState } from "../hooks/useToday";
 import type { RankedTask } from "../lib/todayRank";
+import { uiPriority } from "../lib/todoistTasks";
 
 interface Props {
   today: TodayState;
@@ -11,6 +12,25 @@ interface Props {
 }
 
 const LOCKED = "Pause or finish the current task first";
+
+/** Round mark in the task's Todoist priority colour, as in the Tasks tab. */
+function PrioRing({ task }: { task: RankedTask }) {
+  return <span className={`prio-ring prio-ring--p${uiPriority(task.task.priority)}`} aria-hidden="true" />;
+}
+
+/** A ranking reason without what the row already shows: the priority (the ring's colour) and
+ *  "Due today" (every task on this card is due today or overdue). */
+export function cleanReason(reason: string): string {
+  return reason
+    .split(" · ")
+    .filter((p) => !/^P[1-4]$/.test(p.trim()) && p.trim() !== "Due today")
+    .join(" · ");
+}
+
+/** The small line under a row: project and time estimate. */
+function rowMeta(t: RankedTask): string {
+  return [t.task.project, t.task.minutes ? `${t.task.minutes} min` : ""].filter(Boolean).join(" · ");
+}
 
 // The card above the timer: Today's 3. Each morning it proposes three Todoist tasks; "Looks
 // right" confirms them and the card then shows the current one with a first step, plus Start /
@@ -154,56 +174,56 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
 
   if (three.state === "proposal") {
     return (
-      <section className="upnext" aria-label="Up next">
-        <div className="upnext__top">
-          <span className="upnext__label">Today's 3</span>
+      <section className="upnext upnext--list" aria-label="Up next">
+        <div className="upnext__head">
+          <h3 className="upnext__heading">Today's 3</h3>
+          <span className="upnext__count">Suggested</span>
         </div>
-        <ol className="upnext__three">
+        <ol className="upnext__items">
           {three.three.map((t, i) => (
-            <li key={t.task.id} className="upnext__row">
-              <div className="upnext__row-head">
-                <div className="upnext__row-text">
-                  <span className="upnext__rest-title">{t.title}</span>
-                  <span className="upnext__rest-why">{t.reason}</span>
-                </div>
-                {rest.length > 0 && (
-                  <button
-                    type="button"
-                    className="upnext__more"
-                    ref={(el) => {
-                      swapRefs.current[i] = el;
-                    }}
-                    aria-label={`Swap ${t.title}`}
-                    aria-expanded={swapOpen === i}
-                    aria-controls={`upnext-swap-${i}`}
-                    onClick={() => setSwapOpen(swapOpen === i ? null : i)}
-                  >
-                    swap
-                  </button>
+            <li key={t.task.id} className="upnext__item">
+              <PrioRing task={t} />
+              <div className="upnext__item-main">
+                <span className="upnext__item-title">{t.title}</span>
+                {cleanReason(t.reason) && <span className="upnext__item-meta">{cleanReason(t.reason)}</span>}
+                {swapOpen === i && (
+                  <div id={`upnext-swap-${i}`} className="upnext__swap">
+                    <RestList
+                      rest={rest}
+                      disabled={false}
+                      onPick={(r) => {
+                        focusSwap.current = i;
+                        setSwapOpen(null);
+                        today.swapRow(i, r);
+                      }}
+                    />
+                    {hiddenHint}
+                  </div>
                 )}
               </div>
-              {swapOpen === i && (
-                <div id={`upnext-swap-${i}`} className="upnext__rest">
-                  <RestList
-                    rest={rest}
-                    disabled={false}
-                    onPick={(r) => {
-                      focusSwap.current = i;
-                      setSwapOpen(null);
-                      today.swapRow(i, r);
-                    }}
-                  />
-                  {hiddenHint}
-                </div>
+              {rest.length > 0 && (
+                <button
+                  type="button"
+                  className="upnext__quiet upnext__swap-btn"
+                  ref={(el) => {
+                    swapRefs.current[i] = el;
+                  }}
+                  aria-label={`Swap ${t.title}`}
+                  aria-expanded={swapOpen === i}
+                  aria-controls={`upnext-swap-${i}`}
+                  onClick={() => setSwapOpen(swapOpen === i ? null : i)}
+                >
+                  Swap
+                </button>
               )}
             </li>
           ))}
         </ol>
-        {rest.length > 0 ? <p className="upnext__hint">{rest.length} more due today</p> : hiddenHint}
-        <div className="upnext__actions">
+        <div className="upnext__foot">
+          {rest.length > 0 ? <span className="upnext__foot-text">{rest.length} more due today</span> : hiddenHint}
           <button
             type="button"
-            className="upnext__btn"
+            className="upnext__btn upnext__btn--primary upnext__btn--small"
             ref={looksRightRef}
             onClick={() => {
               focusTitle.current = true;
@@ -227,73 +247,79 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
   const restLine = three.urgent > 0 ? `${three.urgent} urgent · ${rest.length} more due today` : `${rest.length} more due today`;
 
   return (
-    <section className={`upnext${active ? " upnext--active" : ""}`} aria-label="Up next">
-      <div className="upnext__top">
-        <span className="upnext__label">
-          {active ? "On the timer" : "Now"} · {three.position} of {three.total}
-        </span>
+    <section className={`upnext upnext--list${active ? " upnext--active" : ""}`} aria-label="Up next">
+      <div className="upnext__head">
+        <h3 className="upnext__heading">Today's 3</h3>
+        <span className="upnext__count">{active ? "On the timer" : `${three.total} left`}</span>
       </div>
-      <h2 className="upnext__title" ref={titleRef} tabIndex={-1}>
-        {item.title}
-      </h2>
-      <p className="upnext__why">{item.firstStep ? `First step: ${item.firstStep}` : item.reason}</p>
-      <div className="upnext__actions">
-        {!active && (
-          <button
-            type="button"
-            className="upnext__btn upnext__btn--primary"
-            onClick={() => {
-              setOpen(false);
-              onStart(item.task.minutes, item.task.id);
-            }}
-          >
-            Start task
-          </button>
-        )}
-        <button
-          type="button"
-          className="upnext__btn"
-          onClick={() => {
-            focusPickMore.current = others.length === 0;
-            today.done(item);
-          }}
-          disabled={!!today.pendingDone}
-        >
-          Done
-        </button>
-        <button
-          type="button"
-          className="upnext__btn"
-          onClick={() => {
-            focusPickMore.current = others.length === 0;
-            today.notToday(item);
-          }}
-        >
-          Not today
-        </button>
-      </div>
-      {note}
-      {others.length > 0 && (
-        <ul className="upnext__rest-list upnext__then">
-          {others.map((t) => (
-            <li key={t.task.id} className="upnext__rest-item">
+      <ol className="upnext__items">
+        <li className="upnext__item upnext__item--current">
+          <PrioRing task={item} />
+          <div className="upnext__item-main">
+            <h2 className="upnext__item-title upnext__item-title--current" ref={titleRef} tabIndex={-1}>
+              {item.title}
+            </h2>
+            <span className="upnext__item-meta">{item.firstStep ? `First step: ${item.firstStep}` : cleanReason(item.reason)}</span>
+            <div className="upnext__item-actions">
+              {!active && (
+                <button
+                  type="button"
+                  className="upnext__btn upnext__btn--primary upnext__btn--small"
+                  onClick={() => {
+                    setOpen(false);
+                    onStart(item.task.minutes, item.task.id);
+                  }}
+                >
+                  Start task
+                </button>
+              )}
               <button
                 type="button"
-                className="upnext__rest-btn"
-                disabled={locked}
-                title={locked ? LOCKED : undefined}
-                onClick={() => pickRest(t)}
+                className="upnext__quiet"
+                onClick={() => {
+                  focusPickMore.current = others.length === 0;
+                  today.done(item);
+                }}
+                disabled={!!today.pendingDone}
               >
-                <span className="upnext__then-word">then</span> <span className="upnext__rest-title upnext__rest-title--inline">{t.title}</span>
+                Done
               </button>
-            </li>
-          ))}
-        </ul>
-      )}
+              <button
+                type="button"
+                className="upnext__quiet"
+                onClick={() => {
+                  focusPickMore.current = others.length === 0;
+                  today.notToday(item);
+                }}
+              >
+                Not today
+              </button>
+            </div>
+          </div>
+        </li>
+        {others.map((t) => (
+          <li key={t.task.id} className="upnext__item-wrap">
+            <button
+              type="button"
+              className="upnext__item upnext__item--btn"
+              disabled={locked}
+              title={locked ? LOCKED : `Work on ${t.title} now`}
+              onClick={() => pickRest(t)}
+            >
+              <PrioRing task={t} />
+              <span className="upnext__item-main">
+                <span className="upnext__item-title">{t.title}</span>
+                {rowMeta(t) && <span className="upnext__item-meta">{rowMeta(t)}</span>}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+      {note}
       {rest.length > 0 ? (
         <button
           type="button"
-          className="upnext__more upnext__more--line"
+          className="upnext__quiet upnext__foot-toggle"
           aria-expanded={open}
           aria-controls="upnext-rest"
           onClick={() => setOpen((o) => !o)}
@@ -304,7 +330,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
         hiddenHint
       )}
       {open && rest.length > 0 && (
-        <div id="upnext-rest" className="upnext__rest">
+        <div id="upnext-rest" className="upnext__more-list">
           <RestList rest={rest} disabled={locked} onPick={pickRest} />
           {hiddenHint}
         </div>
@@ -323,21 +349,24 @@ function RestList({
   onPick: (r: RankedTask) => void;
 }) {
   return (
-    <ol className="upnext__rest-list">
+    <ul className="upnext__items upnext__items--rest">
       {rest.map((r) => (
-        <li key={r.task.id} className="upnext__rest-item">
+        <li key={r.task.id} className="upnext__item-wrap">
           <button
             type="button"
-            className="upnext__rest-btn"
+            className="upnext__item upnext__item--btn"
             disabled={disabled}
             title={disabled ? LOCKED : undefined}
             onClick={() => onPick(r)}
           >
-            <span className="upnext__rest-title">{r.title}</span>
-            <span className="upnext__rest-why">{r.reason}</span>
+            <PrioRing task={r} />
+            <span className="upnext__item-main">
+              <span className="upnext__item-title">{r.title}</span>
+              {cleanReason(r.reason) && <span className="upnext__item-meta">{cleanReason(r.reason)}</span>}
+            </span>
           </button>
         </li>
       ))}
-    </ol>
+    </ul>
   );
 }

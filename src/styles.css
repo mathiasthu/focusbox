@@ -3479,7 +3479,7 @@ p.nudge__heading {
 }
 .upnext__label {
   font-family: var(--font-display);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 500;
   color: var(--ink);
 }
@@ -3498,14 +3498,6 @@ p.nudge__heading {
   cursor: pointer;
 }
 .upnext__more:hover {
-  color: var(--ink);
-}
-.upnext__title {
-  margin: 0;
-  font-family: var(--font-display);
-  font-size: 21px;
-  font-weight: 400;
-  line-height: 1.2;
   color: var(--ink);
 }
 .upnext__why {
@@ -3571,113 +3563,216 @@ p.nudge__heading {
 :root[data-theme="dark"] .upnext__note--error {
   color: #ee8a6c;
 }
-.upnext__rest {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 6px 0 0;
-  padding: 10px 0 0;
-  border-top: 1px solid var(--line);
-}
-/* Long Today lists scroll inside the card instead of pushing the timer away. */
-.upnext__rest-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: 260px;
-  margin: 0;
-  padding: 0 0 0 20px;
-  overflow-y: auto;
-}
-.upnext__rest-item {
-  padding-left: 10px; /* room between the list number and the text (the button pulls in 6px) */
-  font-size: 14px;
-  color: var(--ink-faint);
-}
-.upnext__rest-btn {
-  display: block;
-  width: 100%;
-  padding: 4px 6px;
-  margin-left: -6px;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.upnext__rest-btn:hover {
-  background: var(--line);
-}
-.upnext__rest-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
 .upnext__hint {
   margin: 0;
   font-size: 12px;
   color: var(--ink-faint);
 }
-.upnext__rest-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
+
+/* ---- Today's 3 as a list (same language as the Tasks tab) ---- */
+.upnext--list {
+  gap: 4px;
+  padding: 14px 10px 10px;
 }
-.upnext__rest-btn:disabled:hover {
-  background: none;
-}
-.upnext__rest-title {
-  display: block;
-  color: var(--ink);
-}
-.upnext__rest-title--inline {
-  display: inline;
-}
-.upnext__then-word {
-  color: var(--ink-faint);
-}
-/* Today's 3 proposal: three rows, "swap" stays on the first line of its row. */
-.upnext__three {
+.upnext__head {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0 0 0 20px;
-  font-size: 14px;
-  color: var(--ink-faint);
-}
-.upnext__row {
-  padding-left: 6px;
-}
-.upnext__row-head {
-  display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: 10px;
+  padding: 0 10px 6px;
 }
-.upnext__row-text {
+.upnext__heading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.upnext__count {
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+.upnext--active .upnext__count {
+  color: var(--accent);
+}
+.upnext__items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Long lists scroll inside the card instead of pushing the timer away. */
+.upnext__items--rest {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.upnext__item-wrap {
+  display: block;
+}
+.upnext__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 9px 10px;
+  border-radius: 10px;
+}
+.upnext__item--btn {
+  width: 100%;
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.upnext__item--btn:hover:not(:disabled) {
+  background: var(--task-fill-hover);
+}
+.upnext__item--btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.upnext__item--btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.upnext__item--current {
+  padding: 12px 10px;
+  background: var(--accent-soft);
+}
+.upnext__item-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
-.upnext__row-head .upnext__more {
+.upnext__item-title {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.upnext__item-title--current {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+.upnext__item-title--current:focus {
+  outline: none;
+}
+.upnext__item-meta {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-faint);
+}
+.upnext__item--current .upnext__item-meta {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.upnext__item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+}
+.upnext__btn--small {
+  height: 32px;
+  padding: 0 15px;
+  font-size: 13px;
+}
+/* Secondary actions read as text, so Start is the one thing that stands out. */
+.upnext__quiet {
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: color 0.15s, background-color 0.15s;
+}
+.upnext__quiet:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--task-fill-hover);
+}
+.upnext__quiet:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.upnext__quiet:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.upnext__swap-btn {
   flex: none;
-}
-.upnext__more--line {
-  align-self: flex-start;
-  text-align: left;
-}
-.upnext__then {
-  margin: 2px 0 0;
-  max-height: none;
-  overflow: visible;
-  list-style: none;
-  padding-left: 0;
-}
-.upnext__then .upnext__rest-item {
-  padding-left: 6px;
-}
-.upnext__rest-why {
-  display: block;
+  margin: -4px -4px 0 0;
   font-size: 12.5px;
+}
+.upnext__swap {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.upnext__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px 2px;
+}
+.upnext__foot-text {
+  font-size: 12.5px;
+  color: var(--ink-faint);
+}
+.upnext__foot-toggle {
+  align-self: flex-start;
+  margin: 2px 2px 0;
+  font-size: 12.5px;
+  color: var(--ink-faint);
+}
+.upnext__more-list {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.upnext--list .upnext__note,
+.upnext--list .upnext__hint {
+  padding: 0 10px;
+}
+
+/* Round priority mark, Todoist's colours (the Tasks tab check circles use the same). */
+.prio-ring {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-faint);
+}
+.upnext__item--current .prio-ring {
+  margin-top: 4px;
+}
+.prio-ring--p1 {
+  border-color: var(--prio-1);
+  background: color-mix(in srgb, var(--prio-1) 12%, transparent);
+}
+.prio-ring--p2 {
+  border-color: var(--prio-2);
+  background: color-mix(in srgb, var(--prio-2) 12%, transparent);
+}
+.prio-ring--p3 {
+  border-color: var(--prio-3);
+  background: color-mix(in srgb, var(--prio-3) 12%, transparent);
 }
 
 /* With the Up next card above it the timer column gets tighter spacing. */
