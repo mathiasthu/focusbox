@@ -148,6 +148,9 @@ export default function TasksTab({ onChanged, now }: Props) {
           void add();
         }}
       >
+        <span className="tasks-add__plus" aria-hidden="true">
+          +
+        </span>
         <input
           className="tasks-add__input"
           type="text"
@@ -162,9 +165,11 @@ export default function TasksTab({ onChanged, now }: Props) {
             if (requestId.current) requestId.current = null;
           }}
         />
-        <button type="submit" className="btn btn--primary tasks-add__btn" disabled={adding || !addText.trim()}>
-          {adding ? "Adding" : "Add"}
-        </button>
+        {(adding || addText.trim()) && (
+          <button type="submit" className="tasks-add__btn" disabled={adding}>
+            {adding ? "Adding" : "Add"}
+          </button>
+        )}
       </form>
       {addError && (
         <p className="tasks-tab__error" role="alert">
@@ -181,7 +186,10 @@ export default function TasksTab({ onChanged, now }: Props) {
       {data &&
         groups.map((g) => (
           <section key={g.key} className="tasks-group" aria-label={g.label}>
-            <h3 className={`tasks-group__title${g.key === "overdue" ? " tasks-group__title--overdue" : ""}`}>{g.label}</h3>
+            <h3 className={`tasks-group__title${g.key === "overdue" ? " tasks-group__title--overdue" : ""}`}>
+              {g.label}
+              <span className="tasks-group__count">{g.tasks.length}</span>
+            </h3>
             <ul className="tasks-list">
               {g.tasks.map((t) => (
                 <li key={t.id} className="tasks-list__item">
@@ -228,16 +236,19 @@ function TaskRow({
   onOpen: () => void;
 }) {
   const pending = state?.kind === "pending";
-  const meta = rowMeta(task, group, projects);
   const p = uiPriority(task.priority);
+  // The priority shows as the colour of the check circle, the way Todoist does it, so it
+  // is left out of the small text under the title.
+  const meta = rowMeta(task, group, projects).filter((m) => m !== `P${p}`);
   return (
     <div className={`tasks-row${pending ? " tasks-row--pending" : ""}${state?.kind === "error" ? " tasks-row--error" : ""}`}>
       <input
         type="checkbox"
-        className="tasks-row__check"
+        className={`tasks-row__check tasks-row__check--p${p}`}
         checked={pending}
         disabled={pending}
-        aria-label={`Complete ${task.content}`}
+        aria-label={p === 4 ? `Complete ${task.content}` : `Complete ${task.content}, priority ${p}`}
+        title={p === 4 ? undefined : `Priority ${p}`}
         onChange={onComplete}
       />
       <div className="tasks-row__main">
@@ -247,9 +258,7 @@ function TaskRow({
         {meta.length > 0 && (
           <div className="tasks-row__meta">
             {meta.map((m, i) => (
-              <span key={i} className={m === `P${p}` ? `tasks-prio tasks-prio--p${p}` : undefined}>
-                {m}
-              </span>
+              <span key={i}>{m}</span>
             ))}
           </div>
         )}
@@ -332,7 +341,7 @@ function TaskEditor({
               <button
                 key={n}
                 type="button"
-                className={`tasks-edit__prio-opt${prio === n ? " tasks-edit__prio-opt--on" : ""}`}
+                className={`tasks-edit__prio-opt tasks-edit__prio-opt--p${n}${prio === n ? " tasks-edit__prio-opt--on" : ""}`}
                 aria-pressed={prio === n}
                 onClick={() => setPrio(n)}
               >
