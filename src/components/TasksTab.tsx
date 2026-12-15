@@ -148,8 +148,11 @@ export default function TasksTab({ onChanged, now }: Props) {
           void add();
         }}
       >
+        {/* Drawn, not the "+" character: the font's glyph sat low and right in the ring. */}
         <span className="tasks-add__plus" aria-hidden="true">
-          +
+          <svg width="10" height="10" viewBox="0 0 10 10">
+            <path d="M5 1.5v7M1.5 5h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none" />
+          </svg>
         </span>
         <input
           className="tasks-add__input"

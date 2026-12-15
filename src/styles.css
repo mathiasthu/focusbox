@@ -4155,11 +4155,13 @@ p.nudge__heading {
   height: 18px;
   border-radius: 50%;
   border: 1.5px dashed var(--line-strong);
+  box-sizing: border-box;
   display: grid;
   place-items: center;
-  font-size: 13px;
-  line-height: 1;
   color: var(--ink-faint);
+}
+.tasks-add__plus svg {
+  display: block;
 }
 .tasks-add__input {
   flex: 1;
