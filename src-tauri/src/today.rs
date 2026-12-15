@@ -19,8 +19,13 @@
 //! makes no Keychain read and no network call for this feature.
 //!
 //! Writes, all only on the user's tap: close a Todoist task (Done, after its undo window,
-//! so Undo never needs a write) and add subtasks ("Add as subtasks"). Google is read-only
-//! (calendar.readonly).
+//! so Undo never needs a write), add subtasks ("Add as subtasks"), and create or delete a
+//! Google Calendar event (calendar_edit.rs). Google needs calendar.readonly (the calendar
+//! list and events) plus calendar.events (those two writes); `GoogleBundle.scope` records
+//! what the user really granted, and `canEdit` in the status follows it.
+
+#[path = "calendar_edit.rs"]
+pub mod calendar_edit;
 
 use std::io::{Read, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -44,7 +49,8 @@ const GOOGLE_AUTH: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_REVOKE: &str = "https://oauth2.googleapis.com/revoke";
 const GOOGLE_CAL: &str = "https://www.googleapis.com/calendar/v3";
-const GOOGLE_SCOPE: &str = "https://www.googleapis.com/auth/calendar.readonly";
+const GOOGLE_SCOPE_READ: &str = "https://www.googleapis.com/auth/calendar.readonly";
+const GOOGLE_SCOPE_EVENTS: &str = "https://www.googleapis.com/auth/calendar.events";
 
 const CLAUDE_SERVICE: &str = "com.mathiass.focusbox.anthropic";
 const CLAUDE_USER: &str = "api-key";
@@ -149,6 +155,19 @@ pub struct GoogleBundle {
     /// the calendar show Reconnect instead of Connect. Cleared by Connect and Disconnect.
     #[serde(default)]
     pub needs_reconnect: bool,
+    /// The scopes Google said it granted at the last Connect (space separated). Empty for
+    /// bundles saved before editing existed: those can read but not edit until reconnected.
+    #[serde(default)]
+    pub scope: String,
+}
+
+/// Did the user grant the right to create and delete events? Google's token response lists
+/// the granted scopes, which can be fewer than the ones asked for. The full calendar scope
+/// also covers events.
+pub fn scope_allows_edit(scope: &str) -> bool {
+    scope
+        .split_whitespace()
+        .any(|s| s == GOOGLE_SCOPE_EVENTS || s == "https://www.googleapis.com/auth/calendar")
 }
 
 /// "unavailable": this build has no OAuth client · "disconnected" · "connected" ·
@@ -299,11 +318,19 @@ impl Today {
     }
 
     /// Google's state and the account email, for Settings and the calendar column.
+    #[cfg(test)]
     async fn google_status(self: &Arc<Self>) -> (String, Option<String>) {
+        let (state, email, _) = self.google_status_full().await;
+        (state, email)
+    }
+
+    /// Like `google_status`, plus whether editing is allowed.
+    async fn google_status_full(self: &Arc<Self>) -> (String, Option<String>, bool) {
         let b = self.google().await.unwrap_or_default();
         let state = google_state(self.google_client.is_some(), &b);
         let email = (state == "connected" && looks_like_email(&b.email)).then(|| b.email.clone());
-        (state.to_string(), email)
+        let can_edit = state == "connected" && scope_allows_edit(&b.scope);
+        (state.to_string(), email, can_edit)
     }
 }
 
@@ -347,6 +374,9 @@ pub struct TodayStatus {
     pub google: String,
     /// The connected account, when known.
     pub google_email: Option<String>,
+    /// Google is connected with the right to create and delete events. False until the
+    /// user reconnects after the upgrade from read-only.
+    pub can_edit: bool,
 }
 
 #[tauri::command]
@@ -354,8 +384,8 @@ pub async fn today_status(td: State<'_, Arc<Todoist>>, t: State<'_, Arc<Today>>)
     let t = t.inner().clone();
     let todoist = td.inner().clone().token_async().await.is_some();
     let claude = t.claude_key().await.unwrap_or(None).is_some();
-    let (google, google_email) = t.google_status().await;
-    Ok(TodayStatus { todoist, claude, google, google_email })
+    let (google, google_email, can_edit) = t.google_status_full().await;
+    Ok(TodayStatus { todoist, claude, google, google_email, can_edit })
 }
 
 // ---------------------------------------------------------------------------------------
@@ -686,7 +716,9 @@ pub fn auth_url(client_id: &str, redirect: &str, challenge: &str, state: &str) -
         .append_pair("client_id", client_id)
         .append_pair("redirect_uri", redirect)
         .append_pair("response_type", "code")
-        .append_pair("scope", GOOGLE_SCOPE)
+        // Both: calendar.readonly lists the calendars, calendar.events creates and deletes.
+        .append_pair("scope", &format!("{GOOGLE_SCOPE_READ} {GOOGLE_SCOPE_EVENTS}"))
+        .append_pair("include_granted_scopes", "true")
         .append_pair("code_challenge", challenge)
         .append_pair("code_challenge_method", "S256")
         .append_pair("state", state)
@@ -881,6 +913,8 @@ pub async fn google_connect<R: Runtime>(app: AppHandle<R>, t: State<'_, Arc<Toda
     let access = v.get("access_token").and_then(Value::as_str).unwrap_or("").to_string();
     bundle.refresh_token = refresh.to_string();
     bundle.needs_reconnect = false;
+    // What Google really granted: the consent screen lets the user untick a scope.
+    bundle.scope = v.get("scope").and_then(Value::as_str).unwrap_or("").to_string();
     bundle.email = if access.is_empty() { String::new() } else { primary_email(&t, &access).await.unwrap_or_default() };
     t.save_google(bundle).await?;
     if !access.is_empty() {
@@ -965,6 +999,23 @@ pub struct EventOut {
     pub focus_time: bool,
     /// Index of the calendar in the list, for a stable tint.
     pub calendar: usize,
+    /// The calendar's id and name, whether the user can edit it (accessRole owner or
+    /// writer), and the event's own details for the card.
+    pub calendar_id: String,
+    pub calendar_name: String,
+    pub can_edit: bool,
+    pub html_link: String,
+    pub location: String,
+    /// As Google sends it (it may hold HTML): the webview turns it into plain text.
+    pub description: String,
+}
+
+/// Longest description kept, so a huge invite can't bloat every refresh.
+const MAX_DESCRIPTION_CHARS: usize = 2000;
+const MAX_LOCATION_CHARS: usize = 300;
+
+fn capped(v: Option<&str>, max: usize) -> String {
+    v.unwrap_or("").chars().take(max).collect()
 }
 
 /// Events of one calendar page, minus cancelled ones and ones the user declined.
@@ -1003,6 +1054,12 @@ pub fn parse_events(items: &[Value], calendar: usize) -> Vec<EventOut> {
                 busy: e.get("transparency").and_then(Value::as_str) != Some("transparent"),
                 focus_time: e.get("eventType").and_then(Value::as_str) == Some("focusTime"),
                 calendar,
+                calendar_id: String::new(),
+                calendar_name: String::new(),
+                can_edit: false,
+                html_link: capped(e.get("htmlLink").and_then(Value::as_str), 1000),
+                location: capped(e.get("location").and_then(Value::as_str), MAX_LOCATION_CHARS),
+                description: capped(e.get("description").and_then(Value::as_str), MAX_DESCRIPTION_CHARS),
             })
         })
         .collect()
@@ -1058,7 +1115,7 @@ pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Resul
         }
     }
 
-    let ids: Vec<String> = cals
+    let ids: Vec<(String, String, bool)> = cals
         .get("items")
         .and_then(Value::as_array)
         .map(|a| {
@@ -1067,14 +1124,23 @@ pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Resul
                     c.get("primary").and_then(Value::as_bool) == Some(true)
                         || c.get("selected").and_then(Value::as_bool) == Some(true)
                 })
-                .filter_map(|c| c.get("id").and_then(Value::as_str).map(String::from))
+                .filter_map(|c| {
+                    let id = c.get("id").and_then(Value::as_str)?.to_string();
+                    let name = ["summaryOverride", "summary"]
+                        .iter()
+                        .find_map(|k| c.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
+                        .unwrap_or("")
+                        .to_string();
+                    let editable = matches!(c.get("accessRole").and_then(Value::as_str), Some("owner" | "writer"));
+                    Some((id, name, editable))
+                })
                 .take(10)
                 .collect()
         })
         .unwrap_or_default();
 
     let mut out = Vec::new();
-    for (i, id) in ids.iter().enumerate() {
+    for (i, (id, name, editable)) in ids.iter().enumerate() {
         let mut u = url::Url::parse(&t.cal_url).map_err(|e| e.to_string())?;
         u.path_segments_mut().map_err(|_| "bad_url")?.extend(["calendars", id, "events"]);
         u.query_pairs_mut()
@@ -1090,7 +1156,12 @@ pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Resul
         }
         let v: Value = serde_json::from_str(&r.text().await.map_err(net_error)?).unwrap_or(Value::Null);
         if let Some(items) = v.get("items").and_then(Value::as_array) {
-            out.extend(parse_events(items, i));
+            for mut e in parse_events(items, i) {
+                e.calendar_id = id.clone();
+                e.calendar_name = name.clone();
+                e.can_edit = *editable;
+                out.push(e);
+            }
         }
     }
     Ok(out)
@@ -1171,11 +1242,15 @@ mod tests {
     }
 
     #[test]
-    fn auth_url_is_read_only_and_uses_pkce() {
+    fn auth_url_asks_for_read_and_edit_and_uses_pkce() {
         let u = auth_url("id.apps.googleusercontent.com", "http://127.0.0.1:5000", "chal", "st");
         let parsed = url::Url::parse(&u).unwrap();
         let q: HashMap<_, _> = parsed.query_pairs().into_owned().collect();
-        assert_eq!(q["scope"], "https://www.googleapis.com/auth/calendar.readonly");
+        assert_eq!(
+            q["scope"],
+            "https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/calendar.events"
+        );
+        assert_eq!(q["include_granted_scopes"], "true");
         assert_eq!(q["code_challenge_method"], "S256");
         assert_eq!(q["redirect_uri"], "http://127.0.0.1:5000");
         assert_eq!(q["access_type"], "offline");
@@ -1221,12 +1296,12 @@ mod tests {
     /// A tiny HTTP server on 127.0.0.1 for the Google tests. `reply` gets the request head
     /// (request line and headers) and the body, and returns (status, JSON body). Every
     /// request line is logged.
-    struct Mock {
-        base: String,
-        log: Arc<Mutex<Vec<(String, String)>>>,
+    pub(super) struct Mock {
+        pub(super) base: String,
+        pub(super) log: Arc<Mutex<Vec<(String, String)>>>,
     }
 
-    fn mock(reply: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> Mock {
+    pub(super) fn mock(reply: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> Mock {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -1272,13 +1347,13 @@ mod tests {
     }
 
     impl Mock {
-        fn calls(&self, needle: &str) -> usize {
+        pub(super) fn calls(&self, needle: &str) -> usize {
             self.log.lock().unwrap().iter().filter(|(l, _)| l.contains(needle)).count()
         }
     }
 
     /// A Today with a client and a stored refresh token, talking to the given endpoints.
-    fn connected_at(token_url: String, cal_url: String) -> Arc<Today> {
+    pub(super) fn connected_at(token_url: String, cal_url: String) -> Arc<Today> {
         let t = Today {
             google_client: Some(("test-client.apps.googleusercontent.com".into(), "test-secret".into())),
             token_url,
@@ -1289,7 +1364,7 @@ mod tests {
         Arc::new(t)
     }
 
-    fn connected(m: &Mock) -> Arc<Today> {
+    pub(super) fn connected(m: &Mock) -> Arc<Today> {
         connected_at(format!("{}/token", m.base), format!("{}/cal", m.base))
     }
 

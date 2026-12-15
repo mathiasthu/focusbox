@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-calendar-open-event"
+description = "Enables the calendar_open_event command without any pre-configured scope."
+commands.allow = ["calendar_open_event"]
+
+[[permission]]
+identifier = "deny-calendar-open-event"
+description = "Denies the calendar_open_event command without any pre-configured scope."
+commands.deny = ["calendar_open_event"]

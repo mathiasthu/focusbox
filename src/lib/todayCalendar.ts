@@ -2,8 +2,9 @@
 //
 // The column shows 8 AM to 10 PM. Events come from Google Calendar (google_events in
 // today.rs), the "now" line from the clock, and the Up next task is drawn as a clay block
-// starting at the next five minutes. In v1 that block is only drawn here: nothing is ever
-// written to the calendar (the "Place tasks in calendar" setting is stored, not used yet).
+// starting at the next five minutes. That block is only drawn here, never written to the
+// calendar (the "Place tasks in calendar" setting is stored, not used yet). Creating and
+// deleting real events is calendarEdit.ts and calendar_edit.rs.
 
 export const DAY_START_HOUR = 8;
 export const DAY_END_HOUR = 22;
@@ -25,10 +26,20 @@ export interface CalEvent {
   focusTime?: boolean;
   /** Index of its calendar: picks one of the tints. */
   calendar: number;
+  /** Details for the event card and for editing (today.rs `EventOut`). Optional: old data and tests omit them. */
+  calendarId?: string;
+  calendarName?: string;
+  /** The calendar's access role is owner or writer. */
+  canEdit?: boolean;
+  htmlLink?: string;
+  location?: string;
+  /** As Google sends it, maybe HTML: calendarEdit.ts `htmlToText` makes it plain text. */
+  description?: string;
 }
 
 export interface Placed {
   id: string;
+  calendarId?: string;
   title: string;
   top: number;
   height: number;
@@ -133,6 +144,7 @@ export function layoutEvents(events: CalEvent[], now: number): Placed[] {
       const top = minToPx(item.a);
       placed.push({
         id: item.e.id,
+        calendarId: item.e.calendarId,
         title: item.e.title,
         top,
         height: Math.max(MIN_BLOCK_PX, minToPx(item.b - item.a)),

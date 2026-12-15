@@ -20,6 +20,19 @@ export interface TodayStatus {
   google: GoogleState;
   /** The connected account, when known. */
   googleEmail: string | null;
+  /**
+   * Google editing is granted (the calendar.events scope): events can be created and
+   * deleted. False until the user reconnects after the upgrade from read-only. Optional so
+   * older fixtures still type-check; a missing value means "no".
+   */
+  canEdit?: boolean;
+}
+
+/** A calendar new events can go into (calendar_list_writable). */
+export interface WritableCalendar {
+  id: string;
+  name: string;
+  primary: boolean;
 }
 
 export type GoogleState = "unavailable" | "disconnected" | "connected" | "reconnect";
@@ -62,6 +75,13 @@ export interface TodayBridge {
   claudeClearKey(): Promise<void>;
   googleConnect(): Promise<string>;
   googleDisconnect(): Promise<void>;
+  /** Returns the new event's id. Times are RFC 3339 with an offset. */
+  calendarCreate(calendarId: string, title: string, start: string, end: string, timeZone: string): Promise<string>;
+  /** For a repeating event, `eventId` is the occurrence's id: only that one is deleted. */
+  calendarDelete(calendarId: string, eventId: string): Promise<void>;
+  calendarWritable(): Promise<WritableCalendar[]>;
+  /** Opens an event's Google Calendar link in the browser (checked again in Rust). */
+  calendarOpen(link: string): Promise<void>;
 }
 
 const real: TodayBridge = {
@@ -78,6 +98,11 @@ const real: TodayBridge = {
   claudeClearKey: () => invoke("claude_clear_key"),
   googleConnect: () => invoke<string>("google_connect"),
   googleDisconnect: () => invoke("google_disconnect"),
+  calendarCreate: (calendarId, title, start, end, timeZone) =>
+    invoke<string>("calendar_create_event", { calendarId, title, start, end, timeZone }),
+  calendarDelete: (calendarId, eventId) => invoke("calendar_delete_event", { calendarId, eventId }),
+  calendarWritable: () => invoke<WritableCalendar[]>("calendar_list_writable"),
+  calendarOpen: (link) => invoke("calendar_open_event", { link }),
 };
 
 let bridge: Promise<TodayBridge> | null = null;
@@ -115,6 +140,9 @@ export function errorText(e: unknown, service = "the service"): string {
   if (code === "reconnect") return "Google signed Focusbox out. Reconnect to see your calendar";
   if (code === "no_client") return GOOGLE_UNAVAILABLE;
   if (code === "not_connected") return "Google Calendar isn't connected";
+  if (code === "no_edit_scope") return "To delete or add events, reconnect Google";
+  if (code === "forbidden") return "Google didn't allow that. Reconnect Google, or check the calendar can be edited";
+  if (code === "not_found") return "Google Calendar couldn't find that calendar";
   if (code.startsWith("bad_request")) return "That request didn't work";
   return "Something went wrong";
 }

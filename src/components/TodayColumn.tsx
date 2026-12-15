@@ -14,6 +14,7 @@ import {
 import type { LeftTab } from "../lib/todaySettings";
 import { GOOGLE_UNAVAILABLE } from "../lib/todayBridge";
 import type { RankedTask } from "../lib/todayRank";
+import CalendarEditLayer from "./CalendarEditLayer";
 
 interface Props {
   today: TodayState;
@@ -32,7 +33,8 @@ interface Props {
 
 // Left column of the Today view (wide windows only, like the habits column it shares a
 // slot with): a day calendar from 8 AM to 10 PM with today's Google Calendar events, the
-// "now" line and the Up next task as a clay block. Nothing here writes to the calendar.
+// "now" line and the Up next task as a clay block. Events open a card (details, delete) and
+// dragging on empty time draws a new event: that lives in CalendarEditLayer.tsx.
 export default function TodayColumn({ today, habitsOn, tab, onTab, habits, upNext, nowUntil, onConnectCalendar, connecting }: Props) {
   const showToday = !habitsOn || tab === "today";
   return (
@@ -174,7 +176,7 @@ function DayCalendar({
             Finish signing in in your browser. Closed it? Tap the button again.
           </span>
         )}
-        <span className="setting__hint">Read-only. Focusbox never changes your calendar.</span>
+        <span className="setting__hint">Focusbox only changes your calendar when you add or delete an event here.</span>
       </div>
     );
   }
@@ -230,24 +232,16 @@ function DayCalendar({
             {(now === null || Math.abs(now - h.top) * k > 14) && <span className="today-cal__hour-label">{h.label}</span>}
           </div>
         ))}
-        <ul className="today-cal__events" aria-label="Today's events">
-          {placed.map((p) => (
-            <li
-              key={p.id + p.top}
-              className={`today-cal__event today-tint-${p.tint}${p.height * k < 30 ? " today-cal__event--short" : ""}`}
-              style={{
-                top: p.top * k,
-                height: p.height * k - 2,
-                left: `calc(${(p.col / p.cols) * 100}% + 4px)`,
-                width: `calc(${100 / p.cols}% - 8px)`,
-              }}
-              title={`${p.title} · ${p.time}`}
-            >
-              <span className="today-cal__event-title">{p.title}</span>
-              {p.height * k >= 40 && <span className="today-cal__event-time">{p.time}</span>}
-            </li>
-          ))}
-        </ul>
+        <CalendarEditLayer
+          events={events}
+          placed={placed}
+          k={k}
+          now={today.now}
+          accountCanEdit={today.status.canEdit === true}
+          refresh={today.refreshGoogle}
+          onReconnect={onConnect}
+          connecting={connecting}
+        />
         {block && upNext && (
           <div
             className={`today-cal__upnext${block.tight ? " today-cal__upnext--tight" : ""}`}

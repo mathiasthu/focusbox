@@ -38,6 +38,10 @@ macro_rules! app_commands {
             crate::today::google_connect,
             crate::today::google_disconnect,
             crate::today::google_events,
+            crate::today::calendar_edit::calendar_create_event,
+            crate::today::calendar_edit::calendar_delete_event,
+            crate::today::calendar_edit::calendar_list_writable,
+            crate::today::calendar_edit::calendar_open_event,
             crate::relaunch::app_relaunch
         ]
     };
@@ -225,6 +229,10 @@ mod acl_tests {
             "claude_set_key",
             "claude_complete",
             "google_events",
+            "calendar_create_event",
+            "calendar_delete_event",
+            "calendar_list_writable",
+            "calendar_open_event",
         ] {
             let r = call(&main, cmd);
             assert!(r.is_err() && !denied(r.clone()), "main must reach {cmd}: {r:?}");
@@ -263,6 +271,10 @@ mod acl_tests {
             "google_connect",
             "google_disconnect",
             "google_events",
+            "calendar_create_event",
+            "calendar_delete_event",
+            "calendar_list_writable",
+            "calendar_open_event",
             "app_relaunch",
         ] {
             assert!(denied(call(&nudge, cmd)), "nudge must not reach {cmd}");
@@ -301,6 +313,10 @@ mod acl_tests {
             "google_connect",
             "google_disconnect",
             "google_events",
+            "calendar_create_event",
+            "calendar_delete_event",
+            "calendar_list_writable",
+            "calendar_open_event",
             "app_relaunch",
         ] {
             assert!(denied(call(&toast, cmd)), "toast must not reach {cmd}");
