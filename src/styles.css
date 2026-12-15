@@ -4274,6 +4274,17 @@ p.nudge__heading {
   padding: 0;
   list-style: none;
 }
+/* Topic labels (Haiku, Settings > Today): small and quiet, a hint over a few rows. */
+.tasks-topic + .tasks-topic {
+  margin-top: 6px;
+}
+.tasks-topic__label {
+  margin: 8px 2px 2px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-faint);
+}
 .tasks-row {
   display: flex;
   align-items: flex-start;

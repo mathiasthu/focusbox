@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { loadLater } from "./lib/loadLater";
 import { applyZoom, getStoredZoom, storeZoom, zoomForKey, zoomSupported } from "./lib/zoom";
 import { isReloadKey, reloadApp } from "./lib/reload";
+import { getTaskTopicsOn, storeTaskTopicsOn } from "./lib/taskTopics";
 import type { Editor } from "@tiptap/react";
 import Timer, { type TimerHandle } from "./components/Timer";
 import StartTimerPrompt from "./components/StartTimerPrompt";
@@ -178,6 +179,12 @@ export default function App() {
   // synced. Secrets stay in the Keychain behind today.rs; see lib/todaySettings.ts.
   const [todayEnabled, setTodayEnabled] = useState<boolean>(getTodayEnabled);
   const [todayModel, setTodayModel] = useState<TodayModel>(getTodayModel);
+  // Topic labels in the Tasks tab (Haiku). Device-local and off by default, like the model choice.
+  const [taskTopics, setTaskTopics] = useState<boolean>(getTaskTopicsOn);
+  const changeTaskTopics = (on: boolean) => {
+    setTaskTopics(on);
+    storeTaskTopicsOn(on);
+  };
   const [leftTab, setLeftTab] = useState<LeftTab>(getLeftTab);
   const [calConnecting, setCalConnecting] = useState(false);
   const calConnectSeq = useRef(0);
@@ -1032,7 +1039,13 @@ export default function App() {
               tab={leftTab}
               onTab={setLeftTab}
               habits={habitTracker}
-              tasks={<TasksTab now={todayView.now} onChanged={() => void todayView.reload()} />}
+              tasks={
+                <TasksTab
+                  now={todayView.now}
+                  onChanged={() => void todayView.reload()}
+                  topics={taskTopics && todayView.status?.claude === true}
+                />
+              }
               upNext={todayView.current}
               nowUntil={nowUntil}
               onConnectCalendar={() => void connectCalendar()}
@@ -1202,6 +1215,8 @@ export default function App() {
                   onEnabledChange: setTodayEnabled,
                   model: todayModel,
                   onModelChange: setTodayModel,
+                  topicsOn: taskTopics,
+                  onTopicsChange: changeTaskTopics,
                   onConnectionsChanged: (kind) => {
                     if (!todayOn) return;
                     // A Google change only needs the calendar; a Todoist or Claude key

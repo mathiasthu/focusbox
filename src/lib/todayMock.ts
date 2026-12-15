@@ -180,6 +180,24 @@ export const mockBridge: TodayBridge = {
         }),
       };
     }
+    if (system.startsWith("You sort a person's to-do items")) {
+      const rows = user.split("\n").filter((l) => l.includes(" | "));
+      const pick = (title: string, project: string) =>
+        /luxvps|momentum/i.test(project) || /pricing|onboarding|slides|firewall/i.test(title)
+          ? "Business"
+          : /invoice|accountant|pay|tax/i.test(title)
+            ? "Admin"
+            : "Personal";
+      return {
+        stopReason: "end_turn",
+        text: JSON.stringify({
+          tasks: rows.map((l) => {
+            const [id, title, project] = l.split(" | ");
+            return { id, topic: pick(title, project) };
+          }),
+        }),
+      };
+    }
     if (system.startsWith("You pick")) {
       return {
         stopReason: "end_turn",

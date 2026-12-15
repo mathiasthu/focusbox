@@ -8,6 +8,9 @@ interface Props {
   onEnabledChange: (on: boolean) => void;
   model: TodayModel;
   onModelChange: (m: TodayModel) => void;
+  /** Topic labels over the Tasks tab (Claude Haiku). */
+  topicsOn: boolean;
+  onTopicsChange: (on: boolean) => void;
   /** A key or connection changed: the Today view should fetch again. */
   onConnectionsChanged: (kind: "todoist" | "claude" | "google") => void;
 }
@@ -234,7 +237,7 @@ function CalendarTarget() {
 
 // Settings → "Today": the switch and the model. It is Off by default (like the habit
 // tracker); with it Off nothing below the switch renders.
-export default function TodaySettings({ enabled, onEnabledChange, model, onModelChange }: Props) {
+export default function TodaySettings({ enabled, onEnabledChange, model, onModelChange, topicsOn, onTopicsChange }: Props) {
   return (
     <>
       <div className="setting setting--col">
@@ -271,6 +274,24 @@ export default function TodaySettings({ enabled, onEnabledChange, model, onModel
           <p className="setting__hint today-settings__order">
             Ranking order: deadline or money at risk, someone waiting, priority, makes money, longest overdue.
           </p>
+          <div className="setting setting--col">
+            <div className="setting__row">
+              <span className="setting__label">Group tasks by topic</span>
+              <Segmented
+                label="Group tasks by topic"
+                value={topicsOn ? "on" : "off"}
+                options={[
+                  { value: "on", label: "On" },
+                  { value: "off", label: "Off" },
+                ]}
+                onChange={(v) => onTopicsChange(v === "on")}
+              />
+            </div>
+            <span className="setting__hint">
+              Claude Haiku puts small topic labels like Business or Admin over the Tasks tab. Only new or renamed
+              tasks are sent. Needs the Claude key.
+            </span>
+          </div>
           <CalendarTarget />
         </>
       )}

@@ -16,12 +16,28 @@ import {
   type ProjectRef,
   type TaskPatch,
 } from "../lib/todoistTasks";
+import {
+  groupByTopic,
+  knownTopics,
+  loadTopicCache,
+  mergeTopics,
+  parseTopics,
+  saveTopicCache,
+  tasksNeedingTopics,
+  TOPIC_SCHEMA,
+  TOPIC_SYSTEM,
+  topicUserPrompt,
+  type TopicCache,
+} from "../lib/taskTopics";
+import { MODEL_IDS } from "../lib/todaySettings";
 
 interface Props {
   /** Called after every change that reached Todoist, so the Today view loads again. */
   onChanged: () => void;
   /** Today's date as epoch ms (the app's clock, so a new day regroups the list). */
   now: number;
+  /** Small topic labels from Claude Haiku over each day's tasks (Settings > Today, needs the Claude key). */
+  topics?: boolean;
 }
 
 type RowState = { kind: "pending" } | { kind: "error"; message: string; retry: () => void };
@@ -29,7 +45,7 @@ type RowState = { kind: "pending" } | { kind: "error"; message: string; retry: (
 // The Tasks tab of the left column: what is overdue and due in the next 7 days, straight
 // from Todoist. Every change goes out at once; a row shows it is waiting, and on failure
 // it stays as it was with a Retry.
-export default function TasksTab({ onChanged, now }: Props) {
+export default function TasksTab({ onChanged, now, topics = false }: Props) {
   const [data, setData] = useState<{ tasks: ListTask[]; projects: ProjectRef[] } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [rows, setRows] = useState<Record<string, RowState>>({});
@@ -64,6 +80,40 @@ export default function TasksTab({ onChanged, now }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Topic labels: only tasks Haiku hasn't sorted yet (or that changed) are sent, one call at a
+  // time; a failed call isn't repeated for the same tasks until the next launch.
+  const [topicCache, setTopicCache] = useState<TopicCache>(loadTopicCache);
+  const topicBusy = useRef(false);
+  const topicFailed = useRef(new Set<string>());
+  useEffect(() => {
+    if (!topics || !data || topicBusy.current) return;
+    const need = tasksNeedingTopics(data.tasks, data.projects, topicCache).filter((t) => !topicFailed.current.has(t.id));
+    if (need.length === 0) return;
+    topicBusy.current = true;
+    void (async () => {
+      try {
+        const b = await getBridge();
+        const reply = await b.claude(
+          MODEL_IDS.haiku,
+          TOPIC_SYSTEM,
+          topicUserPrompt(need, data.projects, knownTopics(topicCache)),
+          TOPIC_SCHEMA,
+          2000,
+        );
+        const found = parseTopics(reply.text, new Set(need.map((t) => t.id)));
+        for (const t of need) if (!found[t.id]) topicFailed.current.add(t.id);
+        const next = mergeTopics(topicCache, found, data.tasks, data.projects);
+        saveTopicCache(next);
+        if (alive.current) setTopicCache(next);
+      } catch (e) {
+        for (const t of need) topicFailed.current.add(t.id);
+        console.error("Focusbox: could not sort tasks into topics.", e);
+      } finally {
+        topicBusy.current = false;
+      }
+    })();
+  }, [topics, data, topicCache]);
 
   const setRow = (id: string, s: RowState | null) =>
     setRows((r) => {
@@ -155,6 +205,29 @@ export default function TasksTab({ onChanged, now }: Props) {
   };
 
   const groups = useMemo(() => (data ? groupTasks(data.tasks, new Date(now)) : []), [data, now]);
+  const renderItem = (t: ListTask, groupKey: GroupKey) =>
+    data && (
+      <li key={t.id} className="tasks-list__item">
+        {editing === t.id ? (
+          <TaskEditor
+            task={t}
+            projects={data.projects}
+            onSave={(p) => save(t, p)}
+            onDelete={() => remove(t)}
+            onCancel={() => setEditing(null)}
+          />
+        ) : (
+          <TaskRow
+            task={t}
+            group={groupKey}
+            projects={data.projects}
+            state={rows[t.id]}
+            onComplete={() => complete(t)}
+            onOpen={() => setEditing(t.id)}
+          />
+        )}
+      </li>
+    );
 
   return (
     <div className="tasks-tab">
@@ -211,30 +284,14 @@ export default function TasksTab({ onChanged, now }: Props) {
               {g.label}
               <span className="tasks-group__count">{g.tasks.length}</span>
             </h3>
-            <ul className="tasks-list">
-              {g.tasks.map((t) => (
-                <li key={t.id} className="tasks-list__item">
-                  {editing === t.id ? (
-                    <TaskEditor
-                      task={t}
-                      projects={data.projects}
-                      onSave={(p) => save(t, p)}
-                      onDelete={() => remove(t)}
-                      onCancel={() => setEditing(null)}
-                    />
-                  ) : (
-                    <TaskRow
-                      task={t}
-                      group={g.key}
-                      projects={data.projects}
-                      state={rows[t.id]}
-                      onComplete={() => complete(t)}
-                      onOpen={() => setEditing(t.id)}
-                    />
-                  )}
-                </li>
-              ))}
-            </ul>
+            {topics
+              ? groupByTopic(g.tasks, (id) => topicCache[id]?.topic ?? null).map((tg) => (
+                  <div key={tg.topic ?? "-"} className="tasks-topic">
+                    {tg.topic && <h4 className="tasks-topic__label">{tg.topic}</h4>}
+                    <ul className="tasks-list">{tg.tasks.map((t) => renderItem(t, g.key))}</ul>
+                  </div>
+                ))
+              : <ul className="tasks-list">{g.tasks.map((t) => renderItem(t, g.key))}</ul>}
           </section>
         ))}
     </div>
