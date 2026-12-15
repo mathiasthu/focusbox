@@ -5,7 +5,7 @@ import { SUPPORT_URL, SUPPORT_EMAIL, APP_VERSION } from "../lib/config";
 import { isTrayAvailable } from "../lib/tray";
 import { isAutostartAvailable } from "../lib/autostart";
 import { playChime, SOUNDS, type SoundId } from "../lib/chime";
-import { ZOOM_STEPS, zoomLabel } from "../lib/zoom";
+import { stepZoom, ZOOM_DEFAULT, ZOOM_STEPS, zoomLabel } from "../lib/zoom";
 
 const zoomKeys = /\bMac/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
   ? "use ⌘+, ⌘− and ⌘0"
@@ -305,21 +305,38 @@ function SettingsDialog({
             {zoom !== null && (
               <div className="setting setting--col">
                 <div className="setting__row">
-                  <label className="setting__label" htmlFor="settings-zoom">
-                    Zoom
-                  </label>
-                  <select
-                    id="settings-zoom"
-                    className="account__input setting__select"
-                    value={String(zoom)}
-                    onChange={(e) => onZoomChange(Number(e.target.value))}
-                  >
-                    {ZOOM_STEPS.map((z) => (
-                      <option key={z} value={String(z)}>
-                        {zoomLabel(z)}
-                      </option>
-                    ))}
-                  </select>
+                  <span className="setting__label">Zoom</span>
+                  {/* Same pill as Appearance and the On/Off rows: step out, the level (click
+                      for 100%), step in. */}
+                  <div className="segmented zoom-stepper" role="group" aria-label="Zoom">
+                    <button
+                      type="button"
+                      className="segmented__opt zoom-stepper__step"
+                      aria-label="Zoom out"
+                      disabled={zoom <= ZOOM_STEPS[0]}
+                      onClick={() => onZoomChange(stepZoom(zoom, -1))}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented__opt zoom-stepper__level"
+                      title="Back to 100%"
+                      aria-label={`Zoom ${zoomLabel(zoom)}, back to 100%`}
+                      onClick={() => onZoomChange(ZOOM_DEFAULT)}
+                    >
+                      {zoomLabel(zoom)}
+                    </button>
+                    <button
+                      type="button"
+                      className="segmented__opt zoom-stepper__step"
+                      aria-label="Zoom in"
+                      disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+                      onClick={() => onZoomChange(stepZoom(zoom, 1))}
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
                 <span className="setting__hint">
                   Makes everything bigger or smaller. You can also {zoomKeys} to zoom in, out or back to 100%.

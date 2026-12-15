@@ -672,6 +672,24 @@ body.col-resizing * {
   background: var(--accent);
   color: var(--on-accent);
 }
+.segmented__opt:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.segmented__opt:disabled:hover {
+  color: var(--ink-soft);
+}
+/* Zoom (Settings > General): − level + in the segmented pill. */
+.zoom-stepper__step {
+  padding: 6px 12px;
+  font-size: 15px;
+  line-height: 1;
+}
+.zoom-stepper__level {
+  min-width: 58px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
 
 .swatches {
   display: inline-flex;
@@ -756,12 +774,6 @@ body.col-resizing * {
 .account__input:focus {
   outline: none;
   border-color: var(--accent);
-}
-/* A select that sits on the right of a settings row (Zoom), sized to its content. */
-.setting__select {
-  width: auto;
-  min-width: 96px;
-  flex: none;
 }
 .account__row {
   display: flex;
