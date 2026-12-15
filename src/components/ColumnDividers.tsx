@@ -6,6 +6,7 @@ import {
   LEFT_MAX,
   LEFT_MIN,
   NOTES_MIN,
+  dragTo,
   load,
   resolve,
   save,
@@ -83,7 +84,9 @@ export default function ColumnDividers({ layout }: { layout: ColumnLayout }) {
     if (dragging !== which || !start.current) return;
     const dx = e.clientX - start.current.x;
     const base = which === "left" ? start.current.widths.left : start.current.widths.focus;
-    setStored(set(which, base + dx));
+    // Near the default width it snaps to it (stored as null, so it keeps following the window).
+    const px = dragTo(which, base + dx, total, which === "left" ? base + dx : widths.left);
+    setStored(which === "left" ? { ...stored, left: px } : { ...stored, focus: px });
   };
   const onPointerUp = (which: Which) => (e: PointerEvent<HTMLDivElement>) => {
     if (dragging !== which) return;

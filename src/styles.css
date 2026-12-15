@@ -299,11 +299,11 @@ body.col-resizing * {
 /* Habit tracker (HabitTracker.tsx): a third column LEFT of the timer, only on wide
    windows. App.tsx adds .app--habits when the switch is on; below 1100px the column
    stays display:none (see .app__habits further down) and the layout is exactly the
-   two-column one above. 1100px = 280px habits + two columns of 410px, which is what
+   two-column one above. 1100px = 320px left column + timer 410px + notes, which is what
    the timer column needs (its dial is clamp(210px, 24vw, 300px), 264px at 1100px). */
 @media (min-width: 1100px) {
   .app--habits {
-    grid-template-columns: 280px 1fr 1fr;
+    grid-template-columns: 320px 1fr 1fr;
   }
   .app--habits .app__habits {
     display: flex;
@@ -353,7 +353,7 @@ body.col-resizing * {
   letter-spacing: 0.02em;
   color: var(--ink-faint);
   cursor: pointer;
-  transition: all 0.18s;
+  transition: color 0.18s, background-color 0.18s, border-color 0.18s, box-shadow 0.18s, opacity 0.18s, transform 0.18s;
 }
 .support:hover {
   color: var(--accent);
@@ -377,7 +377,7 @@ body.col-resizing * {
   background: transparent;
   color: var(--ink-faint);
   cursor: pointer;
-  transition: all 0.18s;
+  transition: color 0.18s, background-color 0.18s, border-color 0.18s, box-shadow 0.18s, opacity 0.18s, transform 0.18s;
 }
 .iconbtn:hover {
   background: var(--surface, var(--paper));
@@ -403,8 +403,10 @@ body.col-resizing * {
   z-index: 1000;
   display: grid;
   place-items: center;
-  background: rgba(20, 14, 8, 0.34);
-  backdrop-filter: blur(3px);
+  /* A plain dim, no backdrop-filter: WebKit re-blurs the whole window behind the dialog
+     whenever anything under it changes (the timer ticking, a hover), which made Settings
+     feel sluggish in the app. */
+  background: rgba(20, 14, 8, 0.42);
   animation: fade-in 0.18s ease both;
 }
 
@@ -654,7 +656,7 @@ body.col-resizing * {
   padding: 6px 14px;
   border-radius: 999px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: color 0.15s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s, transform 0.15s;
 }
 .segmented__opt:hover {
   color: var(--ink);
@@ -705,7 +707,7 @@ body.col-resizing * {
   background: var(--paper);
   color: var(--ink-soft);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: color 0.15s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s, transform 0.15s;
 }
 .soundopt:hover {
   border-color: var(--accent);
@@ -763,7 +765,7 @@ body.col-resizing * {
   border-radius: 999px;
   padding: 7px 16px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: color 0.15s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s, transform 0.15s;
 }
 .account__btn:hover:not(:disabled) {
   color: var(--ink);
@@ -1060,7 +1062,7 @@ body.col-resizing * {
   background: var(--paper);
   color: var(--ink-soft);
   cursor: pointer;
-  transition: all 0.18s;
+  transition: color 0.18s, background-color 0.18s, border-color 0.18s, box-shadow 0.18s, opacity 0.18s, transform 0.18s;
 }
 .chip__unit {
   font-size: 10px;
@@ -1107,7 +1109,7 @@ body.col-resizing * {
   background: transparent;
   color: var(--ink);
   cursor: pointer;
-  transition: all 0.18s;
+  transition: color 0.18s, background-color 0.18s, border-color 0.18s, box-shadow 0.18s, opacity 0.18s, transform 0.18s;
 }
 .btn:hover {
   border-color: var(--ink-soft);
@@ -2007,7 +2009,7 @@ body.col-resizing * {
   background: transparent;
   color: var(--ink-soft);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: color 0.15s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s, transform 0.15s;
 }
 .tool:hover {
   background: var(--bg-2);
@@ -2207,7 +2209,7 @@ body.col-resizing * {
   border: 1.6px solid var(--line-strong);
   background: var(--paper);
   cursor: pointer;
-  transition: all 0.16s;
+  transition: color 0.16s, background-color 0.16s, border-color 0.16s, box-shadow 0.16s, opacity 0.16s, transform 0.16s;
 }
 .notes__editor ul[data-type="taskList"] input[type="checkbox"]:checked {
   background: var(--accent);
@@ -2732,7 +2734,7 @@ p.nudge__heading {
   background: var(--paper);
   color: var(--ink);
   cursor: pointer;
-  transition: all 0.15s;
+  transition: color 0.15s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s, transform 0.15s;
 }
 .nudge__btn:hover:not(:disabled) {
   border-color: var(--accent);

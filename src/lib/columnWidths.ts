@@ -4,11 +4,13 @@
 // synced: the sync server only accepts its fixed blob keys (see CLAUDE.md), and a window
 // width on one machine means nothing on another.
 //
-// null means "never dragged": the left column keeps its 280px and the timer column
-// shares the rest equally with the notes, exactly the old 280px / 1fr / 1fr layout.
+// null means "never dragged": the left column keeps its default width and the timer
+// column shares the rest equally with the notes (LEFT_DEFAULT / 1fr / 1fr).
 
-export const LEFT_DEFAULT = 280;
-export const LEFT_MIN = 220;
+/** Default and minimum of the left column. Its header (Today / Tasks / Habits tabs and the
+ *  date) needs 294px; below 300 the date was cut off and the column scrolled sideways. */
+export const LEFT_DEFAULT = 320;
+export const LEFT_MIN = 300;
 export const LEFT_MAX = 440;
 /** The timer column needs this much for its dial and preset chips. */
 export const FOCUS_MIN = 410;
@@ -17,6 +19,8 @@ export const NOTES_MIN = 320;
 export const LEFT_BREAKPOINT = 1100;
 /** Arrow keys move a divider by this much (Shift: four times as far). */
 export const KEY_STEP = 16;
+/** Dragging a divider this close to a column's default width snaps it to the default. */
+export const SNAP_PX = 16;
 
 const KEY = "focusbox-column-widths";
 
@@ -53,6 +57,18 @@ export function resolve(stored: Stored, total: number, leftShown: boolean): Widt
   const hi = rest - NOTES_MIN;
   const focus = hi >= FOCUS_MIN ? clamp(stored.focus ?? even, FOCUS_MIN, hi) : even;
   return { left, focus };
+}
+
+/** The default width of a column: LEFT_DEFAULT for the left one; for the timer column an
+ *  even split of what the left column leaves. */
+export function defaultWidth(which: "left" | "focus", total: number, left: number): number {
+  return which === "left" ? LEFT_DEFAULT : Math.round((total - left) / 2);
+}
+
+/** What a drag to `px` stores: null (the default, so it follows later window sizes) when it
+ *  lands within SNAP_PX of the default width, else the rounded width. */
+export function dragTo(which: "left" | "focus", px: number, total: number, left: number): number | null {
+  return Math.abs(px - defaultWidth(which, total, left)) <= SNAP_PX ? null : Math.round(px);
 }
 
 export function load(): Stored {
