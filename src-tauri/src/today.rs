@@ -539,15 +539,22 @@ pub struct SubtaskIn {
     pub request_id: String,
 }
 
-/// "Add as subtasks": one Todoist task per step under `parent_id`. Returns how many were
-/// added; stops at the first failure so the caller can say how far it got.
+/// The id of a task Todoist just created, from the POST reply. None when the reply has no
+/// usable id (the task still exists, so the caller counts it as created).
+pub(crate) fn created_id(reply: &Value) -> Option<String> {
+    reply.get("id").and_then(Value::as_str).filter(|id| valid_id(id)).map(String::from)
+}
+
+/// "Add as subtasks" and Today's 3 steps: one Todoist task per step under `parent_id`.
+/// Returns one entry per task created, in order: its Todoist id, or None if Todoist's reply
+/// had none. Stops at the first failure, so the list length says how far it got.
 #[tauri::command]
 pub async fn today_add_subtasks(
     td: State<'_, Arc<Todoist>>,
     t: State<'_, Arc<Today>>,
     parent_id: String,
     items: Vec<SubtaskIn>,
-) -> Result<usize, String> {
+) -> Result<Vec<Option<String>>, String> {
     if !valid_id(&parent_id) || items.is_empty() || items.len() > 10 {
         return Err("bad_request".into());
     }
@@ -558,19 +565,35 @@ pub async fn today_add_subtasks(
         }
     }
     let token = todoist_token(td.inner()).await?;
-    let mut added = 0;
+    let mut added = Vec::new();
     for it in items {
         let mut body = json!({ "content": it.content.trim(), "parent_id": parent_id });
         if let Some(m) = it.minutes.filter(|m| (1..=600).contains(m)) {
             body["duration"] = json!(m);
             body["duration_unit"] = json!("minute");
         }
-        if let Err(e) = todoist_post(&t, &token, TODOIST_TASKS, &it.request_id, Some(body)).await {
-            return if added == 0 { Err(e) } else { Ok(added) };
+        match todoist_post(&t, &token, TODOIST_TASKS, &it.request_id, Some(body)).await {
+            Ok(reply) => added.push(created_id(&reply)),
+            Err(e) => return if added.is_empty() { Err(e) } else { Ok(added) },
         }
-        added += 1;
     }
     Ok(added)
+}
+
+/// Untick a step in the notes: reopen the Todoist subtask that was completed. The caller
+/// supplies the request id and reuses it when it retries the same change.
+#[tauri::command]
+pub async fn today_reopen_task(
+    td: State<'_, Arc<Todoist>>,
+    t: State<'_, Arc<Today>>,
+    id: String,
+    request_id: String,
+) -> Result<(), String> {
+    if !valid_id(&id) || !valid_request_id(&request_id) {
+        return Err("bad_request".into());
+    }
+    let token = todoist_token(td.inner()).await?;
+    todoist_post(&t, &token, &format!("{TODOIST_TASKS}/{id}/reopen"), &request_id, None).await.map(|_| ())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1208,6 +1231,15 @@ mod tests {
         assert!(!valid_id("a?b"));
         assert!(valid_request_id(&uuid::Uuid::new_v4().to_string()));
         assert!(!valid_request_id("not a uuid"));
+    }
+
+    #[test]
+    fn created_subtask_id_is_read_from_the_reply() {
+        assert_eq!(created_id(&json!({ "id": "6Jf8VQXxpwv56VQ7", "content": "x" })).as_deref(), Some("6Jf8VQXxpwv56VQ7"));
+        assert_eq!(created_id(&json!({ "content": "x" })), None);
+        assert_eq!(created_id(&json!({ "id": "../projects" })), None);
+        assert_eq!(created_id(&json!({ "id": 12 })), None);
+        assert_eq!(created_id(&Value::Null), None);
     }
 
     #[test]

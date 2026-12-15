@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-today-reopen-task"
+description = "Enables the today_reopen_task command without any pre-configured scope."
+commands.allow = ["today_reopen_task"]
+
+[[permission]]
+identifier = "deny-today-reopen-task"
+description = "Denies the today_reopen_task command without any pre-configured scope."
+commands.deny = ["today_reopen_task"]

@@ -67,7 +67,12 @@ export interface TodayBridge {
   status(): Promise<TodayStatus>;
   tasks(): Promise<TodayTask[]>;
   closeTask(id: string, requestId: string): Promise<void>;
+  /** How many subtasks were created (Ask's "Add as subtasks"). */
   addSubtasks(parentId: string, items: SubtaskIn[]): Promise<number>;
+  /** One entry per subtask created, in order: its Todoist id, or null if Todoist sent none. Stops at the first failure. */
+  createSubtasks(parentId: string, items: SubtaskIn[]): Promise<(string | null)[]>;
+  /** Undo a Done: the task is active again (notes steps: unticked). */
+  reopenTask(id: string, requestId: string): Promise<void>;
   claude(model: string, system: string, user: string, schema: object | null, maxTokens: number): Promise<ClaudeReply>;
   events(timeMin: string, timeMax: string): Promise<CalEvent[]>;
   /** The Tasks tab (todoist_tasks.rs): overdue and next 7 days, plus the projects. */
@@ -94,7 +99,10 @@ const real: TodayBridge = {
   status: () => invoke<TodayStatus>("today_status"),
   tasks: () => invoke<TodayTask[]>("today_tasks"),
   closeTask: (id, requestId) => invoke("today_close_task", { id, requestId }),
-  addSubtasks: (parentId, items) => invoke<number>("today_add_subtasks", { parentId, items }),
+  addSubtasks: (parentId, items) =>
+    invoke<(string | null)[]>("today_add_subtasks", { parentId, items }).then((ids) => ids.length),
+  createSubtasks: (parentId, items) => invoke<(string | null)[]>("today_add_subtasks", { parentId, items }),
+  reopenTask: (id, requestId) => invoke("today_reopen_task", { id, requestId }),
   claude: (model, system, user, schema, maxTokens) =>
     invoke<ClaudeReply>("claude_complete", { model, system, user, schema, maxTokens }),
   events: (timeMin, timeMax) => invoke<CalEvent[]>("google_events", { timeMin, timeMax }),

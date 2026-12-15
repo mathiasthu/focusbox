@@ -99,7 +99,7 @@ export interface PendingDone {
   item: RankedTask;
 }
 
-export function useToday(enabled: boolean, model: TodayModel) {
+export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items: RankedTask[]) => void) {
   const [status, setStatus] = useState<TodayStatus | null>(null);
   const [ranked, setRanked] = useState<RankedTask[] | null>(null);
   const [source, setSource] = useState<"ai" | "local" | null>(null);
@@ -143,6 +143,8 @@ export function useToday(enabled: boolean, model: TodayModel) {
   modelRef.current = model;
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
+  const onConfirmRef = useRef(onConfirm);
+  onConfirmRef.current = onConfirm;
 
   const today = dayKey(new Date(now));
 
@@ -540,7 +542,14 @@ export function useToday(enabled: boolean, model: TodayModel) {
       skippedRef.current = skippedRef.current.filter((id) => !p.ids.includes(id));
       saveJson(K_SKIPPED, { day: p.day, ids: skippedRef.current });
     }
+    const wasConfirmed = p.confirmed;
     setPick(confirmPick(p));
+    if (!wasConfirmed) {
+      // Who the three are, with titles, for the notes (App writes them there).
+      const byId = new Map((rankedRef.current ?? []).map((r) => [r.task.id, r]));
+      const rows = p.ids.map((id) => byId.get(id)).filter((r): r is RankedTask => !!r);
+      if (rows.length) onConfirmRef.current?.(rows);
+    }
   }, [setPick]);
 
   /** Proposal: put `item` at row `index`. */

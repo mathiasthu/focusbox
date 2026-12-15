@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "today_tasks",
     "today_close_task",
     "today_add_subtasks",
+    "today_reopen_task",
     "todoist_tasks_list",
     "todoist_task_quick_add",
     "todoist_task_update",
