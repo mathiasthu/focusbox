@@ -244,7 +244,15 @@ function TaskRow({
   // is left out of the small text under the title.
   const meta = rowMeta(task, group, projects).filter((m) => m !== `P${p}`);
   return (
-    <div className={`tasks-row${pending ? " tasks-row--pending" : ""}${state?.kind === "error" ? " tasks-row--error" : ""}`}>
+    // A click anywhere on the row opens the task, not just on its title; the check circle and
+    // the Retry link keep their own clicks. (The title stays a button for the keyboard.)
+    <div
+      className={`tasks-row${pending ? " tasks-row--pending" : ""}${state?.kind === "error" ? " tasks-row--error" : ""}`}
+      onClick={(e) => {
+        if (pending || (e.target as HTMLElement).closest("input, .tasks-link")) return;
+        onOpen();
+      }}
+    >
       <input
         type="checkbox"
         className={`tasks-row__check tasks-row__check--p${p}`}
@@ -255,7 +263,7 @@ function TaskRow({
         onChange={onComplete}
       />
       <div className="tasks-row__main">
-        <button type="button" className="tasks-row__title" onClick={onOpen} disabled={pending}>
+        <button type="button" className="tasks-row__title" disabled={pending}>
           {task.content}
         </button>
         {meta.length > 0 && (
@@ -275,6 +283,66 @@ function TaskRow({
     </div>
   );
 }
+
+/** A pill that opens a small menu below it (the habit "…" menu's look), closing on a pick, a
+ *  click elsewhere or Escape. */
+function ChipMenu({
+  label,
+  icon,
+  ariaLabel,
+  children,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  ariaLabel: string;
+  children: (close: () => void) => React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+  return (
+    <div
+      className="tasks-chip-menu"
+      ref={rootRef}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.preventDefault();
+          e.stopPropagation(); // close the menu, not the editor
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        className={`tasks-chip${open ? " tasks-chip--open" : ""}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {icon}
+        <span className="tasks-chip__text">{label}</span>
+        <svg className="tasks-chip__caret" width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div className="habit__menu tasks-chip-menu__panel" role="menu" aria-label={ariaLabel}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const PRIO_NAMES: Record<number, string> = { 1: "Priority 1", 2: "Priority 2", 3: "Priority 3", 4: "No priority" };
 
 function TaskEditor({
   task,
@@ -297,6 +365,7 @@ function TaskEditor({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const titleRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => titleRef.current?.focus(), []);
+  const projectName = projects.find((p) => p.id === project)?.name ?? "Project";
 
   const canSave = title.trim().length > 0;
   const submit = () => {
@@ -314,77 +383,118 @@ function TaskEditor({
       e.preventDefault();
       e.stopPropagation();
       onCancel();
-    } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+    } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
       e.preventDefault();
       submit();
     }
   };
 
   return (
+    // Same shape as a task row: the priority ring, then the title, then small pills for the
+    // date, priority and project, so editing looks like the row it replaces.
     <div className="tasks-edit" onKeyDown={keys}>
-      <label className="tasks-edit__field">
-        <span>Title</span>
-        <input ref={titleRef} type="text" value={title} maxLength={500} onChange={(e) => setTitle(e.target.value)} />
-      </label>
-      <label className="tasks-edit__field">
-        <span>Due</span>
+      <div className="tasks-edit__top">
+        <span className={`prio-ring prio-ring--p${prio}`} aria-hidden="true" />
         <input
+          ref={titleRef}
+          className="tasks-edit__title"
           type="text"
-          value={due}
-          maxLength={200}
-          placeholder="tomorrow, fri 3pm, or empty for none"
-          onChange={(e) => setDue(e.target.value)}
+          value={title}
+          maxLength={500}
+          placeholder="Task name"
+          aria-label="Task name"
+          onChange={(e) => setTitle(e.target.value)}
         />
-      </label>
-      <div className="tasks-edit__row">
-        <div className="tasks-edit__field" role="group" aria-label="Priority">
-          <span>Priority</span>
-          <div className="tasks-edit__prio">
-            {[1, 2, 3, 4].map((n) => (
+      </div>
+      <div className="tasks-edit__chips">
+        <label className="tasks-chip tasks-chip--input" title="Due: tomorrow, fri 3pm, 20 dec; empty for none">
+          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="3" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" fill="none" />
+            <path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+          <input
+            type="text"
+            value={due}
+            maxLength={200}
+            placeholder="No date"
+            aria-label="Due date"
+            size={Math.max(7, due.length + 1)}
+            onChange={(e) => setDue(e.target.value)}
+          />
+        </label>
+        <ChipMenu
+          label={prio === 4 ? "P4" : `P${prio}`}
+          ariaLabel="Priority"
+          icon={<span className={`prio-ring prio-ring--small prio-ring--p${prio}`} aria-hidden="true" />}
+        >
+          {(close) =>
+            [1, 2, 3, 4].map((n) => (
               <button
                 key={n}
                 type="button"
-                className={`tasks-edit__prio-opt tasks-edit__prio-opt--p${n}${prio === n ? " tasks-edit__prio-opt--on" : ""}`}
-                aria-pressed={prio === n}
-                onClick={() => setPrio(n)}
+                role="menuitemradio"
+                aria-checked={prio === n}
+                className={`habit__menu-item tasks-chip-menu__item${prio === n ? " tasks-chip-menu__item--on" : ""}`}
+                onClick={() => {
+                  setPrio(n);
+                  close();
+                }}
               >
-                P{n}
+                <span className={`prio-ring prio-ring--small prio-ring--p${n}`} aria-hidden="true" />
+                {PRIO_NAMES[n]}
               </button>
-            ))}
-          </div>
-        </div>
-        <label className="tasks-edit__field tasks-edit__field--grow">
-          <span>Project</span>
-          <select value={project} onChange={(e) => setProject(e.target.value)}>
-            {!projects.some((p) => p.id === project) && <option value={project}>Current project</option>}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            ))
+          }
+        </ChipMenu>
+        <ChipMenu
+          label={projectName}
+          ariaLabel="Project"
+          icon={
+            <span className="tasks-chip__hash" aria-hidden="true">
+              #
+            </span>
+          }
+        >
+          {(close) =>
+            projects.map((pr) => (
+              <button
+                key={pr.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={project === pr.id}
+                className={`habit__menu-item tasks-chip-menu__item${project === pr.id ? " tasks-chip-menu__item--on" : ""}`}
+                onClick={() => {
+                  setProject(pr.id);
+                  close();
+                }}
+              >
+                {pr.name}
+              </button>
+            ))
+          }
+        </ChipMenu>
       </div>
       {confirmDelete ? (
         <div className="tasks-edit__actions" role="alertdialog" aria-label="Delete task">
           <span className="tasks-edit__confirm">Delete this task for good?</span>
-          <button type="button" className="btn tasks-edit__danger" onClick={onDelete}>
-            Delete
-          </button>
-          <button type="button" className="btn btn--ghost" onClick={() => setConfirmDelete(false)}>
+          <span className="tasks-edit__spacer" />
+          <button type="button" className="upnext__quiet" onClick={() => setConfirmDelete(false)}>
             Keep it
+          </button>
+          <button type="button" className="tasks-edit__btn tasks-edit__btn--danger" onClick={onDelete}>
+            Delete
           </button>
         </div>
       ) : (
         <div className="tasks-edit__actions">
-          <button type="button" className="btn tasks-edit__delete" onClick={() => setConfirmDelete(true)}>
+          <button type="button" className="upnext__quiet tasks-edit__delete" onClick={() => setConfirmDelete(true)}>
             Delete
           </button>
           <span className="tasks-edit__spacer" />
-          <button type="button" className="btn btn--ghost" onClick={onCancel}>
+          <button type="button" className="upnext__quiet" onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="btn btn--primary" disabled={!canSave} onClick={submit}>
+          <button type="button" className="tasks-edit__btn" disabled={!canSave} onClick={submit}>
             Save
           </button>
         </div>
