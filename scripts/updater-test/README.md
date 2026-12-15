@@ -1,8 +1,8 @@
 # Local update-and-relaunch test (macOS)
 
 Checks a real update end to end on this Mac, without GitHub: an old build finds a newer
-build on a local `latest.json`, downloads it, shows "Focusbox <version> is ready", presses
-"Restart now" by itself (test builds only), installs it and must come back as the new
+build on a local `latest.json`, downloads it, shows "Focusbox <version> is available", presses
+"Update and restart" by itself (test builds only), installs it and must come back as the new
 version.
 
 The test builds use their own name and identifier (`FocusboxUpdTest`,

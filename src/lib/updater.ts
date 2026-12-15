@@ -1,18 +1,21 @@
 // Auto-update (desktop app only). App.tsx calls checkAndDownload() on launch, every 4 hours
 // and after the machine wakes (updateSchedule.ts). A newer, signed build is downloaded
-// quietly in the background; only then does the app show "Focusbox <version> is ready".
-// Nothing is installed or restarted until the user taps "Restart now". No-ops in the
+// quietly in the background; only then does the app show "Focusbox <version> is available".
+// Nothing is installed or restarted until the user taps "Update and restart". No-ops in the
 // browser (the plugins only exist inside the Tauri shell).
 import type { Update } from "@tauri-apps/plugin-updater";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** True inside the desktop app, where updates exist ("Check for updates" in Settings). */
+export const updatesSupported = (): boolean => isTauri;
 
 export interface UpdateInfo {
   version: string;
   notes?: string;
 }
 
-// The downloaded update, waiting for "Restart now". Kept across checks: a later check that
+// The downloaded update, waiting for "Update and restart". Kept across checks: a later check that
 // finds the same version reuses it instead of downloading again.
 let ready: Update | null = null;
 let inFlight: Promise<UpdateInfo | null> | null = null;

@@ -550,6 +550,32 @@ body.col-resizing * {
   flex: none;
   margin-top: 12px;
 }
+.modal__foot-btn {
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.modal__foot-btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+.modal__foot-btn:disabled {
+  cursor: default;
+  text-decoration: none;
+}
+.modal__foot-btn--strong {
+  color: var(--accent);
+  font-weight: 700;
+}
+.modal__foot-btn--strong:hover:not(:disabled) {
+  color: var(--accent-deep);
+}
 /* Narrow windows and phones: the list becomes a scrollable row above the options. */
 @media (max-width: 600px) {
   .modal--settings {

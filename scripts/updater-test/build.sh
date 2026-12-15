@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the two local test apps for the update-and-relaunch test (see README.md):
-#   old: version OLD, built with the "press Restart now by itself" test flag
+#   old: version OLD, built with the "press Update and restart by itself" test flag
 #   new: version NEW, whose .app.tar.gz + .sig + latest.json are served by run.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."

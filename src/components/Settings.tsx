@@ -65,6 +65,10 @@ interface Props {
   /** Section to show each time the dialog opens (default General). */
   initialSection?: SettingsSectionId;
   onClose: () => void;
+  /** Desktop only: look for an update now; resolves to the version ready to install, or null. */
+  onCheckUpdates?: () => Promise<string | null>;
+  /** Install the downloaded update and restart. */
+  onInstallUpdate: () => void;
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
   accent: AccentId;
@@ -100,10 +104,56 @@ interface Props {
   today: ComponentProps<typeof TodaySettings> | null;
 }
 
+// "Check for updates" next to the version number. Found = already downloaded, so the
+// second button installs it and restarts, the same as the popup's "Update and restart".
+function UpdateCheck({ onCheck, onInstall }: { onCheck: () => Promise<string | null>; onInstall: () => void }) {
+  const [state, setState] = useState<{ kind: "idle" | "checking" | "latest" } | { kind: "found"; version: string }>({
+    kind: "idle",
+  });
+  const [installing, setInstalling] = useState(false);
+  const check = async () => {
+    setState({ kind: "checking" });
+    const version = await onCheck();
+    setState(version ? { kind: "found", version } : { kind: "latest" });
+  };
+  if (state.kind === "found") {
+    return (
+      <>
+        {" · "}v{state.version} is available{" "}
+        <button
+          type="button"
+          className="modal__foot-btn modal__foot-btn--strong"
+          disabled={installing}
+          onClick={() => {
+            setInstalling(true);
+            onInstall();
+          }}
+        >
+          {installing ? "Updating…" : "Update and restart"}
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      {" · "}
+      {state.kind === "latest" ? (
+        "You have the latest version"
+      ) : (
+        <button type="button" className="modal__foot-btn" disabled={state.kind === "checking"} onClick={check}>
+          {state.kind === "checking" ? "Checking…" : "Check for updates"}
+        </button>
+      )}
+    </>
+  );
+}
+
 function SettingsDialog({
   open,
   initialSection,
   onClose,
+  onCheckUpdates,
+  onInstallUpdate,
   themeMode,
   onThemeChange,
   accent,
@@ -478,7 +528,10 @@ function SettingsDialog({
           </div>
         </div>
 
-        <p className="modal__foot">Focusbox v{APP_VERSION}</p>
+        <p className="modal__foot">
+          Focusbox v{APP_VERSION}
+          {onCheckUpdates && <UpdateCheck onCheck={onCheckUpdates} onInstall={onInstallUpdate} />}
+        </p>
       </div>
     </div>
   );

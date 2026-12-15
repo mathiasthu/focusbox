@@ -46,8 +46,15 @@ import type { SettingsSectionId } from "./lib/settingsSections";
 import UpdateBanner from "./components/UpdateBanner";
 import NewTaskGuard from "./components/NewTaskGuard";
 import GuardStats from "./components/GuardStats";
-import { checkAndDownload, restartToApply } from "./lib/updater";
-import { checkReason, showUpdatePopup, TICK_MS, type ReadyUpdate } from "./lib/updateSchedule";
+import { checkAndDownload, restartToApply, updatesSupported } from "./lib/updater";
+import {
+  checkReason,
+  focusCheckDue,
+  showUpdatePopup,
+  TICK_MS,
+  type LaterChoice,
+  type ReadyUpdate,
+} from "./lib/updateSchedule";
 import { isTauri, loadState, saveState, type NotesDoc } from "./lib/store";
 import { getFocusedTask, clearFocused, markFocusedDone, clearDone } from "./lib/focusedLine";
 import type { SyncedTask } from "./lib/syncTypes";
@@ -173,9 +180,11 @@ export default function App() {
   const [autostart, setAutostart] = useState(false);
   // Latest tray display string, derived from Timer's onTick — null means "icon only".
   const [trayText, setTrayText] = useState<string | null>(null);
-  // A downloaded update waiting for "Restart now", and the check at which "Later" was tapped.
+  // A downloaded update waiting for "Update and restart", and when "Later" was tapped for it.
   const [updateReady, setUpdateReady] = useState<ReadyUpdate | null>(null);
-  const [updateLaterAt, setUpdateLaterAt] = useState<number | null>(null);
+  const [updateLater, setUpdateLater] = useState<LaterChoice | null>(null);
+  // When the last update check started (launch, timer, wake, window to front or Settings).
+  const lastUpdateCheck = useRef<number | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateError, setUpdateError] = useState(false);
   const editorRef = useRef<Editor | null>(null);
@@ -277,35 +286,47 @@ export default function App() {
     };
   }, []);
 
-  // App updates (desktop only; no-ops in the browser): check on launch, every 4 hours and
-  // after the machine wakes from sleep, downloading quietly (updateSchedule.ts, updater.ts).
-  // A one-minute tick drives it: a tick that comes far too late means the machine slept.
+  // App updates (desktop only; no-ops in the browser): check on launch, every 30 minutes,
+  // after the machine wakes from sleep and when the window comes to the front, downloading
+  // quietly (updateSchedule.ts, updater.ts). A one-minute tick drives the timed checks: a
+  // tick that comes far too late means the machine slept.
+  const runUpdateCheck = useCallback(async (): Promise<string | null> => {
+    lastUpdateCheck.current = Date.now();
+    const info = await checkAndDownload();
+    if (!info) return null;
+    setUpdateReady({ version: info.version, foundAt: Date.now() });
+    setUpdateError(false);
+    return info.version;
+  }, []);
   useEffect(() => {
     if (demo) return;
-    let live = true;
-    let lastCheck: number | null = null;
     let lastTick: number | null = null;
-    let found = 0;
     const tick = () => {
       const now = Date.now();
-      const reason = checkReason(now, lastCheck, lastTick);
+      const reason = checkReason(now, lastUpdateCheck.current, lastTick);
       lastTick = now;
-      if (!reason) return;
-      lastCheck = now;
-      void checkAndDownload().then((info) => {
-        if (!live || !info) return;
-        found += 1;
-        setUpdateReady({ version: info.version, foundAtCheck: found });
-        setUpdateError(false);
-      });
+      if (reason) void runUpdateCheck();
+    };
+    const onFront = () => {
+      if (document.visibilityState === "hidden") return;
+      if (focusCheckDue(Date.now(), lastUpdateCheck.current)) void runUpdateCheck();
     };
     tick();
     const t = window.setInterval(tick, TICK_MS);
+    window.addEventListener("focus", onFront);
+    document.addEventListener("visibilitychange", onFront);
     return () => {
-      live = false;
       window.clearInterval(t);
+      window.removeEventListener("focus", onFront);
+      document.removeEventListener("visibilitychange", onFront);
     };
-  }, [demo]);
+  }, [demo, runUpdateCheck]);
+  // "Check for updates" in Settings: check now, and if one is found show it even after "Later".
+  const checkUpdatesNow = useCallback(async (): Promise<string | null> => {
+    const version = await runUpdateCheck();
+    if (version) setUpdateLater(null);
+    return version;
+  }, [runUpdateCheck]);
 
   // Apply + persist the theme whenever it changes, and follow the OS when on
   // "system". (Applying is idempotent for both user and merged-remote changes.)
@@ -418,11 +439,11 @@ export default function App() {
   // side starts from "off" on every launch and only learns the real state from here.
   const focusText = focusTask?.text ?? null;
   const focusDone = focusTask?.done ?? false;
-  // "Focusbox <version> is ready": never while a timer is running or paused (it waits for
-  // the timer to end), and not again after "Later" until the next check finds it.
-  const updatePopup = showUpdatePopup(updateReady, updateLaterAt, timerStatus);
+  // "Focusbox <version> is available": never while a timer is running or paused (it waits
+  // for the timer to end), and not for 4 hours after "Later" for that version.
+  const updatePopup = showUpdatePopup(updateReady, updateLater, timerStatus, Date.now());
   // Local update test builds only (VITE_UPDATER_SELFTEST=1, see scripts/updater-test/):
-  // press "Restart now" by itself so a real update-and-relaunch can be checked end to end.
+  // press "Update and restart" by itself so a real update-and-relaunch can be checked end to end.
   // Vite turns the condition into a constant, so normal builds drop this entirely.
   useEffect(() => {
     if (import.meta.env.VITE_UPDATER_SELFTEST !== "1" || !updatePopup) return;
@@ -885,7 +906,7 @@ export default function App() {
     if (chime) playChime(chimeSound);
   }
 
-  // Install the downloaded update and start the new version, only on "Restart now". On
+  // Install the downloaded update and start the new version, only on "Update and restart". On
   // Windows the installer closes the app, installs and starts the new version itself.
   async function restartToUpdate() {
     setUpdateBusy(true);
@@ -1054,6 +1075,8 @@ export default function App() {
 
       <Settings
         open={settingsOpen}
+        onCheckUpdates={updatesSupported() && !demo ? checkUpdatesNow : undefined}
+        onInstallUpdate={restartToUpdate}
         initialSection={settingsSection}
         onClose={() => setSettingsOpen(false)}
         themeMode={themeMode}
@@ -1167,7 +1190,7 @@ export default function App() {
           busy={updateBusy}
           error={updateError}
           onRestart={restartToUpdate}
-          onLater={() => setUpdateLaterAt(updateReady.foundAtCheck)}
+          onLater={() => setUpdateLater({ version: updateReady.version, at: Date.now() })}
         />
       )}
     </div>

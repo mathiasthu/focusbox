@@ -7,7 +7,7 @@ interface Props {
 }
 
 // Small bottom-centre popup once an update has been downloaded. It never restarts on its
-// own; "Later" hides it until the next update check (or until the app quits).
+// own; "Later" hides it for 4 hours (or until a newer version is found, or the app quits).
 export default function UpdateBanner({ version, busy, error, onRestart, onLater }: Props) {
   return (
     <div className="update-toast" role="status">
@@ -16,12 +16,12 @@ export default function UpdateBanner({ version, busy, error, onRestart, onLater 
           "The update didn't install. Try again later."
         ) : (
           <>
-            Focusbox <strong>{version}</strong> is ready
+            Focusbox <strong>{version}</strong> is available
           </>
         )}
       </span>
       <button className="update-toast__btn" onClick={onRestart} disabled={busy}>
-        {busy ? "Restarting…" : "Restart now"}
+        {busy ? "Updating…" : "Update and restart"}
       </button>
       {!busy && (
         <button className="update-toast__later" onClick={onLater}>
