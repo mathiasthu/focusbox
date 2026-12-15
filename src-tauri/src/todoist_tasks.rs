@@ -149,6 +149,25 @@ fn clean_text(s: &str, max: usize) -> Option<String> {
     (!s.is_empty() && s.chars().count() <= max).then(|| s.to_string())
 }
 
+/// What the app needs back from a quick add: the new task's id (to set a picked project,
+/// priority or date on it) and whether Todoist found a date in the words.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickAdded {
+    pub id: String,
+    pub has_due: bool,
+}
+
+pub fn quick_added(v: &Value) -> QuickAdded {
+    let id = match v.get("id") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let has_due = v.get("due").is_some_and(|d| !d.is_null());
+    QuickAdded { id, has_due }
+}
+
 /// Quick add: Todoist reads the natural language ("Call Sam tomorrow p1 #Luxvps").
 #[tauri::command]
 pub async fn todoist_task_quick_add(
@@ -156,14 +175,16 @@ pub async fn todoist_task_quick_add(
     t: State<'_, Arc<Today>>,
     text: String,
     request_id: String,
-) -> Result<(), String> {
+) -> Result<QuickAdded, String> {
     let text = clean_text(&text, MAX_CONTENT_CHARS).ok_or("bad_request")?;
     if !valid_request_id(&request_id) {
         return Err("bad_request".into());
     }
     let token = todoist_token(td.inner()).await?;
     let url = format!("{TASKS_URL}/quick");
-    send(t.http(), reqwest::Method::POST, &token, &url, Some(&request_id), Some(json!({ "text": text }))).await.map(|_| ())
+    send(t.http(), reqwest::Method::POST, &token, &url, Some(&request_id), Some(json!({ "text": text })))
+        .await
+        .map(|v| quick_added(&v))
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -337,6 +358,17 @@ mod tests {
         assert!(bad(TaskPatch { priority: Some(0), ..Default::default() }));
         assert!(bad(TaskPatch { priority: Some(5), ..Default::default() }));
         assert!(bad(TaskPatch { project_id: Some("../x".into()), ..Default::default() }));
+    }
+
+    #[test]
+    fn quick_add_reply_gives_the_id_and_whether_a_date_was_found() {
+        assert_eq!(
+            quick_added(&json!({ "id": "6X7", "due": { "date": "2026-12-16" } })),
+            QuickAdded { id: "6X7".into(), has_due: true }
+        );
+        assert_eq!(quick_added(&json!({ "id": "6X8", "due": null })), QuickAdded { id: "6X8".into(), has_due: false });
+        assert_eq!(quick_added(&json!({ "id": 42 })), QuickAdded { id: "42".into(), has_due: false });
+        assert_eq!(quick_added(&Value::Null), QuickAdded { id: String::new(), has_due: false });
     }
 
     #[test]

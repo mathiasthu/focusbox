@@ -167,3 +167,66 @@ export function rowMeta(t: ListTask, group: GroupKey, projects: ProjectRef[]): s
   const project = projects.find((p) => p.id === t.projectId)?.name;
   return [project, priorityLabel(t.priority), dueText(t, group)].filter((s): s is string => !!s);
 }
+
+// ---- Quick add (Tasks tab "Add a task") ----
+// Todoist's own quick add reads the words ("Call Sam monday p1"); these helpers only show
+// what it will pick up, accept a few short forms it doesn't, and work out what to set on the
+// new task afterwards from the pills (date, priority, project).
+
+/** Short forms turned into words Todoist reads: "tmr", "tmrw", "tomo" become "tomorrow". */
+export function normalizeQuick(text: string): string {
+  return text.replace(/\b(tmrw?|tomo|2moro)\b/gi, "tomorrow").trim();
+}
+
+const DAY_WORDS: [RegExp, string][] = [
+  [/\b(today|tod|tonight)\b/i, "Today"],
+  [/\b(tomorrow|tmrw?|tomo|2moro)\b/i, "Tomorrow"],
+  [/\bnext week\b/i, "Next week"],
+  [/\b(this )?weekend\b/i, "Weekend"],
+  [/\bmon(day)?\b/i, "Monday"],
+  [/\btue(s|sday)?\b/i, "Tuesday"],
+  [/\bwed(nesday)?\b/i, "Wednesday"],
+  [/\bthu(r|rs|rsday)?\b/i, "Thursday"],
+  [/\bfri(day)?\b/i, "Friday"],
+  [/\bsat(urday)?\b/i, "Saturday"],
+  [/\bsun(day)?\b/i, "Sunday"],
+];
+
+/** What the typed words already set: a priority ("p1"..."p4") and/or a day. */
+export function readQuick(text: string): { prio: UiPriority | null; day: string | null } {
+  const pm = /(?:^|\s)p([1-4])(?=\s|$)/i.exec(text);
+  const day = DAY_WORDS.find(([re]) => re.test(text))?.[1] ?? null;
+  return { prio: pm ? (Number(pm[1]) as UiPriority) : null, day };
+}
+
+/** The date pill's choices: Todoist words, "" for no date. */
+export const QUICK_DATES: { label: string; due: string }[] = [
+  { label: "Today", due: "today" },
+  { label: "Tomorrow", due: "tomorrow" },
+  { label: "Next week", due: "next monday" },
+  { label: "No date", due: "" },
+];
+
+export interface QuickPicks {
+  /** A QUICK_DATES due word, or null for "whatever the words say, else today". */
+  due: string | null;
+  prio: UiPriority | null;
+  projectId: string | null;
+}
+
+/**
+ * What to set on the task Todoist just created. The typed words win over the pills (they
+ * were already applied). Without a date in the words or a pill, it goes on today: the Tasks
+ * tab only lists dated tasks, so a task added here with no date seemed to vanish.
+ */
+export function quickPatch(typed: string, added: { hasDue: boolean }, picks: QuickPicks): TaskPatch {
+  const words = readQuick(typed);
+  const patch: TaskPatch = {};
+  if (!added.hasDue) {
+    if (picks.due === null) patch.dueString = "today";
+    else if (picks.due !== "") patch.dueString = picks.due;
+  }
+  if (picks.prio !== null && words.prio === null) patch.priority = apiPriority(picks.prio);
+  if (picks.projectId) patch.projectId = picks.projectId;
+  return patch;
+}

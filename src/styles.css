@@ -4150,6 +4150,7 @@ p.nudge__heading {
    only shows once there is something to add. */
 .tasks-add {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 8px 2px 10px;
@@ -4194,6 +4195,23 @@ p.nudge__heading {
   border-style: solid;
   border-color: var(--accent);
   color: var(--accent);
+}
+/* Date, priority and project pills under the add line, while it is in use. */
+.tasks-add__pills {
+  display: none;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 0 2px 28px;
+}
+.tasks-add:focus-within .tasks-add__pills,
+.tasks-add--active .tasks-add__pills {
+  display: flex;
+}
+/* A pill set by what was typed ("monday", "p1"). */
+.tasks-chip--typed {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 .tasks-add__btn {
   flex: none;

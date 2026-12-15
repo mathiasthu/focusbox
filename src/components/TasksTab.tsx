@@ -4,9 +4,14 @@ import {
   apiPriority,
   dueFieldText,
   groupTasks,
+  normalizeQuick,
+  QUICK_DATES,
+  quickPatch,
+  readQuick,
   rowMeta,
   uiPriority,
   type GroupKey,
+  type QuickPicks,
   type ListTask,
   type ProjectRef,
   type TaskPatch,
@@ -32,6 +37,8 @@ export default function TasksTab({ onChanged, now }: Props) {
   const [addText, setAddText] = useState("");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  // The add row's pills. Typed words ("monday", "p1") win over them; see quickPatch.
+  const [picks, setPicks] = useState<QuickPicks>({ due: null, prio: null, projectId: null });
   const alive = useRef(true);
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
@@ -124,11 +131,21 @@ export default function TasksTab({ onChanged, now }: Props) {
     requestId.current ??= newRequestId();
     try {
       const b = await getBridge();
-      await b.quickAddTask(text, requestId.current);
+      const added = await b.quickAddTask(normalizeQuick(text), requestId.current);
       requestId.current = null;
+      // Then what the pills say (and today when there is no date at all), on the new task.
+      const patch = quickPatch(text, added, picks);
+      if (added.id && Object.keys(patch).length > 0) {
+        try {
+          await b.updateTask(added.id, patch, newRequestId());
+        } catch (e) {
+          console.error("Focusbox: added the task but could not set its date, priority or project.", e);
+        }
+      }
       onChangedRef.current();
       if (!alive.current) return;
       setAddText("");
+      setPicks({ due: null, prio: null, projectId: null });
       await load();
     } catch (e) {
       if (alive.current) setAddError(errorText(e, "Todoist"));
@@ -142,7 +159,7 @@ export default function TasksTab({ onChanged, now }: Props) {
   return (
     <div className="tasks-tab">
       <form
-        className="tasks-add"
+        className={`tasks-add${addText.trim() || picks.due !== null || picks.prio !== null || picks.projectId ? " tasks-add--active" : ""}`}
         onSubmit={(e) => {
           e.preventDefault();
           void add();
@@ -160,7 +177,7 @@ export default function TasksTab({ onChanged, now }: Props) {
           value={addText}
           maxLength={500}
           placeholder="Add a task"
-          title="Quick add, for example: Call Sam tomorrow p1 #Luxvps"
+          title="Type a day (monday, tmr) or p1 to p4 right in the name, or use the pills"
           aria-label="Add a task"
           disabled={adding}
           onChange={(e) => {
@@ -173,6 +190,7 @@ export default function TasksTab({ onChanged, now }: Props) {
             {adding ? "Adding" : "Add"}
           </button>
         )}
+        <AddPills text={addText} picks={picks} onPicks={setPicks} projects={data?.projects ?? []} />
       </form>
       {addError && (
         <p className="tasks-tab__error" role="alert">
@@ -284,17 +302,125 @@ function TaskRow({
   );
 }
 
+/** The add row's date, priority and project pills (shown while the row is in use). A day or
+ *  "p1" typed in the name shows here as well and wins over a picked value. */
+function AddPills({
+  text,
+  picks,
+  onPicks,
+  projects,
+}: {
+  text: string;
+  picks: QuickPicks;
+  onPicks: (p: QuickPicks) => void;
+  projects: ProjectRef[];
+}) {
+  const typed = readQuick(text);
+  const pickedDate = QUICK_DATES.find((d) => d.due === picks.due)?.label;
+  const dateLabel = typed.day ?? pickedDate ?? "Today";
+  const prio = typed.prio ?? picks.prio ?? 4;
+  const projectName = projects.find((p) => p.id === picks.projectId)?.name ?? "Inbox";
+  return (
+    <div className="tasks-add__pills">
+      <ChipMenu
+        label={dateLabel}
+        ariaLabel="Due date"
+        highlight={!!typed.day}
+        icon={
+          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="2" y="3" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" fill="none" />
+            <path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        }
+      >
+        {(close) =>
+          QUICK_DATES.map((d) => (
+            <button
+              key={d.label}
+              type="button"
+              role="menuitemradio"
+              aria-checked={picks.due === d.due}
+              className={`habit__menu-item tasks-chip-menu__item${picks.due === d.due ? " tasks-chip-menu__item--on" : ""}`}
+              onClick={() => {
+                onPicks({ ...picks, due: d.due });
+                close();
+              }}
+            >
+              {d.label}
+            </button>
+          ))
+        }
+      </ChipMenu>
+      <ChipMenu
+        label={`P${prio}`}
+        ariaLabel="Priority"
+        highlight={typed.prio !== null}
+        icon={<span className={`prio-ring prio-ring--small prio-ring--p${prio}`} aria-hidden="true" />}
+      >
+        {(close) =>
+          [1, 2, 3, 4].map((n) => (
+            <button
+              key={n}
+              type="button"
+              role="menuitemradio"
+              aria-checked={picks.prio === n}
+              className={`habit__menu-item tasks-chip-menu__item${picks.prio === n ? " tasks-chip-menu__item--on" : ""}`}
+              onClick={() => {
+                onPicks({ ...picks, prio: n as QuickPicks["prio"] });
+                close();
+              }}
+            >
+              <span className={`prio-ring prio-ring--small prio-ring--p${n}`} aria-hidden="true" />
+              {PRIO_NAMES[n]}
+            </button>
+          ))
+        }
+      </ChipMenu>
+      <ChipMenu
+        label={projectName}
+        ariaLabel="Project"
+        icon={
+          <span className="tasks-chip__hash" aria-hidden="true">
+            #
+          </span>
+        }
+      >
+        {(close) =>
+          projects.map((pr) => (
+            <button
+              key={pr.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={picks.projectId === pr.id}
+              className={`habit__menu-item tasks-chip-menu__item${picks.projectId === pr.id ? " tasks-chip-menu__item--on" : ""}`}
+              onClick={() => {
+                onPicks({ ...picks, projectId: pr.id });
+                close();
+              }}
+            >
+              {pr.name}
+            </button>
+          ))
+        }
+      </ChipMenu>
+    </div>
+  );
+}
+
 /** A pill that opens a small menu below it (the habit "…" menu's look), closing on a pick, a
  *  click elsewhere or Escape. */
 function ChipMenu({
   label,
   icon,
   ariaLabel,
+  highlight = false,
   children,
 }: {
   label: string;
   icon: React.ReactNode;
   ariaLabel: string;
+  /** Set from what was typed (shown in the accent). */
+  highlight?: boolean;
   children: (close: () => void) => React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -321,7 +447,7 @@ function ChipMenu({
     >
       <button
         type="button"
-        className={`tasks-chip${open ? " tasks-chip--open" : ""}`}
+        className={`tasks-chip${open ? " tasks-chip--open" : ""}${highlight ? " tasks-chip--typed" : ""}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={ariaLabel}

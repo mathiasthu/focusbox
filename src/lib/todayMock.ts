@@ -227,14 +227,16 @@ export const mockBridge: TodayBridge = {
     const pm = /\bp([1-4])\b/i.exec(text);
     const title = text.replace(/#\S+|\bp[1-4]\b/gi, "").replace(/\b(today|tomorrow|(mon|tue|wed|thu|fri|sat|sun)\w*)\b(\s+\d{1,2}\s*(am|pm))?/gi, "").replace(/\s+/g, " ").trim();
     const due = mockDue(text);
+    const id = `l${nextTaskId++}`;
     listed.push({
-      id: `l${nextTaskId++}`,
+      id,
       content: title || text,
       projectId: projects.find((p) => pr && p.name.toLowerCase().replace(/\s/g, "") === pr[1].toLowerCase())?.id ?? "pr1",
       priority: pm ? 5 - Number(pm[1]) : 1,
       due: due && { date: due.date, string: due.string, recurring: false },
       parentId: null,
     });
+    return { id, hasDue: !!due };
   },
   updateTask: async (id, patch: TaskPatch) => {
     await wait(300);

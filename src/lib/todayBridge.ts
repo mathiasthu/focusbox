@@ -77,7 +77,8 @@ export interface TodayBridge {
   events(timeMin: string, timeMax: string): Promise<CalEvent[]>;
   /** The Tasks tab (todoist_tasks.rs): overdue and next 7 days, plus the projects. */
   listTasks(): Promise<TaskList>;
-  quickAddTask(text: string, requestId: string): Promise<void>;
+  /** The new task's id, and whether Todoist found a date in the words. */
+  quickAddTask(text: string, requestId: string): Promise<{ id: string; hasDue: boolean }>;
   updateTask(id: string, patch: TaskPatch, requestId: string): Promise<ListTask>;
   deleteTask(id: string, requestId: string): Promise<void>;
   todoistSetToken(token: string): Promise<string>;
@@ -107,7 +108,7 @@ const real: TodayBridge = {
     invoke<ClaudeReply>("claude_complete", { model, system, user, schema, maxTokens }),
   events: (timeMin, timeMax) => invoke<CalEvent[]>("google_events", { timeMin, timeMax }),
   listTasks: () => invoke<TaskList>("todoist_tasks_list"),
-  quickAddTask: (text, requestId) => invoke("todoist_task_quick_add", { text, requestId }),
+  quickAddTask: (text, requestId) => invoke<{ id: string; hasDue: boolean }>("todoist_task_quick_add", { text, requestId }),
   updateTask: (id, patch, requestId) => invoke<ListTask>("todoist_task_update", { id, patch, requestId }),
   deleteTask: (id, requestId) => invoke("todoist_task_delete", { id, requestId }),
   todoistSetToken: (token) => invoke<string>("todoist_set_token", { token }),
