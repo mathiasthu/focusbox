@@ -303,6 +303,19 @@ export function mockNudgePayload(which: string | null): NudgePayload | null {
       return { ...base, view: "resume" };
     case "snooze3":
       return { ...base, snoozeReasonRequired: true };
+    case "drift":
+    case "drift2":
+      return {
+        ...base,
+        kind: "drift",
+        task: 'Finish "Luxvps Order Journey"',
+        label: "Claude",
+        appName: "Claude",
+        driftCount: which === "drift2" ? 2 : 1,
+        reasonRequired: which === "drift2",
+        view: null,
+        firstStep: null,
+      };
     default:
       return null;
   }

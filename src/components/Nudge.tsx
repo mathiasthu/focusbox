@@ -204,7 +204,7 @@ export default function Nudge() {
       <div className="nudge">
         <div className="nudge__panel">
           <p className="nudge__eyebrow">
-            Preview · You drifted to <strong>{state.label ?? "Example site"}</strong>
+            Preview: you opened <strong>{state.label ?? "Example site"}</strong>
           </p>
           <h1 className="nudge__task">{state.task || "Your task"}</h1>
           <p className="nudge__sub">This is how the reminder looks. Adjust it in Settings, Focus guard.</p>
@@ -331,7 +331,7 @@ export default function Nudge() {
   const reasonArg = needsReason ? reason : undefined;
   const reasonField = (
     <label className="nudge__field">
-      <span>Why did you leave? ({min}+ characters)</span>
+      <span>What took you away? ({min}+ characters)</span>
       <textarea
         ref={reasonRef}
         className="nudge__input"
@@ -346,10 +346,11 @@ export default function Nudge() {
     <div className="nudge">
       <div className="nudge__panel">
         <p className="nudge__eyebrow">
-          You drifted to <strong>{label}</strong>
-          {state.driftCount > 1 && ` · drift ${state.driftCount} on this task`}
+          You opened <strong>{label}</strong>
+          {state.driftCount > 1 && `, for the ${ordinal(state.driftCount)} time during this task`}.
         </p>
         <h1 className="nudge__task">{state.task || "Your task"}</h1>
+        {mode === "main" && !needsReason && <p className="nudge__sub">Is this part of the task?</p>}
 
         {mode === "main" && (
           <>
@@ -360,13 +361,13 @@ export default function Nudge() {
                 disabled={busy || blocked}
                 onClick={() => void resolve("back", { reason: reasonArg })}
               >
-                Back to task
+                Back to the task
               </button>
               <button className="nudge__btn" disabled={busy} onClick={() => setMode("park")}>
-                Park it
+                Save it for later
               </button>
               <button className="nudge__btn" disabled={busy} onClick={() => setMode("switch")}>
-                Switch with reason
+                Change task
               </button>
             </div>
             <button
@@ -374,7 +375,7 @@ export default function Nudge() {
               disabled={busy || blocked}
               onClick={() => void resolve("allow", { reason: reasonArg })}
             >
-              Allow {label} for this task
+              Yes, {label} is part of this task
             </button>
           </>
         )}
@@ -382,7 +383,7 @@ export default function Nudge() {
         {mode === "park" && (
           <>
             <label className="nudge__field">
-              <span>What pulled you away? It goes to Todoist so you can drop it for now.</span>
+              <span>What came up? It goes to your Todoist inbox, so you can let it go for now.</span>
               <input
                 className="nudge__input"
                 autoFocus={!needsReason}
@@ -401,7 +402,7 @@ export default function Nudge() {
                 disabled={busy || !parkText.trim() || blocked}
                 onClick={() => void resolve("park", { text: parkText, reason: reasonArg })}
               >
-                {busy ? "Parking…" : "Park it and go back"}
+                {busy ? "Saving…" : "Save and go back"}
               </button>
               <button className="nudge__btn" disabled={busy} onClick={() => setMode("main")}>
                 Cancel
@@ -413,7 +414,7 @@ export default function Nudge() {
         {mode === "switch" && (
           <>
             <label className="nudge__field">
-              <span>Why switch? ({min}+ characters)</span>
+              <span>Why change task? ({min}+ characters)</span>
               <textarea
                 ref={reasonRef}
                 className="nudge__input"
@@ -428,7 +429,7 @@ export default function Nudge() {
                 disabled={busy || !reasonOk}
                 onClick={() => void resolve("switch", { reason })}
               >
-                Switch and clear the task
+                Change task
               </button>
               <button className="nudge__btn" disabled={busy} onClick={() => setMode("main")}>
                 Cancel
@@ -441,4 +442,10 @@ export default function Nudge() {
       </div>
     </div>
   );
+}
+
+/** "second", "third", ... for the drift line; digits past ten. */
+function ordinal(n: number): string {
+  const words = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+  return words[n] ?? `${n}th`;
 }
