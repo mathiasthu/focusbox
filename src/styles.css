@@ -4166,10 +4166,12 @@ p.nudge__heading {
   min-width: 0;
   font-family: var(--font-ui);
   font-size: 14px;
-  padding: 4px 0;
+  padding: 4px 0 4px 2px;
   border: none;
   background: transparent;
   color: var(--ink);
+  /* macOS draws a wide cursor; in the accent it reads as the field's focus, not a stray block. */
+  caret-color: var(--accent);
 }
 .tasks-add__input::placeholder {
   color: var(--ink-faint);
@@ -4178,7 +4180,7 @@ p.nudge__heading {
   outline: none;
 }
 .tasks-add:focus-within {
-  border-bottom-color: var(--accent);
+  border-bottom-color: var(--line-strong);
 }
 .tasks-add:focus-within .tasks-add__plus {
   border-style: solid;
