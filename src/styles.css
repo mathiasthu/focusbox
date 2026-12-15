@@ -253,6 +253,10 @@ body::after {
   position: relative; /* anchors the column dividers */
   display: grid;
   grid-template-columns: 1fr 1fr; /* App.tsx sets the real widths inline (ColumnDividers) */
+  /* One row exactly the window's height. With the default auto row, a column whose
+     content grew (the notes after Today's 3 is added) stretched the row and the whole
+     window scrolled, taking the timer column's sticky Ask bar with it. */
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   animation: fade-in 0.7s ease both;
 }
@@ -323,7 +327,8 @@ body.col-resizing * {
   flex-direction: column;
   align-items: center;
   gap: 30px;
-  padding: 54px 7% 40px;
+  --focus-pad-bottom: 40px;
+  padding: 54px 7% var(--focus-pad-bottom);
   border-right: 1px solid var(--line);
   overflow-y: auto;
 }
@@ -3585,7 +3590,7 @@ p.nudge__heading {
   overflow-y: auto;
 }
 .upnext__rest-item {
-  padding-left: 4px;
+  padding-left: 10px; /* room between the list number and the text (the button pulls in 6px) */
   font-size: 14px;
   color: var(--ink-faint);
 }
@@ -3642,7 +3647,7 @@ p.nudge__heading {
   color: var(--ink-faint);
 }
 .upnext__row {
-  padding-left: 4px;
+  padding-left: 6px;
 }
 .upnext__row-head {
   display: flex;
@@ -3679,18 +3684,24 @@ p.nudge__heading {
 .app__focus--today {
   gap: 20px;
   padding-top: 72px; /* clear of the wordmark and gear, which sit at the top */
-  padding-bottom: 16px;
+  --focus-pad-bottom: 16px;
+  padding-bottom: var(--focus-pad-bottom);
 }
 
 /* ---- Ask bar + panel ---- */
 .ask {
   position: sticky;
-  bottom: 0;
+  /* Sticky stops at the column's bottom padding, so on its own the bar floated that far
+     above the edge and the list scrolled through the gap below it. Reaching into the
+     padding (and taking the same space back with the negative margin) keeps the bar where
+     it was while its background covers everything down to the edge. */
+  bottom: calc(-1 * var(--focus-pad-bottom, 0px));
+  margin-bottom: calc(-1 * var(--focus-pad-bottom, 0px));
   z-index: 10;
   width: 100%;
   max-width: 440px;
   margin-top: auto;
-  padding: 18px 0 2px;
+  padding: 18px 0 calc(var(--focus-pad-bottom, 0px) + 2px);
   /* Content scrolling under the bar fades out instead of showing through. */
   background: linear-gradient(to bottom, transparent, var(--bg) 16px);
 }
@@ -4008,6 +4019,9 @@ p.nudge__heading {
 @media (max-height: 760px) {
   .ask {
     position: relative;
+    bottom: 0;
+    margin-bottom: 0;
+    padding-bottom: 2px;
     background: none;
   }
 }
