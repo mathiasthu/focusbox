@@ -966,8 +966,10 @@ body.col-resizing * {
   stroke-linecap: round;
 }
 
+/* Time's up: six slow blinks, then still. A blink that never ends keeps the window
+   repainting (and the GPU busy) for as long as nobody presses Reset. */
 .timer--finished .dial__progress {
-  animation: ring-flash 1s ease-in-out infinite;
+  animation: ring-flash 1s ease-in-out 6;
 }
 @keyframes ring-flash {
   50% {
@@ -998,7 +1000,7 @@ body.col-resizing * {
 
 .timer--finished .dial__readout {
   color: var(--accent);
-  animation: ring-flash 1s ease-in-out infinite;
+  animation: ring-flash 1s ease-in-out 6;
 }
 
 .dial__edit {

@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { nextTickDelay } from "../lib/timerTick";
 
 /** What App can do to the timer from outside: exactly what the Start button does. */
 export interface TimerHandle {
@@ -51,8 +52,8 @@ interface Props {
   onTimeUpReset?: () => void;
   // Fired on EVERY user-initiated Reset click (mid-session or after time's up).
   onReset?: () => void;
-  // Thin hook for the menubar tray: fired once per running tick (via the same
-  // rAF loop) and on every status change (start/pause/reset/finish). Callers
+  // Thin hook for the menubar tray: fired once per running tick (once a second)
+  // and on every status change (start/pause/reset/finish). Callers
   // derive their own display string from (remainingMs, status) — the timer
   // itself stays unaware of the tray.
   onTick?: (remainingMs: number, status: string) => void;
@@ -77,7 +78,7 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
   const [finished, setFinished] = useState(false);
   // Absolute wall-clock time (ms) the countdown should reach zero.
   const endRef = useRef(0);
-  // The rAF loop below only re-subscribes on `running`, so it would otherwise close
+  // The tick loop below only re-subscribes on `running`, so it would otherwise close
   // over the onFinish prop from the render that started the run.
   const onFinishRef = useRef(onFinish);
   onFinishRef.current = onFinish;
@@ -85,11 +86,12 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
   // countdown ran out and firing onFinish twice for the same run.
   const firedRef = useRef(false);
 
-  // Timestamp-driven countdown: compute remaining from a target end time on
-  // every animation frame. Accurate (no setInterval drift) and smooth.
+  // Timestamp-driven countdown: compute remaining from a target end time, waking
+  // just after each whole second (timerTick.ts) instead of on every animation frame.
+  // Accurate (each wake re-reads the clock, so no drift) and nearly idle in between.
   useEffect(() => {
     if (!running) return;
-    let raf = 0;
+    let tickTimer = 0;
     const finish = () => {
       if (firedRef.current) return;
       firedRef.current = true;
@@ -105,19 +107,18 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
         return;
       }
       setRemainingMs(remaining);
-      raf = requestAnimationFrame(tick);
+      tickTimer = window.setTimeout(tick, nextTickDelay(remaining));
     };
-    raf = requestAnimationFrame(tick);
-    // rAF stops while the window is hidden, occluded, or the machine is asleep, so
-    // left on its own the countdown only notices it ran out once the user comes
-    // back to it. This interval keeps ticking through that gap so the sound lands
-    // when the time is actually up, not whenever the window happens to wake — the
-    // firedRef guard above is what stops this and the rAF loop both firing onFinish.
+    tick();
+    // Timeouts can be held back while the window is hidden, occluded, or the machine
+    // is asleep. This interval is the backstop that makes the sound land when the time
+    // is actually up, not whenever the window happens to wake; the firedRef guard
+    // above is what stops this and the tick loop both firing onFinish.
     const interval = setInterval(() => {
       if (endRef.current - Date.now() <= 0) finish();
     }, 1000);
     return () => {
-      cancelAnimationFrame(raf);
+      window.clearTimeout(tickTimer);
       clearInterval(interval);
     };
   }, [running]);
@@ -163,7 +164,9 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
     setRunning(true);
   }
   function pause() {
-    setRunning(false); // remainingMs already holds the current value
+    // The last tick may be up to a second old: freeze on the exact time left.
+    setRemainingMs(Math.max(0, endRef.current - Date.now()));
+    setRunning(false);
   }
   // Only from idle, like the Start button (which only shows when not running/finished).
   const startRef = useRef<() => boolean>(() => false);

@@ -1,8 +1,5 @@
-import React from "react";
+import React, { type ComponentType } from "react";
 import ReactDOM from "react-dom/client";
-import App from "./App";
-import Nudge from "./components/Nudge";
-import Toast from "./components/Toast";
 import "./styles.css";
 import { applyTheme, getStoredMode } from "./lib/theme";
 import { applyAccent, getStoredAccent } from "./lib/accent";
@@ -20,9 +17,26 @@ const isToast = view === "toast";
 if (isNudge) document.documentElement.classList.add("nudge-root");
 if (isToast) document.documentElement.classList.add("toast-root");
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>{isNudge ? <Nudge /> : isToast ? <Toast /> : <App />}</React.StrictMode>,
-);
+// Each window loads only its own code: the nudge and the toast don't pull in the notes
+// editor, calendar and the rest of the main app, so they open faster and use less memory.
+// One import() per window: a single import() with a condition inside gets all three
+// windows' files preloaded together, which undoes the split. Rendered once loaded, not
+// through React.lazy + Suspense, which React 19 holds back for up to ~0.8 s.
+// One loader per window, picked by key: written as a condition, the build folds the three
+// import()s into a single preload of every window's files.
+const loaders: Record<"nudge" | "toast" | "app", () => Promise<{ default: ComponentType }>> = {
+  nudge: () => import("./components/Nudge"),
+  toast: () => import("./components/Toast"),
+  app: () => import("./App"),
+};
+
+void loaders[isNudge ? "nudge" : isToast ? "toast" : "app"]().then(({ default: Root }) => {
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      <Root />
+    </React.StrictMode>,
+  );
+});
 
 // Register the service worker on the web only. The Tauri desktop bundle is built
 // from the same `vite build`, but must NOT register a SW in its webview.

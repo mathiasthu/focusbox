@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { loadLater } from "./lib/loadLater";
 import type { Editor } from "@tiptap/react";
 import Timer, { type TimerHandle } from "./components/Timer";
 import StartTimerPrompt from "./components/StartTimerPrompt";
@@ -20,7 +21,6 @@ import HabitsPill from "./components/HabitsPill";
 import UndoToast from "./components/UndoToast";
 import { useHabitDelete } from "./hooks/useHabitDelete";
 import TodayColumn from "./components/TodayColumn";
-import TasksTab from "./components/TasksTab";
 import UpNextCard from "./components/UpNextCard";
 import AskBar from "./components/AskBar";
 import { useToday } from "./hooks/useToday";
@@ -41,11 +41,9 @@ import MobileNotesChecklist from "./components/MobileNotesChecklist";
 import Notes, { LINE_DRAG_MIME } from "./components/Notes";
 import ColumnDividers, { useColumnLayout } from "./components/ColumnDividers";
 import FocusCard from "./components/FocusCard";
-import Settings from "./components/Settings";
 import type { SettingsSectionId } from "./lib/settingsSections";
 import UpdateBanner from "./components/UpdateBanner";
 import NewTaskGuard from "./components/NewTaskGuard";
-import GuardStats from "./components/GuardStats";
 import { checkAndDownload, restartToApply, updatesSupported } from "./lib/updater";
 import {
   checkReason,
@@ -138,6 +136,13 @@ import {
   type StartMemory,
 } from "./lib/startNudge";
 
+// Kept out of the startup bundle; fetched in the background a few seconds after launch
+// (see the preload effect in App), so they are there by the time they are opened.
+const Settings = loadLater(() => import("./components/Settings"));
+const GuardStats = loadLater(() => import("./components/GuardStats"));
+const TasksTab = loadLater(() => import("./components/TasksTab"));
+const PRELOAD_AFTER_MS = 3000;
+
 export default function App() {
   const demo = isDemo();
   const [loaded, setLoaded] = useState(false);
@@ -179,7 +184,10 @@ export default function App() {
   // so this is hydrated from the OS on mount (see the effect below).
   const [autostart, setAutostart] = useState(false);
   // Latest tray display string, derived from Timer's onTick — null means "icon only".
-  const [trayText, setTrayText] = useState<string | null>(null);
+  // A ref, not state: it changes every second while the timer runs, and as state it
+  // made the whole app (notes, calendar, tasks) redraw every second.
+  const trayTextRef = useRef<string | null>(null);
+  const menubarTimerRef = useRef(false);
   // A downloaded update waiting for "Update and restart", and when "Later" was tapped for it.
   const [updateReady, setUpdateReady] = useState<ReadyUpdate | null>(null);
   const [updateLater, setUpdateLater] = useState<LaterChoice | null>(null);
@@ -321,6 +329,15 @@ export default function App() {
       document.removeEventListener("visibilitychange", onFront);
     };
   }, [demo, runUpdateCheck]);
+  // Fetch the parts kept out of the startup bundle once the app has settled.
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void Settings.preload();
+      void GuardStats.preload();
+      void TasksTab.preload();
+    }, PRELOAD_AFTER_MS);
+    return () => window.clearTimeout(t);
+  }, []);
   // "Check for updates" in Settings: check now, and if one is found show it even after "Later".
   const checkUpdatesNow = useCallback(async (): Promise<string | null> => {
     const version = await runUpdateCheck();
@@ -543,12 +560,13 @@ export default function App() {
     };
   }, [menubarTimer]);
 
-  // Push the latest tray title whenever it changes (setTrayTitle no-ops on unchanged
-  // text and off-mac/web, so this is cheap to call unconditionally).
+  // Turning the menubar timer on shows the current title straight away; after that
+  // handleTimerTick pushes each change itself.
   useEffect(() => {
+    menubarTimerRef.current = menubarTimer;
     if (!isTrayAvailable || !menubarTimer) return;
-    setTrayTitle(trayText);
-  }, [menubarTimer, trayText]);
+    setTrayTitle(trayTextRef.current);
+  }, [menubarTimer]);
 
   // ---- task editing: reconcile the slim UI list into the canonical SyncedTask[] ----
   function updateTasks(next: VisibleTask[]) {
@@ -889,7 +907,11 @@ export default function App() {
   // finished "0:00" / idle icon-only). Cheap to call every tick; setTrayTitle itself
   // no-ops on unchanged text and off-mac/web.
   const handleTimerTick = useCallback((remainingMs: number, status: string) => {
-    setTrayText(trayTitleFor(status, remainingMs));
+    const text = trayTitleFor(status, remainingMs);
+    if (text !== trayTextRef.current) {
+      trayTextRef.current = text;
+      if (isTrayAvailable && menubarTimerRef.current) void setTrayTitle(text);
+    }
     setTimerStatus(status);
     // End time of the running timer, kept steady between ticks (a new value only when it
     // really moved, e.g. after a pause or a restart) so the calendar block doesn't jitter.
@@ -1073,69 +1095,71 @@ export default function App() {
       </>
       )}
 
-      <Settings
-        open={settingsOpen}
-        onCheckUpdates={updatesSupported() && !demo ? checkUpdatesNow : undefined}
-        onInstallUpdate={restartToUpdate}
-        initialSection={settingsSection}
-        onClose={() => setSettingsOpen(false)}
-        themeMode={themeMode}
-        onThemeChange={changeTheme}
-        accent={accent}
-        onAccentChange={changeAccent}
-        showTasks={showTasks}
-        todayOn={todayOn}
-        onShowTasksChange={changeShowTasks}
-        habitsEnabled={habitsEnabled}
-        onHabitsEnabledChange={setHabitsEnabled}
-        menubarTimer={menubarTimer}
-        onMenubarTimerChange={changeMenubarTimer}
-        chime={chime}
-        onChimeChange={changeChime}
-        chimeSound={chimeSound}
-        onChimeSoundChange={changeChimeSound}
-        remindStart={remindStart}
-        onRemindStartChange={setRemindStart}
-        autostart={autostart}
-        onAutostartChange={changeAutostart}
-        guardAvailable={guardSupported && !demo}
-        guardPrefs={guardPrefs}
-        onGuardPrefsChange={setGuardPrefs}
-        onOpenGuardStats={() => setGuardStatsOpen(true)}
-        guardPreviewTask={guardTaskNow && !guardTaskNow.done ? guardTaskNow.text : ""}
-        guardExtras={{
-          alwaysAllow,
-          onAlwaysAllowChange: setAlwaysAllow,
-          overrides: allowOverrides,
-          onOverridesChange: (next) => {
-            setAllowOverrides(next);
-            void saveAllowOverrides(next);
-          },
-          pausedUntil,
-          onPause: (minutes) => setPausedUntil(pauseUntil(Date.now(), minutes)),
-          onResume: () => setPausedUntil(0),
-          startStopped: stoppedToday(startMemory, localDay(Date.now())),
-          onStartResume: () => setStartMemory(resumeStart(startMemory)),
-        }}
-        sync={sync}
-        demo={demo}
-        today={
-          todayAvailable && !mobileWeb
-            ? {
-                enabled: todayEnabled,
-                onEnabledChange: setTodayEnabled,
-                model: todayModel,
-                onModelChange: setTodayModel,
-                onConnectionsChanged: (kind) => {
-                  if (!todayOn) return;
-                  // A Google change only needs the calendar; a Todoist or Claude key
-                  // change is the one case besides opening the view and a changed task list that re-ranks.
-                  void (kind === "google" ? todayView.refreshGoogle() : todayView.refresh());
-                },
-              }
-            : null
-        }
-      />
+      {settingsOpen && (
+        <Settings
+          open={settingsOpen}
+          onCheckUpdates={updatesSupported() && !demo ? checkUpdatesNow : undefined}
+          onInstallUpdate={restartToUpdate}
+          initialSection={settingsSection}
+          onClose={() => setSettingsOpen(false)}
+          themeMode={themeMode}
+          onThemeChange={changeTheme}
+          accent={accent}
+          onAccentChange={changeAccent}
+          showTasks={showTasks}
+          todayOn={todayOn}
+          onShowTasksChange={changeShowTasks}
+          habitsEnabled={habitsEnabled}
+          onHabitsEnabledChange={setHabitsEnabled}
+          menubarTimer={menubarTimer}
+          onMenubarTimerChange={changeMenubarTimer}
+          chime={chime}
+          onChimeChange={changeChime}
+          chimeSound={chimeSound}
+          onChimeSoundChange={changeChimeSound}
+          remindStart={remindStart}
+          onRemindStartChange={setRemindStart}
+          autostart={autostart}
+          onAutostartChange={changeAutostart}
+          guardAvailable={guardSupported && !demo}
+          guardPrefs={guardPrefs}
+          onGuardPrefsChange={setGuardPrefs}
+          onOpenGuardStats={() => setGuardStatsOpen(true)}
+          guardPreviewTask={guardTaskNow && !guardTaskNow.done ? guardTaskNow.text : ""}
+          guardExtras={{
+            alwaysAllow,
+            onAlwaysAllowChange: setAlwaysAllow,
+            overrides: allowOverrides,
+            onOverridesChange: (next) => {
+              setAllowOverrides(next);
+              void saveAllowOverrides(next);
+            },
+            pausedUntil,
+            onPause: (minutes) => setPausedUntil(pauseUntil(Date.now(), minutes)),
+            onResume: () => setPausedUntil(0),
+            startStopped: stoppedToday(startMemory, localDay(Date.now())),
+            onStartResume: () => setStartMemory(resumeStart(startMemory)),
+          }}
+          sync={sync}
+          demo={demo}
+          today={
+            todayAvailable && !mobileWeb
+              ? {
+                  enabled: todayEnabled,
+                  onEnabledChange: setTodayEnabled,
+                  model: todayModel,
+                  onModelChange: setTodayModel,
+                  onConnectionsChanged: (kind) => {
+                    if (!todayOn) return;
+                    // A Google change only needs the calendar; a Todoist or Claude key
+                    // change is the one case besides opening the view and a changed task list that re-ranks.
+                    void (kind === "google" ? todayView.refreshGoogle() : todayView.refresh());
+                  },
+                }
+              : null
+          }
+        />
+      )}
 
       {guardStatsOpen && <GuardStats onClose={() => setGuardStatsOpen(false)} />}
 
