@@ -65,9 +65,9 @@
    per accent. (data-accent="clay" matches nothing here → falls through to the
    defaults above.) */
 :root[data-accent="red"] {
-  --accent: #ab2735;
-  --accent-deep: #8f1f2b;
-  --accent-soft: rgba(171, 39, 53, 0.14);
+  --accent: #9c4a52;
+  --accent-deep: #833d44;
+  --accent-soft: rgba(156, 74, 82, 0.14);
   --on-accent: #fbf3f4;
 }
 :root[data-accent="blue"] {
@@ -100,10 +100,40 @@
   --accent-soft: rgba(91, 96, 104, 0.15);
   --on-accent: #f6f7f8;
 }
+:root[data-accent="sage"] {
+  --accent: #5c7657;
+  --accent-deep: #4b6247;
+  --accent-soft: rgba(92, 118, 87, 0.15);
+  --on-accent: #f4f8f3;
+}
+:root[data-accent="moss"] {
+  --accent: #69703f;
+  --accent-deep: #575d33;
+  --accent-soft: rgba(105, 112, 63, 0.15);
+  --on-accent: #f8f8f0;
+}
+:root[data-accent="dusk"] {
+  --accent: #5a6c80;
+  --accent-deep: #4a5a6c;
+  --accent-soft: rgba(90, 108, 128, 0.15);
+  --on-accent: #f4f7fa;
+}
+:root[data-accent="plum"] {
+  --accent: #7a5070;
+  --accent-deep: #66425d;
+  --accent-soft: rgba(122, 80, 112, 0.15);
+  --on-accent: #faf4f8;
+}
+:root[data-accent="sand"] {
+  --accent: #86694a;
+  --accent-deep: #70573c;
+  --accent-soft: rgba(134, 105, 74, 0.15);
+  --on-accent: #fbf7f1;
+}
 :root[data-theme="dark"][data-accent="red"] {
-  --accent: #e06c78;
-  --accent-deep: #c85562;
-  --accent-soft: rgba(224, 108, 120, 0.16);
+  --accent: #d6939a;
+  --accent-deep: #c27b83;
+  --accent-soft: rgba(214, 147, 154, 0.16);
   --on-accent: #1c0a0d;
 }
 :root[data-theme="dark"][data-accent="blue"] {
@@ -135,6 +165,36 @@
   --accent-deep: #8a909a;
   --accent-soft: rgba(160, 166, 176, 0.16);
   --on-accent: #121417;
+}
+:root[data-theme="dark"][data-accent="sage"] {
+  --accent: #9cb895;
+  --accent-deep: #86a37f;
+  --accent-soft: rgba(156, 184, 149, 0.16);
+  --on-accent: #0e150d;
+}
+:root[data-theme="dark"][data-accent="moss"] {
+  --accent: #b4bc85;
+  --accent-deep: #9ea670;
+  --accent-soft: rgba(180, 188, 133, 0.16);
+  --on-accent: #141508;
+}
+:root[data-theme="dark"][data-accent="dusk"] {
+  --accent: #9fb1c4;
+  --accent-deep: #889aad;
+  --accent-soft: rgba(159, 177, 196, 0.16);
+  --on-accent: #0e1318;
+}
+:root[data-theme="dark"][data-accent="plum"] {
+  --accent: #c49ab9;
+  --accent-deep: #ae84a3;
+  --accent-soft: rgba(196, 154, 185, 0.16);
+  --on-accent: #180f15;
+}
+:root[data-theme="dark"][data-accent="sand"] {
+  --accent: #cfb18f;
+  --accent-deep: #b99b79;
+  --accent-soft: rgba(207, 177, 143, 0.16);
+  --on-accent: #17110a;
 }
 
 * {
@@ -878,7 +938,6 @@ body.col-resizing * {
   stroke: var(--accent);
   stroke-width: 5;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 5px var(--accent-soft));
 }
 
 .timer--finished .dial__progress {
@@ -1029,7 +1088,6 @@ body.col-resizing * {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
-  box-shadow: 0 6px 16px -8px var(--accent);
 }
 .btn--primary:hover {
   background: var(--accent-deep);
@@ -2834,24 +2892,24 @@ p.nudge__heading {
    ============================================================ */
 :root {
   /* Calendar event tints, one per calendar (light). Text on tint ≥ 4.5:1. */
-  --cal-0-bg: #e1ebf2;
-  --cal-0-fg: #33506f;
-  --cal-1-bg: #f3e6cf;
-  --cal-1-fg: #6b4e24;
-  --cal-2-bg: #f6dfe0;
-  --cal-2-fg: #7d323d;
-  --cal-3-bg: #e7ead9;
-  --cal-3-fg: #4b5638;
+  --cal-0-bg: #e4e8e9;
+  --cal-0-fg: #3b4954;
+  --cal-1-bg: #ebe4d7;
+  --cal-1-fg: #5a4a35;
+  --cal-2-bg: #ebe2de;
+  --cal-2-fg: #5c4441;
+  --cal-3-bg: #e3e6da;
+  --cal-3-fg: #4a5340;
 }
 :root[data-theme="dark"] {
-  --cal-0-bg: #1f2a35;
-  --cal-0-fg: #b2cbe4;
-  --cal-1-bg: #33291a;
-  --cal-1-fg: #e6c999;
-  --cal-2-bg: #37232a;
-  --cal-2-fg: #eab3bc;
-  --cal-3-bg: #272b20;
-  --cal-3-fg: #c6d0ad;
+  --cal-0-bg: #242a30;
+  --cal-0-fg: #bccad6;
+  --cal-1-bg: #2d2820;
+  --cal-1-fg: #d9c7aa;
+  --cal-2-bg: #2e2526;
+  --cal-2-fg: #d8bcbc;
+  --cal-3-bg: #262a22;
+  --cal-3-fg: #c4ccb2;
 }
 .today-tint-0 { background: var(--cal-0-bg); color: var(--cal-0-fg); }
 .today-tint-1 { background: var(--cal-1-bg); color: var(--cal-1-fg); }
@@ -3090,11 +3148,9 @@ p.nudge__heading {
   text-overflow: ellipsis;
 }
 .today-cal__upnext-tag {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-deep);
 }
 .today-cal__now {
   position: absolute;
@@ -3356,14 +3412,13 @@ p.nudge__heading {
   gap: 10px;
 }
 .upnext__label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--accent-deep);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
 }
 :root[data-theme="dark"] .upnext__label {
-  color: var(--accent);
+  color: var(--ink);
 }
 .upnext__more {
   padding: 2px 0;

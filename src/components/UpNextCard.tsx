@@ -203,7 +203,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
         <div className="upnext__actions">
           <button
             type="button"
-            className="upnext__btn upnext__btn--primary"
+            className="upnext__btn"
             ref={looksRightRef}
             onClick={() => {
               focusTitle.current = true;
