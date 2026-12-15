@@ -8,6 +8,7 @@ import {
   normalizeSoundId,
   playChime,
   SOUNDS,
+  SOUND_VOICES,
   DEFAULT_SOUND,
   type SoundId,
 } from "./chime";
@@ -50,6 +51,25 @@ describe("timer sound preference", () => {
   });
 });
 
+describe("sound set", () => {
+  it("every sound in the picker has voices that are audible and never too loud", () => {
+    expect(SOUNDS.length).toBeGreaterThanOrEqual(11);
+    for (const s of SOUNDS) {
+      const voices = SOUND_VOICES[s.id];
+      expect(voices.length, s.id).toBeGreaterThan(0);
+      for (const v of voices) {
+        expect(v.level, s.id).toBeGreaterThan(0);
+        expect(v.level, s.id).toBeLessThanOrEqual(0.12);
+        expect(v.decay, s.id).toBeGreaterThan(0);
+        expect(v.attack ?? 0.006, s.id).toBeGreaterThan(0);
+      }
+    }
+  });
+  it("labels are unique", () => {
+    expect(new Set(SOUNDS.map((s) => s.label)).size).toBe(SOUNDS.length);
+  });
+});
+
 describe("sound choice", () => {
   it("defaults to the bell", () => {
     expect(DEFAULT_SOUND).toBe("bell");
@@ -74,7 +94,8 @@ describe("sound choice", () => {
   });
 
   it("moves anyone on a retired sound back to the default", () => {
-    for (const retired of ["ping", "marimba", "digital"]) {
+    // ("marimba" was retired once and came back in 0.2.44 with a new sound.)
+    for (const retired of ["ping", "digital"]) {
       localStorage.setItem(SOUND_KEY, retired);
       expect(getChimeSound()).toBe(DEFAULT_SOUND);
     }
@@ -226,6 +247,12 @@ describe("playChime", () => {
     gong: 5, // 5 partials, one strike
     bowl: 3, // 2 beating fundamentals + 1 partial
     harp: 12, // 3 partials x 4 notes
+    marimba: 8, // 2 partials x 4 notes
+    kalimba: 8, // 2 partials x 4 notes
+    piano: 16, // 4 partials x 4 notes
+    windchimes: 14, // 2 partials x 7 tubes
+    temple: 5, // 2 beating fundamentals + 3 partials
+    rise: 6, // 3 notes, twice
   };
 
   for (const { id, label } of SOUNDS) {
@@ -284,7 +311,7 @@ describe("playChime", () => {
   });
 
   it("falls back to the default sound for an unknown id and resumes a suspended context", async () => {
-    playChime("marimba" as SoundId); // retired, so it must not resolve to anything
+    playChime("theremin" as SoundId); // not a sound, so it must fall back to the bell
     await Promise.resolve();
     const bogus = [...started];
     started.length = 0;

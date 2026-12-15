@@ -11,7 +11,18 @@ import { isDemo } from "./demo";
 const KEY = "focusbox-chime";
 const SOUND_KEY = "focusbox-chime-sound";
 
-export type SoundId = "bell" | "chime" | "gong" | "bowl" | "harp";
+export type SoundId =
+  | "bell"
+  | "chime"
+  | "gong"
+  | "bowl"
+  | "harp"
+  | "marimba"
+  | "kalimba"
+  | "piano"
+  | "windchimes"
+  | "temple"
+  | "rise";
 
 export const DEFAULT_SOUND: SoundId = "bell";
 
@@ -61,6 +72,41 @@ function harpNote(delay: number, hz: number): Voice[] {
   ];
 }
 
+// A mallet on a wooden bar: the fundamental rings briefly, and a bright partial four
+// times higher is gone almost at once, which is what reads as wood.
+function marimbaNote(delay: number, hz: number): Voice[] {
+  return [
+    { delay, hz, level: 0.11, decay: 0.7, attack: 0.002 },
+    { delay, hz: hz * 4, level: 0.025, decay: 0.09, attack: 0.002 },
+  ];
+}
+
+// A thumb piano tine: clean fundamental, a short metallic overtone at about 5.4x.
+function kalimbaNote(delay: number, hz: number): Voice[] {
+  return [
+    { delay, hz, level: 0.085, decay: 1.1, attack: 0.002 },
+    { delay, hz: hz * 5.4, level: 0.02, decay: 0.12, attack: 0.002 },
+  ];
+}
+
+// A piano string: harmonics that die away from the top down, so the note warms as it fades.
+function pianoNote(delay: number, hz: number): Voice[] {
+  return [
+    { delay, hz, level: 0.055, decay: 2.4, attack: 0.004 },
+    { delay, hz: hz * 2, level: 0.03, decay: 1.4, attack: 0.004 },
+    { delay, hz: hz * 3, level: 0.012, decay: 0.7, attack: 0.004 },
+    { delay, hz: hz * 4.02, level: 0.006, decay: 0.4, attack: 0.004 },
+  ];
+}
+
+// One small tube of a wind chime: high, with a stretched second partial.
+function tube(delay: number, hz: number, gain: number): Voice[] {
+  return [
+    { delay, hz, level: 0.045 * gain, decay: 1.9 },
+    { delay, hz: hz * 2.76, level: 0.012 * gain, decay: 0.6 },
+  ];
+}
+
 const VOICES: Record<SoundId, Voice[]> = {
   bell: [...bellStrike(0, 1), ...bellStrike(0.34, 0.75)],
   chime: [...chimeNote(0, 659.25), ...chimeNote(0.16, 880), ...chimeNote(0.32, 1108.73)],
@@ -87,7 +133,57 @@ const VOICES: Record<SoundId, Voice[]> = {
     ...harpNote(0.15, 659.25),
     ...harpNote(0.225, 880),
   ],
+  marimba: [
+    ...marimbaNote(0, 523.25),
+    ...marimbaNote(0.13, 659.25),
+    ...marimbaNote(0.26, 783.99),
+    ...marimbaNote(0.42, 1046.5),
+  ],
+  kalimba: [
+    ...kalimbaNote(0, 880),
+    ...kalimbaNote(0.18, 1108.73),
+    ...kalimbaNote(0.36, 1318.51),
+    ...kalimbaNote(0.62, 880),
+  ],
+  // A soft C major chord, the notes a hair apart like a hand on the keys.
+  piano: [
+    ...pianoNote(0, 261.63),
+    ...pianoNote(0.02, 329.63),
+    ...pianoNote(0.04, 392),
+    ...pianoNote(0.06, 523.25),
+  ],
+  // Tubes knocking in the wind: a pentatonic set in an uneven order and timing.
+  windchimes: [
+    ...tube(0, 1568, 1),
+    ...tube(0.21, 2093, 0.8),
+    ...tube(0.37, 1760, 0.9),
+    ...tube(0.66, 2637.02, 0.7),
+    ...tube(0.83, 2349.32, 0.8),
+    ...tube(1.15, 1568, 0.6),
+    ...tube(1.32, 2093, 0.5),
+  ],
+  // A large temple bell: deep, with a slow beat between two close pitches and
+  // stretched partials that fade long before the hum.
+  temple: [
+    { delay: 0, hz: 196, level: 0.08, decay: 3.6, attack: 0.008 },
+    { delay: 0, hz: 197.3, level: 0.06, decay: 3.4, attack: 0.008 },
+    { delay: 0, hz: 392.8, level: 0.03, decay: 2.2 },
+    { delay: 0, hz: 571.5, level: 0.022, decay: 1.5 },
+    { delay: 0, hz: 816.6, level: 0.012, decay: 0.9 },
+  ],
+  // The one that is hard to miss: a gentle three-note call, twice, in soft sine tones.
+  rise: [
+    { delay: 0, hz: 523.25, level: 0.07, decay: 0.45 },
+    { delay: 0.17, hz: 659.25, level: 0.07, decay: 0.45 },
+    { delay: 0.34, hz: 783.99, level: 0.07, decay: 0.7 },
+    { delay: 1.05, hz: 523.25, level: 0.07, decay: 0.45 },
+    { delay: 1.22, hz: 659.25, level: 0.07, decay: 0.45 },
+    { delay: 1.39, hz: 783.99, level: 0.07, decay: 0.9 },
+  ],
 };
+
+/** Exported for tests: every sound's voices. */
+export const SOUND_VOICES = VOICES;
 
 export const SOUNDS: { id: SoundId; label: string }[] = [
   { id: "bell", label: "Bell" },
@@ -95,6 +191,12 @@ export const SOUNDS: { id: SoundId; label: string }[] = [
   { id: "gong", label: "Gong" },
   { id: "bowl", label: "Bowl" },
   { id: "harp", label: "Harp" },
+  { id: "marimba", label: "Marimba" },
+  { id: "kalimba", label: "Kalimba" },
+  { id: "piano", label: "Piano" },
+  { id: "windchimes", label: "Wind chimes" },
+  { id: "temple", label: "Temple bell" },
+  { id: "rise", label: "Rise" },
 ];
 
 /** Falls back to the default for anything unrecognised — a stored value from a
@@ -218,7 +320,37 @@ function rebuildAndPlay(voices: Voice[], err?: unknown): void {
   );
 }
 
+// A small room, built once per context: two seconds of decaying stereo noise as the
+// impulse, mixed in quietly. It is what turns bare sine tones into something that
+// sounds like an instrument in a space. Null where convolution is unavailable.
+const rooms = new WeakMap<AudioContext, AudioNode | null>();
+function room(ac: AudioContext): AudioNode | null {
+  if (rooms.has(ac)) return rooms.get(ac) ?? null;
+  let node: AudioNode | null = null;
+  try {
+    const seconds = 2;
+    const len = Math.floor(ac.sampleRate * seconds);
+    const ir = ac.createBuffer(2, len, ac.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = ir.getChannelData(ch);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+    }
+    const conv = ac.createConvolver();
+    conv.buffer = ir;
+    const wet = ac.createGain();
+    wet.gain.value = 0.28;
+    conv.connect(wet);
+    wet.connect(ac.destination);
+    node = conv;
+  } catch {
+    node = null;
+  }
+  rooms.set(ac, node);
+  return node;
+}
+
 function schedule(ac: AudioContext, voices: Voice[], t0: number) {
+  const reverb = room(ac);
   for (const v of voices) {
     const at = t0 + v.delay;
     const osc = ac.createOscillator();
@@ -233,6 +365,7 @@ function schedule(ac: AudioContext, voices: Voice[], t0: number) {
     g.gain.exponentialRampToValueAtTime(0.0001, at + v.decay);
     osc.connect(g);
     g.connect(ac.destination);
+    if (reverb) g.connect(reverb);
     osc.start(at);
     osc.stop(at + v.decay + 0.05);
   }
