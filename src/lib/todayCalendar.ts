@@ -35,6 +35,8 @@ export interface CalEvent {
   location?: string;
   /** As Google sends it, maybe HTML: calendarEdit.ts `htmlToText` makes it plain text. */
   description?: string;
+  /** Other people on an event the user runs; deleting it emails them (today.rs `EventOut.guests`). */
+  guests?: number;
 }
 
 export interface Placed {

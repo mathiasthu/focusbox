@@ -151,6 +151,12 @@ export function isRepeatingInstance(id: string): boolean {
   return /_\d{8}(T\d{6}Z?)?$/.test(id);
 }
 
+/** What the delete confirmation says. Deleting sends guests a cancellation email. */
+export function deleteConfirmText(id: string, guests: number | undefined): string {
+  const base = isRepeatingInstance(id) ? "Delete this one only? The other days stay." : "Delete this event?";
+  return guests && guests > 0 ? `${base} Guests will get a cancellation email.` : base;
+}
+
 export interface EventActions {
   /** Delete is offered: the calendar is editable and Google editing is granted. */
   canDelete: boolean;

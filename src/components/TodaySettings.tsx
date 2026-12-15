@@ -332,7 +332,7 @@ export function ConnectionsSettings({
           await b.todoistClearToken();
           changed("todoist");
         }}
-        hint="Used by the Today view and the Focus guard. Tasks from all projects. Focusbox only closes a task when you tap Done, and adds subtasks only when you tap Add. In Todoist: Settings, Integrations, Developer."
+        hint="Used by the Today view and the Focus guard. Tasks from all projects. Focusbox closes or reopens the tasks and subtasks you tick, adds steps from Today's 3 as subtasks, and the Tasks tab adds, edits and deletes tasks. In Todoist: Settings, Integrations, Developer."
       />
       <KeyField
         label="Claude API key"

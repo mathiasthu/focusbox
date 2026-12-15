@@ -1037,11 +1037,29 @@ pub struct EventOut {
     pub location: String,
     /// As Google sends it (it may hold HTML): the webview turns it into plain text.
     pub description: String,
+    /// People other than the user on an event the user runs: deleting it emails them a
+    /// cancellation. Zero for rooms, and for an invitation from someone else (deleting that
+    /// only removes it from this calendar).
+    pub guests: usize,
 }
 
 /// Longest description kept, so a huge invite can't bloat every refresh.
 const MAX_DESCRIPTION_CHARS: usize = 2000;
 const MAX_LOCATION_CHARS: usize = 300;
+
+fn count_guests(e: &Value) -> usize {
+    // `organizer.self` is false when the event lives on someone else's calendar.
+    if e.get("organizer").and_then(|o| o.get("self")).and_then(Value::as_bool) == Some(false) {
+        return 0;
+    }
+    e.get("attendees").and_then(Value::as_array).map_or(0, |a| {
+        a.iter()
+            .filter(|p| {
+                p.get("self").and_then(Value::as_bool) != Some(true) && p.get("resource").and_then(Value::as_bool) != Some(true)
+            })
+            .count()
+    })
+}
 
 fn capped(v: Option<&str>, max: usize) -> String {
     v.unwrap_or("").chars().take(max).collect()
@@ -1089,6 +1107,7 @@ pub fn parse_events(items: &[Value], calendar: usize) -> Vec<EventOut> {
                 html_link: capped(e.get("htmlLink").and_then(Value::as_str), 1000),
                 location: capped(e.get("location").and_then(Value::as_str), MAX_LOCATION_CHARS),
                 description: capped(e.get("description").and_then(Value::as_str), MAX_DESCRIPTION_CHARS),
+                guests: count_guests(e),
             })
         })
         .collect()
@@ -1103,6 +1122,30 @@ fn valid_time(s: &str) -> bool {
 #[tauri::command]
 pub async fn google_events(t: State<'_, Arc<Today>>, time_min: String, time_max: String) -> Result<Vec<EventOut>, String> {
     events_for(t.inner(), &time_min, &time_max).await
+}
+
+/// The calendars the day grid reads: the primary one and the ones ticked in Google Calendar,
+/// the first 10 in Google's order. The "New events go to" list must come from the same set,
+/// or a created event would not show.
+pub fn shown_calendars(list: &Value) -> Vec<&Value> {
+    list.get("items")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter(|c| {
+                    c.get("primary").and_then(Value::as_bool) == Some(true)
+                        || c.get("selected").and_then(Value::as_bool) == Some(true)
+                })
+                .filter(|c| c.get("id").and_then(Value::as_str).is_some())
+                .take(10)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether the user can edit the calendar (accessRole owner or writer).
+pub fn is_editable(c: &Value) -> bool {
+    matches!(c.get("accessRole").and_then(Value::as_str), Some("owner" | "writer"))
 }
 
 pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Result<Vec<EventOut>, String> {
@@ -1144,29 +1187,18 @@ pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Resul
         }
     }
 
-    let ids: Vec<(String, String, bool)> = cals
-        .get("items")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter(|c| {
-                    c.get("primary").and_then(Value::as_bool) == Some(true)
-                        || c.get("selected").and_then(Value::as_bool) == Some(true)
-                })
-                .filter_map(|c| {
-                    let id = c.get("id").and_then(Value::as_str)?.to_string();
-                    let name = ["summaryOverride", "summary"]
-                        .iter()
-                        .find_map(|k| c.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
-                        .unwrap_or("")
-                        .to_string();
-                    let editable = matches!(c.get("accessRole").and_then(Value::as_str), Some("owner" | "writer"));
-                    Some((id, name, editable))
-                })
-                .take(10)
-                .collect()
+    let ids: Vec<(String, String, bool)> = shown_calendars(&cals)
+        .into_iter()
+        .filter_map(|c| {
+            let id = c.get("id").and_then(Value::as_str)?.to_string();
+            let name = ["summaryOverride", "summary"]
+                .iter()
+                .find_map(|k| c.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .unwrap_or("")
+                .to_string();
+            Some((id, name, is_editable(c)))
         })
-        .unwrap_or_default();
+        .collect();
 
     let mut out = Vec::new();
     for (i, (id, name, editable)) in ids.iter().enumerate() {
@@ -1327,6 +1359,21 @@ mod tests {
         assert_eq!(out[1].title, "(busy)");
         assert!(out[1].all_day);
         assert_eq!(out[1].calendar, 2);
+    }
+
+    #[test]
+    fn events_count_the_guests_a_delete_would_email() {
+        let raw = json!([
+            { "id": "a", "start": { "date": "2026-12-11" }, "end": { "date": "2026-12-12" } },
+            { "id": "b", "start": { "date": "2026-12-11" }, "end": { "date": "2026-12-12" },
+              "attendees": [{ "self": true }, { "email": "x@y.com" }, { "email": "z@y.com" }, { "email": "room@r.com", "resource": true }] },
+            { "id": "c", "start": { "date": "2026-12-11" }, "end": { "date": "2026-12-12" },
+              "organizer": { "self": false }, "attendees": [{ "self": true }, { "email": "boss@y.com" }] },
+            { "id": "d", "start": { "date": "2026-12-11" }, "end": { "date": "2026-12-12" },
+              "organizer": { "self": true }, "attendees": [{ "email": "x@y.com" }] }
+        ]);
+        let out = parse_events(raw.as_array().unwrap(), 0);
+        assert_eq!(out.iter().map(|e| e.guests).collect::<Vec<_>>(), vec![0, 2, 0, 1]);
     }
 
     // ---- Google sign-in: build-time client, silent refresh, revoke -------------------

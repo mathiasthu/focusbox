@@ -3,7 +3,8 @@
 // Three jobs, all only while the Today view is on:
 // 1. `run`: when the day's three are confirmed, write them into the notes (date heading and
 //    bullets at the top), with small steps from Claude as a checklist under each bullet,
-//    and create those steps as Todoist subtasks whose ids the checklist items remember.
+//    then create those steps as Todoist subtasks whose ids the checklist items remember
+//    (after the insert, so no subtask exists without its checklist line).
 // 2. `noteChanged`: a tick or untick on such a step completes or reopens its subtask,
 //    through a quiet retry queue (stepSyncQueue.ts).
 // 3. `jump`: when the timer starts on one of the three, scroll to its line.
@@ -28,7 +29,7 @@ import {
   stepsUserPrompt,
   type ThreeTask,
 } from "../lib/notesThree";
-import { applyPlan, jumpToTask } from "../lib/notesThreeEditor";
+import { applyPlan, attachStepIds, jumpToTask, type StepIdEntry } from "../lib/notesThreeEditor";
 import { StepSyncQueue } from "../lib/stepSyncQueue";
 
 const K_QUEUE = "focusbox-today-step-sync";
@@ -111,7 +112,7 @@ export function useNotesThree({ enabled, editorRef, status, tasks, three }: Args
     else queue.current?.stop();
   }, [todoistOn]);
 
-  /** Ask Claude for steps and create them as subtasks. Never throws: no steps is a fine answer. */
+  /** Ask Claude for steps (no subtasks yet). Never throws: no steps is a fine answer. */
   async function stepsFor(items: ThreeTask[], all: Map<string, TodayTask>): Promise<void> {
     if (!statusRef.current?.claude) return;
     const known = tasksRef.current();
@@ -137,24 +138,53 @@ export function useNotesThree({ enabled, editorRef, status, tasks, three }: Args
       console.warn("Focusbox: Today's 3 steps unavailable", e);
       return;
     }
+    // The steps go in the notes first, as plain checkboxes; the Todoist subtasks are created
+    // after the insert is final (see `attachSubtasks`), so none is left without a checklist.
+    for (const t of want) {
+      const texts = byId.get(t.id);
+      if (texts) t.steps = texts.map((text) => ({ text, todoistId: null }));
+    }
+  }
+
+  /** Create the subtasks for steps that are now in the notes and write their ids into those lines. */
+  async function attachSubtasks(todo: ThreeTask[], heading: string): Promise<void> {
     const b = await getBridge();
+    const entries: StepIdEntry[] = [];
     await Promise.all(
-      want.map(async (t) => {
-        const texts = byId.get(t.id);
-        if (!texts) return;
-        let ids: (string | null)[] = [];
-        try {
-          ids = await b.createSubtasks(
-            t.id,
-            texts.map((content) => ({ content, minutes: null, requestId: newRequestId() })),
-          );
-        } catch (e) {
-          console.warn("Focusbox: couldn't create subtasks for", t.id, e);
-        }
-        // The steps go in the notes either way; one without a Todoist id is a plain checkbox.
-        t.steps = texts.map((text, i) => ({ text, todoistId: ids[i] ?? null }));
-      }),
+      todo
+        .filter((t) => t.steps.length)
+        .map(async (t) => {
+          let ids: (string | null)[] = [];
+          try {
+            ids = await b.createSubtasks(
+              t.id,
+              t.steps.map((s) => ({ content: s.text, minutes: null, requestId: newRequestId() })),
+            );
+          } catch (e) {
+            console.warn("Focusbox: couldn't create subtasks for", t.id, e);
+          }
+          entries.push({ title: t.title, steps: t.steps.map((s, i) => ({ text: s.text, id: ids[i] ?? null })) });
+        }),
     );
+    const created = entries.flatMap((e) => e.steps.map((s) => s.id)).filter((id): id is string => !!id);
+    if (!created.length) return;
+    const ed = editorRef.current;
+    let leftover = created;
+    if (ed && !ed.isDestroyed) {
+      const res = attachStepIds(ed, heading, entries);
+      leftover = res.leftover;
+      // A step ticked while its subtask was being made: tell Todoist now.
+      for (const a of res.attached) if (a.checked && enabledRef.current) getQueue().enqueue(a.id, true);
+    }
+    // No line to hold them (editor gone, line edited or deleted): complete them rather than
+    // leave subtasks in Todoist that no checklist shows.
+    for (const id of leftover) {
+      try {
+        await b.closeTask(id, newRequestId());
+      } catch (e) {
+        console.warn("Focusbox: couldn't close an unused step subtask", id, e);
+      }
+    }
   }
 
   async function doRun(rows: RankedTask[]): Promise<void> {
@@ -170,7 +200,10 @@ export function useNotesThree({ enabled, editorRef, status, tasks, three }: Args
     // while Claude answered. Tasks that are now there are left alone.
     const ed = editorRef.current;
     if (!ed || ed.isDestroyed || !enabledRef.current) return;
-    applyPlan(ed, planInsert(ed.getJSON(), heading, todo));
+    // Only the tasks still missing now get inserted, and only those get subtasks.
+    const inserting = missingTasks(ed.getJSON(), heading, todo);
+    if (!applyPlan(ed, planInsert(ed.getJSON(), heading, todo))) return;
+    await attachSubtasks(inserting, heading);
   }
 
   /** The three were just confirmed: put them in the notes. Safe to call twice. */

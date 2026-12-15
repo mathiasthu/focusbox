@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getBridge, errorText } from "../lib/todayBridge";
-import { eventActions, htmlToText, isHttpUrl, isRepeatingInstance } from "../lib/calendarEdit";
+import { deleteConfirmText, eventActions, htmlToText, isHttpUrl } from "../lib/calendarEdit";
 import { timeRange, type CalEvent } from "../lib/todayCalendar";
 
 export const RECONNECT_TEXT = "To delete or add events, reconnect Google";
@@ -146,7 +146,7 @@ export default function EventCard({ event, anchor, accountCanEdit, onClose, onDe
       {canDelete && confirming && (
         <div className="cal-card__confirm" role="group" aria-label="Confirm delete">
           <p className="cal-card__hint">
-            {isRepeatingInstance(event.id) ? "Delete this one only? The other days stay." : "Delete this event?"}
+            {deleteConfirmText(event.id, event.guests)}
           </p>
           <div className="cal-card__row">
             <button type="button" className="btn cal-card__btn cal-card__btn--danger" disabled={busy} onClick={() => void doDelete()} autoFocus>

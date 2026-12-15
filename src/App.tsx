@@ -234,7 +234,9 @@ export default function App() {
       }
       if (JSON.stringify(m.notesDoc) !== JSON.stringify(notesDoc)) {
         setNotesDoc(m.notesDoc);
-        notesThree.baseline(m.notesDoc);
+        // The tick baseline moves in Notes, when the editor really takes this doc: with the
+        // editor focused it keeps showing the old one, and a baseline from the merged doc
+        // would turn the next keystroke into a wrong tick or untick.
         saveState({ notesDoc: m.notesDoc });
       }
       // Raw setter + save, no notify (no sync loop). Safe against habitsStore's loadOk
@@ -1043,6 +1045,7 @@ export default function App() {
           onLineDragChange={setLineDragging}
           onFocusLine={focusLineAt}
           focusDone={!!focusTask?.done}
+          onExternalApplied={notesThree.baseline}
         />
       </main>
       <ColumnDividers layout={columns} />

@@ -10,6 +10,7 @@ import {
   htmlToText,
   isHttpUrl,
   isRepeatingInstance,
+  deleteConfirmText,
   minutesToMs,
   minutesToPx,
   pointerToMinutes,
@@ -153,5 +154,17 @@ describe("calendar target", () => {
     setCalendarTarget("primary");
     expect(localStorage.getItem(CALENDAR_TARGET_KEY)).toBeNull();
     expect(getCalendarTarget()).toBe("primary");
+  });
+});
+
+describe("deleteConfirmText", () => {
+  it("warns about the cancellation email only when there are guests, keeping the repeating wording", () => {
+    expect(deleteConfirmText("abc", 0)).toBe("Delete this event?");
+    expect(deleteConfirmText("abc", undefined)).toBe("Delete this event?");
+    expect(deleteConfirmText("abc", 2)).toBe("Delete this event? Guests will get a cancellation email.");
+    expect(deleteConfirmText("abc_20261215T023000Z", 1)).toBe(
+      "Delete this one only? The other days stay. Guests will get a cancellation email.",
+    );
+    expect(deleteConfirmText("abc_20261215T023000Z", 0)).toBe("Delete this one only? The other days stay.");
   });
 });

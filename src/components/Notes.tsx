@@ -6,6 +6,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import { useEffect, useRef, useState, type ReactNode, type DragEvent, type RefObject } from "react";
 import type { ChainedCommands } from "@tiptap/core";
 import type { NotesDoc } from "../lib/store";
+import { applyExternalDoc } from "../lib/notesThreeEditor";
 import { StepTaskItem } from "../lib/stepTaskItem";
 import { FocusedLine } from "../lib/focusedLineExtension";
 import { getPinned, storePinned, MAX_PINS, type ToolbarItemId } from "../lib/toolbarPins";
@@ -17,6 +18,8 @@ interface Props {
   onLineDragChange: (dragging: boolean) => void;
   onFocusLine: (pos: number) => void;
   focusDone: boolean;
+  /** An external doc was really put into the editor (not skipped because it is focused). */
+  onExternalApplied?: (doc: NotesDoc) => void;
 }
 
 // Toolbar pin/unpin drag payload: "menu:<id>" (pinning) or "pinned:<id>" (unpinning).
@@ -520,7 +523,7 @@ function openNoteLink(href: string): void {
   window.open(url.href, "_blank", "noopener,noreferrer");
 }
 
-export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, onFocusLine, focusDone }: Props) {
+export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, onFocusLine, focusDone, onExternalApplied }: Props) {
   const editor = useEditor({
     extensions: [
       // StarterKit ships a Link extension; replace it wholesale with the hardened one.
@@ -550,11 +553,9 @@ export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, 
   // and LWW/conflict-copy handles the divergence. emitUpdate:false avoids a feedback
   // loop back through onUpdate.
   useEffect(() => {
-    if (!editor || editor.isFocused) return;
-    const incoming = doc == null ? null : JSON.stringify(doc);
-    const current = editor.isEmpty ? null : JSON.stringify(editor.getJSON());
-    if (incoming === current) return;
-    editor.commands.setContent(doc ?? "", { emitUpdate: false });
+    if (!editor) return;
+    applyExternalDoc(editor, doc, (d) => onExternalApplied?.(d as NotesDoc));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, editor]);
 
   useEffect(() => {

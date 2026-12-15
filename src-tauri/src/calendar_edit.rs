@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_http::reqwest;
 
-use super::{access_token, net_error, valid_time, Today};
+use super::{access_token, is_editable, net_error, shown_calendars, valid_time, Today};
 
 const MAX_TITLE_CHARS: usize = 500;
 
@@ -162,14 +162,17 @@ pub async fn create_event(
     Ok(v.get("id").and_then(Value::as_str).unwrap_or("").to_string())
 }
 
-/// Delete one event (for a repeating event, the one occurrence whose id it is). An event
+/// Delete one event (for a repeating event, the one occurrence whose id it is), telling the
+/// guests (`sendUpdates=all`). An event
 /// that is already gone (404, 410) counts as deleted.
 pub async fn delete_event(t: &Arc<Today>, calendar_id: &str, event_id: &str) -> Result<(), String> {
     if !valid_calendar_id(calendar_id) || !valid_event_id(event_id) {
         return Err("bad_request".into());
     }
     require_edit(t).await?;
-    let url = event_url(t, calendar_id, Some(event_id))?;
+    let mut url = event_url(t, calendar_id, Some(event_id))?;
+    // Guests of an event the user runs get Google's cancellation email.
+    url.query_pairs_mut().append_pair("sendUpdates", "all");
     let r = send_authed(t, |c, token| c.delete(url.clone()).bearer_auth(token)).await?;
     let status = r.status().as_u16();
     if r.status().is_success() || status == 404 || status == 410 {
@@ -186,37 +189,32 @@ pub struct WritableCalendar {
     pub primary: bool,
 }
 
-/// The calendars the user can add events to (accessRole owner or writer), primary first.
+/// The calendars the user can add events to, primary first: only writable ones the day grid
+/// reads (primary or ticked, the first 10; see `shown_calendars`), so a new event shows.
 pub fn parse_writable(v: &Value) -> Vec<WritableCalendar> {
-    let mut out: Vec<WritableCalendar> = v
-        .get("items")
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter(|c| matches!(c.get("accessRole").and_then(Value::as_str), Some("owner" | "writer")))
-                .filter_map(|c| {
-                    let id = c.get("id").and_then(Value::as_str)?.to_string();
-                    if !valid_calendar_id(&id) {
-                        return None;
-                    }
-                    let name = ["summaryOverride", "summary"]
-                        .iter()
-                        .find_map(|k| c.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
-                        .unwrap_or(&id)
-                        .to_string();
-                    Some(WritableCalendar { id, name, primary: c.get("primary").and_then(Value::as_bool) == Some(true) })
-                })
-                .take(50)
-                .collect()
+    let mut out: Vec<WritableCalendar> = shown_calendars(v)
+        .into_iter()
+        .filter(|c| is_editable(c))
+        .filter_map(|c| {
+            let id = c.get("id").and_then(Value::as_str)?.to_string();
+            if !valid_calendar_id(&id) {
+                return None;
+            }
+            let name = ["summaryOverride", "summary"]
+                .iter()
+                .find_map(|k| c.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .unwrap_or(&id)
+                .to_string();
+            Some(WritableCalendar { id, name, primary: c.get("primary").and_then(Value::as_bool) == Some(true) })
         })
-        .unwrap_or_default();
+        .collect();
     out.sort_by_key(|c| !c.primary);
     out
 }
 
 pub async fn writable_calendars(t: &Arc<Today>) -> Result<Vec<WritableCalendar>, String> {
     let mut list = url::Url::parse(&format!("{}/users/me/calendarList", t.cal_url)).map_err(|e| e.to_string())?;
-    list.query_pairs_mut().append_pair("minAccessRole", "writer").append_pair("maxResults", "50");
+    list.query_pairs_mut().append_pair("minAccessRole", "reader").append_pair("maxResults", "50");
     let r = send_authed(t, |c, token| c.get(list.clone()).bearer_auth(token)).await?;
     if !r.status().is_success() {
         return Err(super::status_error(r.status().as_u16()));
@@ -381,7 +379,7 @@ mod tests {
             with_scope(&t, EDIT);
             let r = tauri::async_runtime::block_on(delete_event(&t, "person@example.com", "abc_20261215T023000Z"));
             assert_eq!(r.is_ok(), ok, "status {status}: {r:?}");
-            assert_eq!(m.calls("DELETE /cal/calendars/person@example.com/events/abc_20261215T023000Z "), 1);
+            assert_eq!(m.calls("DELETE /cal/calendars/person@example.com/events/abc_20261215T023000Z?sendUpdates=all "), 1);
             if status == 403 {
                 assert_eq!(r, Err("forbidden".into()));
             }
@@ -412,8 +410,9 @@ mod tests {
     #[test]
     fn writable_calendars_are_owner_or_writer_primary_first() {
         let v = json!({ "items": [
-            { "id": "team@group.calendar.google.com", "summary": "Team", "accessRole": "writer" },
-            { "id": "en.usa#holiday@group.v.calendar.google.com", "summary": "Holidays", "accessRole": "reader" },
+            { "id": "team@group.calendar.google.com", "summary": "Team", "selected": true, "accessRole": "writer" },
+            { "id": "en.usa#holiday@group.v.calendar.google.com", "summary": "Holidays", "selected": true, "accessRole": "reader" },
+            { "id": "hidden@group.calendar.google.com", "summary": "Hidden", "accessRole": "writer" },
             { "id": "me@example.com", "summary": "me@example.com", "summaryOverride": "Personal", "primary": true, "accessRole": "owner" },
             { "id": "bad/id", "summary": "Bad", "accessRole": "owner" }
         ]});
@@ -425,6 +424,25 @@ mod tests {
                 WritableCalendar { id: "team@group.calendar.google.com".into(), name: "Team".into(), primary: false },
             ]
         );
+    }
+
+    #[test]
+    fn writable_calendars_follow_the_day_grid_first_ten_rule() {
+        // 10 ticked read-only calendars come first, so the writable ones after them (primary
+        // included) are never read by the day grid and must not be offered.
+        let mut items: Vec<Value> = (0..10)
+            .map(|i| json!({ "id": format!("ro{i}@x.com"), "selected": true, "accessRole": "reader" }))
+            .collect();
+        items.push(json!({ "id": "late@x.com", "selected": true, "accessRole": "writer" }));
+        items.push(json!({ "id": "me@x.com", "primary": true, "accessRole": "owner" }));
+        let out = parse_writable(&json!({ "items": items }));
+        assert!(out.is_empty(), "{out:?}");
+        let mut items: Vec<Value> = vec![json!({ "id": "me@x.com", "primary": true, "accessRole": "owner" })];
+        items.extend((0..9).map(|i| json!({ "id": format!("w{i}@x.com"), "selected": true, "accessRole": "writer" })));
+        items.push(json!({ "id": "tenth@x.com", "selected": true, "accessRole": "writer" }));
+        let out = parse_writable(&json!({ "items": items }));
+        assert_eq!(out.len(), 10);
+        assert!(out.iter().all(|c| c.id != "tenth@x.com"), "the 11th calendar is not read by the grid");
     }
 
     #[test]

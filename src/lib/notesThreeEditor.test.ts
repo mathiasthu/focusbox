@@ -7,7 +7,7 @@ import { Node as PMNode } from "@tiptap/pm/model";
 import type { Editor } from "@tiptap/react";
 import { StepTaskItem } from "./stepTaskItem";
 import { FocusedLine } from "./focusedLineExtension";
-import { applyPlan, cursorPos } from "./notesThreeEditor";
+import { applyExternalDoc, applyPlan, attachStepIds, cursorPos } from "./notesThreeEditor";
 import { locateTask, planInsert, type Json, type ThreeTask } from "./notesThree";
 
 const schema = getSchema([StarterKit.configure({ link: false }), TaskList, StepTaskItem.configure({ nested: true }), FocusedLine]);
@@ -116,5 +116,96 @@ describe("the todoistId attribute", () => {
     expect(items[0].todoistId).toBe("x1");
     expect(items[1].todoistId).toBeNull();
     expect(items[1].checked).toBe(true);
+  });
+});
+
+describe("attachStepIds", () => {
+  const plain = (t: ThreeTask): ThreeTask => ({ ...t, steps: t.steps.map((s) => ({ ...s, todoistId: null })) });
+  const entry = (t: ThreeTask) => ({ title: t.title, steps: t.steps.map((s) => ({ text: s.text, id: `sub-${s.text}` })) });
+  const idsOf = (e: ReturnType<typeof fake>) => {
+    const out: (string | null)[] = [];
+    e.state.doc.descendants((n) => {
+      if (n.type.name === "taskItem") out.push(n.attrs.todoistId);
+    });
+    return out;
+  };
+
+  it("writes the ids into the inserted lines in one transaction kept out of the undo history", () => {
+    const a = plain(task("a", "Alpha")), b = plain(task("b", "Beta"));
+    const e = fake({ type: "doc", content: [p("")] });
+    applyPlan(asEditor(e), planInsert(e.getJSON(), H, [a, b]));
+    expect(idsOf(e)).toEqual([null, null, null, null]);
+    const seen: unknown[] = [];
+    const dispatch = e.view.dispatch;
+    e.view.dispatch = (tr) => {
+      seen.push(tr.getMeta("addToHistory"));
+      dispatch(tr);
+    };
+    const res = attachStepIds(asEditor(e), H, [entry(a), entry(b)]);
+    expect(seen).toEqual([false]);
+    expect(res.leftover).toEqual([]);
+    expect(res.attached.length).toBe(4);
+    expect(idsOf(e)).toEqual(["sub-Alpha step 1", "sub-Alpha step 2", "sub-Beta step 1", "sub-Beta step 2"]);
+  });
+
+  it("reports ids whose line was edited or removed meanwhile, and reports ticked lines", () => {
+    const a = plain(task("a", "Alpha"));
+    const e = fake({ type: "doc", content: [p("")] });
+    applyPlan(asEditor(e), planInsert(e.getJSON(), H, [a]));
+    // user ticks step 1 and rewrites step 2 while the subtasks are being created
+    const json = e.getJSON();
+    const steps = ((((json.content as Json[])[1].content as Json[])[0].content as Json[])[1].content as Json[]);
+    (steps[0].attrs as Json).checked = true;
+    ((steps[1].content as Json[])[0].content as Json[])[0].text = "my own words";
+    const e2 = fake(json);
+    const res = attachStepIds(asEditor(e2), H, [entry(a)]);
+    expect(res.attached).toEqual([{ id: "sub-Alpha step 1", checked: true }]);
+    expect(res.leftover).toEqual(["sub-Alpha step 2"]);
+    expect(idsOf(e2)).toEqual(["sub-Alpha step 1", null]);
+  });
+
+  it("leaves everything over when the bullet is gone, and dispatches nothing", () => {
+    const a = plain(task("a", "Alpha"));
+    const e = fake({ type: "doc", content: [p("nothing here")] });
+    const res = attachStepIds(asEditor(e), H, [entry(a)]);
+    expect(res.attached).toEqual([]);
+    expect(res.leftover.length).toBe(2);
+    expect(e.transactions).toBe(0);
+  });
+});
+
+describe("applyExternalDoc", () => {
+  const ed = (focused: boolean, shown: unknown) => {
+    const state = { shown, sets: 0 };
+    return {
+      state,
+      isFocused: focused,
+      get isEmpty() { return state.shown == null; },
+      getJSON: () => state.shown,
+      commands: { setContent: (c: unknown) => { state.shown = c; state.sets++; } },
+    };
+  };
+  const merged = { type: "doc", content: [p("merged")] };
+  const old = { type: "doc", content: [p("old")] };
+
+  it("does not touch the editor or move the baseline while the editor is focused", () => {
+    const e = ed(true, old);
+    let baseline: unknown = "unset";
+    expect(applyExternalDoc(e, merged, (d) => (baseline = d))).toBe(false);
+    expect(e.state.sets).toBe(0);
+    expect(baseline).toBe("unset");
+  });
+  it("applies the doc and moves the baseline to it when not focused", () => {
+    const e = ed(false, old);
+    let baseline: unknown = "unset";
+    expect(applyExternalDoc(e, merged, (d) => (baseline = d))).toBe(true);
+    expect(e.state.shown).toEqual(merged);
+    expect(baseline).toEqual(merged);
+  });
+  it("does nothing when the editor already shows the doc", () => {
+    const e = ed(false, merged);
+    let calls = 0;
+    expect(applyExternalDoc(e, merged, () => calls++)).toBe(false);
+    expect(calls).toBe(0);
   });
 });

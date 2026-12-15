@@ -74,9 +74,10 @@ export default function TasksTab({ onChanged, now }: Props) {
         try {
           const b = await getBridge();
           await job(b);
+          // Todoist changed even if this tab was left meanwhile: Today must reload.
+          onChangedRef.current();
           if (!alive.current) return;
           setRow(id, null);
-          onChangedRef.current();
         } catch (e) {
           if (!alive.current) return;
           setRow(id, { kind: "error", message: errorText(e, "Todoist"), retry: () => void attempt() });
@@ -125,9 +126,9 @@ export default function TasksTab({ onChanged, now }: Props) {
       const b = await getBridge();
       await b.quickAddTask(text, requestId.current);
       requestId.current = null;
+      onChangedRef.current();
       if (!alive.current) return;
       setAddText("");
-      onChangedRef.current();
       await load();
     } catch (e) {
       if (alive.current) setAddError(errorText(e, "Todoist"));
