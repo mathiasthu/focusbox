@@ -84,8 +84,11 @@ export function headingLevelFor(doc: unknown): number {
 export interface TodayBlock {
   /** Always 0: the heading must be the first node. */
   headingIndex: number;
-  /** Index of the bullet list right under it, or null when something else follows. */
-  listIndex: number | null;
+  /**
+   * Every top-level bullet list between the heading and the next heading, in order. Notes
+   * or blank lines in between don't end the block: a list below them still counts.
+   */
+  listIndexes: number[];
 }
 
 /** Today's heading, when it is the first thing in the notes. */
@@ -93,8 +96,11 @@ export function findTodayBlock(doc: unknown, heading: string): TodayBlock | null
   const nodes = topNodes(doc);
   const first = nodes[0];
   if (!isHeading(first) || norm(textOf(first)) !== norm(heading)) return null;
-  const next = nodes[1];
-  return { headingIndex: 0, listIndex: next && next.type === "bulletList" ? 1 : null };
+  const listIndexes: number[] = [];
+  for (let i = 1; i < nodes.length && !isHeading(nodes[i]); i++) {
+    if (nodes[i].type === "bulletList") listIndexes.push(i);
+  }
+  return { headingIndex: 0, listIndexes };
 }
 
 /** The text of an item's own first line (its first paragraph), not its steps. */
@@ -103,8 +109,13 @@ export function itemTitle(item: unknown): string {
   return p ? textOf(p) : "";
 }
 
-function listTitles(list: Json | undefined): Set<string> {
-  return new Set(children(list).filter((i) => i.type === "listItem").map((i) => norm(itemTitle(i))));
+function listTitles(doc: unknown, block: TodayBlock): Set<string> {
+  const nodes = topNodes(doc);
+  const out = new Set<string>();
+  for (const li of block.listIndexes) {
+    for (const i of children(nodes[li])) if (i.type === "listItem") out.add(norm(itemTitle(i)));
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -136,9 +147,10 @@ export type Plan =
 /**
  * What to add to the notes for these tasks.
  * - Today's heading is not first: a new heading and a bullet list go at the very top.
- * - It is first, with a bullet list under it: only the tasks missing from that list are
- *   added at its end (the rest, and anything the user wrote, stay as they are).
- * - It is first with no list under it: a bullet list goes right under the heading.
+ * - It is first, with a bullet list below it (blank lines or notes may sit in between, up to
+ *   the next heading): only the tasks missing from those lists are added at the end of the
+ *   first one (the rest, and anything the user wrote, stay as they are).
+ * - It is first with no bullet list in its section: a bullet list goes right under the heading.
  * Titles are matched ignoring case and spacing.
  */
 export function planInsert(doc: unknown, heading: string, tasks: ThreeTask[]): Plan {
@@ -156,20 +168,20 @@ export function planInsert(doc: unknown, heading: string, tasks: ThreeTask[]): P
       ],
     };
   }
-  if (block.listIndex === null) {
+  if (!block.listIndexes.length) {
     return { kind: "insert", at: 1, nodes: [{ type: "bulletList", content: wanted.map(buildItem) }] };
   }
-  const have = listTitles(topNodes(doc)[block.listIndex]);
+  const have = listTitles(doc, block);
   const missing = wanted.filter((t) => !have.has(norm(t.title)));
   if (!missing.length) return { kind: "none" };
-  return { kind: "append", listIndex: block.listIndex, items: missing.map(buildItem) };
+  return { kind: "append", listIndex: block.listIndexes[0], items: missing.map(buildItem) };
 }
 
 /** The tasks the notes still lack under today's heading (before any steps are written). */
 export function missingTasks<T extends { title: string }>(doc: unknown, heading: string, tasks: T[]): T[] {
   const block = findTodayBlock(doc, heading);
-  if (!block || block.listIndex === null) return tasks.filter((t) => norm(t.title));
-  const have = listTitles(topNodes(doc)[block.listIndex]);
+  if (!block || !block.listIndexes.length) return tasks.filter((t) => norm(t.title));
+  const have = listTitles(doc, block);
   return tasks.filter((t) => norm(t.title) && !have.has(norm(t.title)));
 }
 
@@ -181,10 +193,13 @@ export interface TaskLine {
 /** Where a task's bullet is, in today's block. Null when there is no such bullet. */
 export function locateTask(doc: unknown, heading: string, title: string): TaskLine | null {
   const block = findTodayBlock(doc, heading);
-  if (!block || block.listIndex === null) return null;
-  const items = children(topNodes(doc)[block.listIndex]);
-  const itemIndex = items.findIndex((i) => i.type === "listItem" && norm(itemTitle(i)) === norm(title));
-  return itemIndex < 0 ? null : { listIndex: block.listIndex, itemIndex };
+  if (!block) return null;
+  for (const listIndex of block.listIndexes) {
+    const items = children(topNodes(doc)[listIndex]);
+    const itemIndex = items.findIndex((i) => i.type === "listItem" && norm(itemTitle(i)) === norm(title));
+    if (itemIndex >= 0) return { listIndex, itemIndex };
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------

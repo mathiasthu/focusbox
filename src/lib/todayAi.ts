@@ -5,8 +5,9 @@
 // treats the reply as untrusted text: bad JSON, unknown ids or missing fields never throw,
 // they fall back (ranking -> the local sort; ask -> a plain text answer).
 //
-// AI only suggests. Nothing here writes anywhere; the only Todoist writes are Done and
-// "Add as subtasks", both on the user's tap (useToday.ts).
+// AI only suggests. Nothing here writes anywhere; the Todoist writes are Done and "Add as
+// subtasks" (both on the user's tap, useToday.ts) and the steps of Today's 3 in Notes
+// (useNotesThree.ts), which are created when the user confirms the three.
 import {
   eligible,
   localRank,

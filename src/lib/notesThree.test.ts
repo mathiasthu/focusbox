@@ -86,6 +86,23 @@ describe("planInsert", () => {
     expect(plan).toMatchObject({ kind: "insert", at: 1 });
   });
 
+  it("finds the list below a blank line or a note, and does not duplicate", () => {
+    const d = doc(heading(H), p(""), bullets("Alpha"), p("mine"));
+    expect(findTodayBlock(d, H)).toEqual({ headingIndex: 0, listIndexes: [2] });
+    expect(planInsert(d, H, [t("a", "Alpha")])).toEqual({ kind: "none" });
+    const plan = planInsert(d, H, [t("a", "Alpha"), t("b", "Beta")]);
+    expect(plan).toMatchObject({ kind: "append", listIndex: 2 });
+    expect(missingTasks(d, H, [{ title: "Alpha" }, { title: "Beta" }])).toEqual([{ title: "Beta" }]);
+    expect(locateTask(d, H, "Alpha")).toEqual({ listIndex: 2, itemIndex: 0 });
+  });
+
+  it("looks in every list of the section but stops at the next heading", () => {
+    const d = doc(heading(H), bullets("Alpha"), p("x"), bullets("Beta"), heading("Later"), bullets("Gamma"));
+    expect(findTodayBlock(d, H)?.listIndexes).toEqual([1, 3]);
+    expect(planInsert(d, H, [t("a", "Alpha"), t("b", "Beta")])).toEqual({ kind: "none" });
+    expect(missingTasks(d, H, [{ title: "Gamma" }])).toEqual([{ title: "Gamma" }]);
+  });
+
   it("does not take a heading for another day, or one that is not first", () => {
     expect(findTodayBlock(doc(heading("Monday 14 December"), bullets("Alpha")), H)).toBeNull();
     expect(findTodayBlock(doc(p("x"), heading(H), bullets("Alpha")), H)).toBeNull();
@@ -94,7 +111,7 @@ describe("planInsert", () => {
   });
 
   it("matches the heading ignoring case and spacing", () => {
-    expect(findTodayBlock(doc(heading("  tuesday  15 december ")), H)).toEqual({ headingIndex: 0, listIndex: null });
+    expect(findTodayBlock(doc(heading("  tuesday  15 december ")), H)).toEqual({ headingIndex: 0, listIndexes: [] });
   });
 
   it("ignores tasks with an empty title", () => {

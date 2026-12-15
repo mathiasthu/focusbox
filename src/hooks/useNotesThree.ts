@@ -127,7 +127,7 @@ export function useNotesThree({ enabled, editorRef, status, tasks, three }: Args
           stepsSystemPrompt(),
           stepsUserPrompt(want.map((t) => all.get(t.id) as TodayTask)),
           STEPS_SCHEMA,
-          1200,
+          8000,
         ),
         STEPS_TIMEOUT_MS,
       );

@@ -515,8 +515,9 @@ pub(crate) async fn todoist_post(t: &Today, token: &str, url: &str, request_id: 
     Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
 }
 
-/// Done: close the task in Todoist. Only ever called from the Done button (after its undo
-/// window), with a fresh request id so a retry can't close a recurring task twice.
+/// Done: close the task in Todoist. Called from the Done button (after its undo window) and
+/// when a Today's 3 step is ticked in the notes, with a request id per change so a retry
+/// can't close a recurring task twice.
 #[tauri::command]
 pub async fn today_close_task(
     td: State<'_, Arc<Todoist>>,
