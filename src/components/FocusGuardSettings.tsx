@@ -26,8 +26,6 @@ import {
   NUDGE_OPACITY_STEP,
   previewNudge,
   storeNudgeOpacity,
-  todoistClearToken,
-  todoistSetToken,
   todoistStatus,
   type GuardPrefs,
   type TodoistStatus,
@@ -41,6 +39,8 @@ interface Props {
   /** The current Focus card's text, for "Preview nudge" ("" when there is none). */
   previewTask: string;
   extras: GuardExtras;
+  /** Switches Settings to the Connections section (where the Todoist key lives). */
+  onOpenConnections: () => void;
 }
 
 /** The always-allowed list, the per-task overrides and "Pause guard", owned by App.tsx. */
@@ -251,98 +251,33 @@ function OnOff({ label, value, onChange }: { label: string; value: boolean; onCh
   );
 }
 
-const KEY_MESSAGES: Record<string, string> = {
-  ok: "Connected",
-  invalid: "Invalid key",
-  offline: "Offline, saved",
-};
-
-function TodoistKey() {
+/** The guard uses the Todoist key saved under Connections. No second field here: if the
+ * key is missing or refused, say so in one line and point there. */
+function TodoistKeyHint({ onOpenConnections }: { onOpenConnections: () => void }) {
   const [status, setStatus] = useState<TodoistStatus | null>(null);
-  const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    void todoistStatus().then(setStatus);
+  }, []);
 
-  const refresh = () => void todoistStatus().then(setStatus);
-  useEffect(refresh, []);
-
-  async function save() {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const r = await todoistSetToken(draft);
-      setMessage(KEY_MESSAGES[r] ?? r);
-      if (r !== "invalid") setDraft("");
-    } catch (err) {
-      setMessage(`Couldn't save the key: ${String(err)}`);
-    } finally {
-      setBusy(false);
-      refresh();
-    }
-  }
-
-  async function remove() {
-    setBusy(true);
-    setMessage(null);
-    try {
-      await todoistClearToken();
-      setMessage("Removed");
-    } catch (err) {
-      setMessage(`Couldn't remove the key: ${String(err)}`);
-    } finally {
-      setBusy(false);
-      refresh();
-    }
-  }
-
-  const state = !status
-    ? ""
-    : status.authBlocked
-      ? "Todoist refused the saved key"
-      : status.configured
-        ? "Key saved"
-        : "No key saved";
-
+  if (!status) return null;
+  const problem = status.authBlocked
+    ? "Todoist refused the saved key, so parked tasks can't be sent."
+    : !status.configured
+      ? "Parked tasks need a Todoist key."
+      : null;
+  if (!problem && status.queued === 0) return null;
   return (
-    <div className="guard-settings__todoist">
-      <span className="setting__label">Todoist API key</span>
-      <div className="account__row guard-settings__keyrow">
-        <input
-          className="account__input"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={status?.configured ? "Paste a new key to replace it" : "Paste your API key"}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && draft.trim() && !busy) void save();
-          }}
-          aria-label="Todoist API key"
-        />
-        <button
-          type="button"
-          className="account__btn account__btn--primary"
-          disabled={busy || !draft.trim()}
-          onClick={() => void save()}
-        >
-          Save
-        </button>
-        {status?.configured && (
-          <button type="button" className="account__btn" disabled={busy} onClick={() => void remove()}>
-            Remove
+    <span className="setting__hint">
+      {problem ?? `${status.queued} parked ${status.queued === 1 ? "task is" : "tasks are"} waiting to send.`}
+      {problem && (
+        <>
+          {" "}
+          <button type="button" className="account__link" onClick={onOpenConnections}>
+            Fix it in Connections
           </button>
-        )}
-      </div>
-      <span className={`account__status${message === "Invalid key" ? " account__status--error" : ""}`}>
-        {message ?? state}
-        {status && status.queued > 0 && ` · ${status.queued} waiting to send`}
-      </span>
-      <span className="setting__hint">
-        Parked tasks go to your Todoist Inbox with the label "parked". Find the key in Todoist under
-        Settings, Integrations, Developer. It is kept in your Keychain, not in Focusbox.
-      </span>
-    </div>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -399,7 +334,7 @@ function NudgeLook({ prefs, onChange, previewTask }: Pick<Props, "prefs" | "onCh
   );
 }
 
-export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previewTask, extras }: Props) {
+export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previewTask, extras, onOpenConnections }: Props) {
   const set = (patch: Partial<GuardPrefs>) => onChange({ ...prefs, ...patch });
   const sn = prefs.startNudge;
   const setStart = (patch: Partial<GuardPrefs["startNudge"]>) => set({ startNudge: { ...sn, ...patch } });
@@ -538,7 +473,7 @@ export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previ
 
       <NudgeLook prefs={prefs} onChange={onChange} previewTask={previewTask} />
 
-      <TodoistKey />
+      <TodoistKeyHint onOpenConnections={onOpenConnections} />
 
       <button type="button" className="account__btn" onClick={onOpenStats}>
         Stats

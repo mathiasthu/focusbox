@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { ThemeMode } from "../lib/theme";
 import { ACCENTS, type AccentId } from "../lib/accent";
 import { SUPPORT_URL, SUPPORT_EMAIL, APP_VERSION } from "../lib/config";
@@ -7,7 +7,13 @@ import { isAutostartAvailable } from "../lib/autostart";
 import { playChime, SOUNDS, type SoundId } from "../lib/chime";
 import AccountSync from "./AccountSync";
 import FocusGuardSettings from "./FocusGuardSettings";
-import TodaySettings from "./TodaySettings";
+import TodaySettings, { ConnectionsSettings } from "./TodaySettings";
+import {
+  resolveSection,
+  SETTINGS_SECTIONS,
+  visibleSections,
+  type SettingsSectionId,
+} from "../lib/settingsSections";
 import type { ComponentProps } from "react";
 import type { GuardPrefs } from "../lib/focusGuard";
 import type { GuardExtras } from "./FocusGuardSettings";
@@ -56,6 +62,8 @@ const MODES: { value: ThemeMode; label: string }[] = [
 
 interface Props {
   open: boolean;
+  /** Section to show each time the dialog opens (default General). */
+  initialSection?: SettingsSectionId;
   onClose: () => void;
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
@@ -92,8 +100,9 @@ interface Props {
   today: ComponentProps<typeof TodaySettings> | null;
 }
 
-export default function Settings({
+function SettingsDialog({
   open,
+  initialSection,
   onClose,
   themeMode,
   onThemeChange,
@@ -124,6 +133,8 @@ export default function Settings({
   demo,
   today,
 }: Props) {
+  const [section, setSection] = useState<SettingsSectionId | undefined>(initialSection);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -135,10 +146,25 @@ export default function Settings({
 
   if (!open) return null;
 
+  const visible = visibleSections({ todayAvailable: !!today, guardAvailable, demo });
+  const current = resolveSection(section, visible);
+  const labelOf = (id: SettingsSectionId) => SETTINGS_SECTIONS.find((x) => x.id === id)?.label ?? id;
+
+  // Arrow keys move between sections (the list is also reachable with Tab).
+  const onNavKey = (e: React.KeyboardEvent) => {
+    const keys = ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"];
+    if (!keys.includes(e.key)) return;
+    e.preventDefault();
+    const step = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1;
+    const next = visible[(visible.indexOf(current) + step + visible.length) % visible.length];
+    setSection(next);
+    document.getElementById(`settings-tab-${next}`)?.focus();
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
-        className="modal"
+        className="modal modal--settings"
         role="dialog"
         aria-label="Settings"
         onClick={(e) => e.stopPropagation()}
@@ -150,277 +176,316 @@ export default function Settings({
           </button>
         </header>
 
-        <h3 className="settings__group">Look</h3>
-        <div className="setting">
-          <span className="setting__label">Appearance</span>
-          <div className="segmented" role="group" aria-label="Theme">
-            {MODES.map((m) => (
-              <button
-                key={m.value}
-                className={`segmented__opt${themeMode === m.value ? " segmented__opt--active" : ""}`}
-                aria-pressed={themeMode === m.value}
-                onClick={() => onThemeChange(m.value)}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="setting">
-          <span className="setting__label">Accent</span>
-          <div className="swatches" role="group" aria-label="Accent color">
-            {ACCENTS.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                className={`swatch${accent === a.id ? " swatch--active" : ""}`}
-                style={{ "--swatch": a.swatch } as CSSProperties}
-                aria-label={a.label}
-                aria-pressed={accent === a.id}
-                title={a.label}
-                onClick={() => onAccentChange(a.id)}
-              />
-            ))}
-          </div>
-        </div>
-
-        <h3 className="settings__group">Panels</h3>
-        <div className={`setting${todayOn ? " setting--col" : ""}`}>
-          <div className="setting__row">
-            <span className="setting__label">Tasks</span>
-            <div className="segmented" role="group" aria-label="Tasks">
-              <button
-                type="button"
-                className={`segmented__opt${showTasks ? " segmented__opt--active" : ""}`}
-                aria-pressed={showTasks}
-                onClick={() => onShowTasksChange(true)}
-              >
-                On
-              </button>
-              <button
-                type="button"
-                className={`segmented__opt${!showTasks ? " segmented__opt--active" : ""}`}
-                aria-pressed={!showTasks}
-                onClick={() => onShowTasksChange(false)}
-              >
-                Off
-              </button>
-            </div>
-          </div>
-          {todayOn && <span className="setting__hint">Hidden while Today view is on.</span>}
-        </div>
-
-        {/* Device-local (localStorage), not synced. The column needs a window at least 1100px wide. */}
-        {!demo && (
-          <div className="setting">
-            <span className="setting__label">Habit tracker</span>
-            <div className="segmented" role="group" aria-label="Habit tracker">
-              <button
-                type="button"
-                className={`segmented__opt${habitsEnabled ? " segmented__opt--active" : ""}`}
-                aria-pressed={habitsEnabled}
-                onClick={() => onHabitsEnabledChange(true)}
-              >
-                On
-              </button>
-              <button
-                type="button"
-                className={`segmented__opt${!habitsEnabled ? " segmented__opt--active" : ""}`}
-                aria-pressed={!habitsEnabled}
-                onClick={() => onHabitsEnabledChange(false)}
-              >
-                Off
-              </button>
-            </div>
-          </div>
-        )}
-
-        {today && !demo && (
-          <>
-            <h3 className="settings__group">Today view</h3>
-            <TodaySettings {...today} />
-          </>
-        )}
-
-        <h3 className="settings__group">Timer</h3>
-        <div className="setting">
-          <span className="setting__label">Sound when done</span>
-          <div className="segmented" role="group" aria-label="Sound when done">
-            <button
-              type="button"
-              className={`segmented__opt${chime ? " segmented__opt--active" : ""}`}
-              aria-pressed={chime}
-              onClick={() => {
-                onChimeChange(true);
-                playChime(chimeSound); // preview, so the choice is audible right away
-              }}
-            >
-              On
-            </button>
-            <button
-              type="button"
-              className={`segmented__opt${!chime ? " segmented__opt--active" : ""}`}
-              aria-pressed={!chime}
-              onClick={() => onChimeChange(false)}
-            >
-              Off
-            </button>
-          </div>
-        </div>
-
-        {/* Only worth showing once the sound is on — five options is a lot of modal
-            to spend on a setting that's currently doing nothing. */}
-        {chime && (
-          <div className="setting setting--col">
-            <span className="setting__label">Sound</span>
-            <div className="soundpicker" role="group" aria-label="Sound">
-              {SOUNDS.map((s) => (
+        <div className="settings__layout">
+          <nav className="settings__nav" aria-label="Settings sections" onKeyDown={onNavKey}>
+            <div role="tablist" aria-orientation="vertical" className="settings__tabs">
+              {visible.map((id) => (
                 <button
-                  key={s.id}
+                  key={id}
                   type="button"
-                  className={`soundopt${chimeSound === s.id ? " soundopt--active" : ""}`}
-                  aria-pressed={chimeSound === s.id}
-                  onClick={() => {
-                    onChimeSoundChange(s.id);
-                    playChime(s.id); // preview the one just picked
-                  }}
+                  role="tab"
+                  id={`settings-tab-${id}`}
+                  aria-selected={current === id}
+                  aria-controls="settings-pane"
+                  tabIndex={current === id ? 0 : -1}
+                  className={`settings__tab${current === id ? " settings__tab--active" : ""}`}
+                  onClick={() => setSection(id)}
                 >
-                  {s.label}
+                  {labelOf(id)}
                 </button>
               ))}
             </div>
-            <span className="setting__hint">Pick one to hear it.</span>
-          </div>
-        )}
+          </nav>
 
-        {/* Device-local (localStorage), not synced. */}
-        <div className="setting setting--col">
-          <div className="setting__row">
-            <span className="setting__label">Remind me to start</span>
-            <div className="segmented" role="group" aria-label="Remind me to start">
-              <button
-                type="button"
-                className={`segmented__opt${remindStart ? " segmented__opt--active" : ""}`}
-                aria-pressed={remindStart}
-                onClick={() => onRemindStartChange(true)}
-              >
-                On
-              </button>
-              <button
-                type="button"
-                className={`segmented__opt${!remindStart ? " segmented__opt--active" : ""}`}
-                aria-pressed={!remindStart}
-                onClick={() => onRemindStartChange(false)}
-              >
-                Off
-              </button>
+          <div
+            className="settings__pane"
+            role="tabpanel"
+            id="settings-pane"
+            aria-labelledby={`settings-tab-${current}`}
+          >
+            <h3 className="settings__title">{labelOf(current)}</h3>
+
+            {current === "general" && (
+              <>
+            <div className="setting">
+              <span className="setting__label">Appearance</span>
+              <div className="segmented" role="group" aria-label="Theme">
+                {MODES.map((m) => (
+                  <button
+                    key={m.value}
+                    className={`segmented__opt${themeMode === m.value ? " segmented__opt--active" : ""}`}
+                    aria-pressed={themeMode === m.value}
+                    onClick={() => onThemeChange(m.value)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-          <span className="setting__hint">
-            When a Focus task is set but the timer isn't running, asks here in Focusbox after a few
-            seconds, once a day. Never pops up over other apps, and stays quiet during Zoom and
-            Google Meet calls.
-          </span>
-        </div>
 
-        {isTrayAvailable && (
-          <div className="setting">
-            <span className="setting__label">Timer in menu bar</span>
-            <div className="segmented" role="group" aria-label="Timer in menu bar">
-              <button
-                type="button"
-                className={`segmented__opt${menubarTimer ? " segmented__opt--active" : ""}`}
-                aria-pressed={menubarTimer}
-                onClick={() => onMenubarTimerChange(true)}
-              >
-                On
-              </button>
-              <button
-                type="button"
-                className={`segmented__opt${!menubarTimer ? " segmented__opt--active" : ""}`}
-                aria-pressed={!menubarTimer}
-                onClick={() => onMenubarTimerChange(false)}
-              >
-                Off
-              </button>
+            <div className="setting">
+              <span className="setting__label">Accent</span>
+              <div className="swatches" role="group" aria-label="Accent color">
+                {ACCENTS.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    className={`swatch${accent === a.id ? " swatch--active" : ""}`}
+                    style={{ "--swatch": a.swatch } as CSSProperties}
+                    aria-label={a.label}
+                    aria-pressed={accent === a.id}
+                    title={a.label}
+                    onClick={() => onAccentChange(a.id)}
+                  />
+                ))}
+              </div>
             </div>
-          </div>
-        )}
 
-        {/* Desktop only. Unlike most rows here, this one isn't synced — it registers
-            a login item on THIS machine (see autostart.ts), hence the hint. */}
-        {isAutostartAvailable && (
-          <div className="setting setting--col">
-            <div className="setting__row">
-              <span className="setting__label">Start on login</span>
-              <div className="segmented" role="group" aria-label="Start on login">
+            {/* Device-local (localStorage), not synced. The column needs a window at least 1100px wide. */}
+            {!demo && (
+              <div className="setting">
+                <span className="setting__label">Habit tracker</span>
+                <div className="segmented" role="group" aria-label="Habit tracker">
+                  <button
+                    type="button"
+                    className={`segmented__opt${habitsEnabled ? " segmented__opt--active" : ""}`}
+                    aria-pressed={habitsEnabled}
+                    onClick={() => onHabitsEnabledChange(true)}
+                  >
+                    On
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented__opt${!habitsEnabled ? " segmented__opt--active" : ""}`}
+                    aria-pressed={!habitsEnabled}
+                    onClick={() => onHabitsEnabledChange(false)}
+                  >
+                    Off
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className={`setting${todayOn ? " setting--col" : ""}`}>
+              <div className="setting__row">
+                <span className="setting__label">Tasks</span>
+                <div className="segmented" role="group" aria-label="Tasks">
+                  <button
+                    type="button"
+                    className={`segmented__opt${showTasks ? " segmented__opt--active" : ""}`}
+                    aria-pressed={showTasks}
+                    onClick={() => onShowTasksChange(true)}
+                  >
+                    On
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented__opt${!showTasks ? " segmented__opt--active" : ""}`}
+                    aria-pressed={!showTasks}
+                    onClick={() => onShowTasksChange(false)}
+                  >
+                    Off
+                  </button>
+                </div>
+              </div>
+              {todayOn && <span className="setting__hint">Hidden while Today view is on.</span>}
+            </div>
+
+            {/* Desktop only. Unlike most rows here, this one isn't synced — it registers
+                a login item on THIS machine (see autostart.ts), hence the hint. */}
+            {isAutostartAvailable && (
+              <div className="setting setting--col">
+                <div className="setting__row">
+                  <span className="setting__label">Start on login</span>
+                  <div className="segmented" role="group" aria-label="Start on login">
+                    <button
+                      type="button"
+                      className={`segmented__opt${autostart ? " segmented__opt--active" : ""}`}
+                      aria-pressed={autostart}
+                      onClick={() => onAutostartChange(true)}
+                    >
+                      On
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented__opt${!autostart ? " segmented__opt--active" : ""}`}
+                      aria-pressed={!autostart}
+                      onClick={() => onAutostartChange(false)}
+                    >
+                      Off
+                    </button>
+                  </div>
+                </div>
+                <span className="setting__hint">
+                  Opens Focusbox when you sign in to this computer. Applies to this device only.
+                </span>
+              </div>
+            )}
+
+            {!demo && (
+              <div className="setting setting--col">
+                <span className="setting__label">Help &amp; feedback</span>
+                <button type="button" className="account__link" onClick={() => void openMail()}>
+                  {SUPPORT_EMAIL}
+                </button>
+                <span className="setting__hint">
+                  Spotted a bug or need a hand? Email me and I'll get back to you.
+                </span>
+              </div>
+            )}
+
+            {!demo && (
+              <div className="setting setting--col">
+                <span className="setting__label">Enjoying Focusbox?</span>
+                <button className="support" onClick={() => openExternal(SUPPORT_URL)}>
+                  <span className="support__heart">♥</span> Support Focusbox
+                </button>
+                <span className="setting__hint">
+                  It's free and the code is public — support is optional and always appreciated.
+                </span>
+              </div>
+            )}
+              </>
+            )}
+
+            {current === "today" && today && !demo && <TodaySettings {...today} />}
+
+            {current === "timer" && (
+              <>
+            <div className="setting">
+              <span className="setting__label">Sound when done</span>
+              <div className="segmented" role="group" aria-label="Sound when done">
                 <button
                   type="button"
-                  className={`segmented__opt${autostart ? " segmented__opt--active" : ""}`}
-                  aria-pressed={autostart}
-                  onClick={() => onAutostartChange(true)}
+                  className={`segmented__opt${chime ? " segmented__opt--active" : ""}`}
+                  aria-pressed={chime}
+                  onClick={() => {
+                    onChimeChange(true);
+                    playChime(chimeSound); // preview, so the choice is audible right away
+                  }}
                 >
                   On
                 </button>
                 <button
                   type="button"
-                  className={`segmented__opt${!autostart ? " segmented__opt--active" : ""}`}
-                  aria-pressed={!autostart}
-                  onClick={() => onAutostartChange(false)}
+                  className={`segmented__opt${!chime ? " segmented__opt--active" : ""}`}
+                  aria-pressed={!chime}
+                  onClick={() => onChimeChange(false)}
                 >
                   Off
                 </button>
               </div>
             </div>
-            <span className="setting__hint">
-              Opens Focusbox when you sign in to this computer. Applies to this device only.
-            </span>
+
+            {/* Only worth showing once the sound is on — five options is a lot of modal
+                to spend on a setting that's currently doing nothing. */}
+            {chime && (
+              <div className="setting setting--col">
+                <span className="setting__label">Sound</span>
+                <div className="soundpicker" role="group" aria-label="Sound">
+                  {SOUNDS.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={`soundopt${chimeSound === s.id ? " soundopt--active" : ""}`}
+                      aria-pressed={chimeSound === s.id}
+                      onClick={() => {
+                        onChimeSoundChange(s.id);
+                        playChime(s.id); // preview the one just picked
+                      }}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="setting__hint">Pick one to hear it.</span>
+              </div>
+            )}
+
+            {/* Device-local (localStorage), not synced. */}
+            <div className="setting setting--col">
+              <div className="setting__row">
+                <span className="setting__label">Remind me to start</span>
+                <div className="segmented" role="group" aria-label="Remind me to start">
+                  <button
+                    type="button"
+                    className={`segmented__opt${remindStart ? " segmented__opt--active" : ""}`}
+                    aria-pressed={remindStart}
+                    onClick={() => onRemindStartChange(true)}
+                  >
+                    On
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented__opt${!remindStart ? " segmented__opt--active" : ""}`}
+                    aria-pressed={!remindStart}
+                    onClick={() => onRemindStartChange(false)}
+                  >
+                    Off
+                  </button>
+                </div>
+              </div>
+              <span className="setting__hint">
+                When a Focus task is set but the timer isn't running, asks here in Focusbox after a few
+                seconds, once a day. Never pops up over other apps, and stays quiet during Zoom and
+                Google Meet calls.
+              </span>
+            </div>
+
+            {isTrayAvailable && (
+              <div className="setting">
+                <span className="setting__label">Timer in menu bar</span>
+                <div className="segmented" role="group" aria-label="Timer in menu bar">
+                  <button
+                    type="button"
+                    className={`segmented__opt${menubarTimer ? " segmented__opt--active" : ""}`}
+                    aria-pressed={menubarTimer}
+                    onClick={() => onMenubarTimerChange(true)}
+                  >
+                    On
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented__opt${!menubarTimer ? " segmented__opt--active" : ""}`}
+                    aria-pressed={!menubarTimer}
+                    onClick={() => onMenubarTimerChange(false)}
+                  >
+                    Off
+                  </button>
+                </div>
+              </div>
+            )}
+              </>
+            )}
+
+            {current === "guard" && guardAvailable && (
+              /* Device-local like "Start on login": stored in localStorage, never synced. */
+              <FocusGuardSettings
+                prefs={guardPrefs}
+                onChange={onGuardPrefsChange}
+                onOpenStats={onOpenGuardStats}
+                previewTask={guardPreviewTask}
+                extras={guardExtras}
+                onOpenConnections={() => setSection("connections")}
+              />
+            )}
+
+            {current === "connections" && today && !demo && (
+              <ConnectionsSettings onConnectionsChanged={today.onConnectionsChanged} />
+            )}
+
+            {current === "account" && !demo && <AccountSync sync={sync} />}
           </div>
-        )}
-
-        {guardAvailable && <h3 className="settings__group">Focus guard</h3>}
-        {/* Device-local like "Start on login": stored in localStorage, never synced. */}
-        {guardAvailable && (
-          <FocusGuardSettings
-            prefs={guardPrefs}
-            onChange={onGuardPrefsChange}
-            onOpenStats={onOpenGuardStats}
-            previewTask={guardPreviewTask}
-            extras={guardExtras}
-          />
-        )}
-
-        {!demo && <h3 className="settings__group">Help</h3>}
-        {!demo && (
-          <div className="setting setting--col">
-            <span className="setting__label">Enjoying Focusbox?</span>
-            <button className="support" onClick={() => openExternal(SUPPORT_URL)}>
-              <span className="support__heart">♥</span> Support Focusbox
-            </button>
-            <span className="setting__hint">
-              It's free and the code is public — support is optional and always appreciated.
-            </span>
-          </div>
-        )}
-
-        {!demo && (
-          <div className="setting setting--col">
-            <span className="setting__label">Help &amp; feedback</span>
-            <button type="button" className="account__link" onClick={() => void openMail()}>
-              {SUPPORT_EMAIL}
-            </button>
-            <span className="setting__hint">
-              Spotted a bug or need a hand? Email me and I'll get back to you.
-            </span>
-          </div>
-        )}
-
-        {!demo && <h3 className="settings__group">Account &amp; sync</h3>}
-        {!demo && <AccountSync sync={sync} />}
+        </div>
 
         <p className="modal__foot">Focusbox v{APP_VERSION}</p>
       </div>
     </div>
   );
+}
+
+// The dialog only exists while open, so every opening starts fresh on the requested
+// section (General by default).
+export default function Settings(props: Props) {
+  return props.open ? <SettingsDialog {...props} /> : null;
 }

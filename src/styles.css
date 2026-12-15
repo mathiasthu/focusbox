@@ -419,6 +419,106 @@ body.col-resizing * {
   padding-top: 10px;
 }
 
+/* ---------- Settings: section list + options ---------- */
+.modal--settings {
+  width: min(760px, calc(100vw - 48px));
+  height: min(560px, calc(100vh - 48px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.settings__layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 24px;
+}
+.settings__nav {
+  min-height: 0;
+  overflow-y: auto;
+}
+.settings__tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings__tab {
+  border: none;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.settings__tab:hover {
+  background: var(--bg-2);
+  color: var(--ink);
+}
+.settings__tab--active,
+.settings__tab--active:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.settings__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.settings__pane {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.settings__title {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 18px;
+}
+.settings__pane > .settings__title + .setting {
+  border-top: none;
+}
+.modal--settings .modal__foot {
+  flex: none;
+  margin-top: 12px;
+}
+/* Narrow windows and phones: the list becomes a scrollable row above the options. */
+@media (max-width: 600px) {
+  .modal--settings {
+    width: calc(100vw - 24px);
+    height: calc(100vh - 24px);
+    padding: 18px 16px 14px;
+  }
+  .settings__layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 14px;
+  }
+  .settings__nav {
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 8px;
+  }
+  .settings__tabs {
+    flex-direction: row;
+    gap: 6px;
+    width: max-content;
+  }
+  .settings__tab {
+    padding: 7px 14px;
+    border-radius: 999px;
+  }
+}
+
 .setting {
   display: flex;
   align-items: center;

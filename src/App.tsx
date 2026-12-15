@@ -40,6 +40,7 @@ import Notes, { LINE_DRAG_MIME } from "./components/Notes";
 import ColumnDividers, { useColumnLayout } from "./components/ColumnDividers";
 import FocusCard from "./components/FocusCard";
 import Settings from "./components/Settings";
+import type { SettingsSectionId } from "./lib/settingsSections";
 import UpdateBanner from "./components/UpdateBanner";
 import NewTaskGuard from "./components/NewTaskGuard";
 import GuardStats from "./components/GuardStats";
@@ -137,6 +138,12 @@ export default function App() {
   const [tasks, setTasks] = useState<SyncedTask[]>([]);
   const [notesDoc, setNotesDoc] = useState<NotesDoc>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Section Settings opens on; undefined = General. Set by call sites that open it for a reason.
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId | undefined>(undefined);
+  const openSettings = (section?: SettingsSectionId) => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  };
   const [themeMode, setThemeMode] = useState<ThemeMode>(getStoredMode);
   const [accent, setAccent] = useState<AccentId>(getStoredAccent);
   const [playerVisible, setPlayerVisible] = useState<boolean>(getPlayerVisible);
@@ -922,7 +929,7 @@ export default function App() {
         <MobileNotesChecklist
           doc={notesDoc}
           onChange={updateNotes}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openSettings()}
         />
       ) : (
       <>
@@ -940,7 +947,7 @@ export default function App() {
           className="iconbtn gear"
           aria-label="Settings"
           title="Settings"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => openSettings()}
         >
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="3" />
@@ -993,7 +1000,7 @@ export default function App() {
             today={todayView}
             timerRunning={guardTimer === "running"}
             onStart={startTodayTask}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => openSettings("connections")}
           />
         )}
         {todayOn && (
@@ -1001,7 +1008,7 @@ export default function App() {
             today={todayView}
             model={todayModel}
             onStart={startTodayTask}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => openSettings("connections")}
           />
         )}
       </aside>
@@ -1021,6 +1028,7 @@ export default function App() {
 
       <Settings
         open={settingsOpen}
+        initialSection={settingsSection}
         onClose={() => setSettingsOpen(false)}
         themeMode={themeMode}
         onThemeChange={changeTheme}
