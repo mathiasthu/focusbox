@@ -213,33 +213,9 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
   );
 }
 
-// Settings → "Today view". The switch is Off by default (like the habit tracker); with it
-// Off nothing below renders, so no Keychain item is read and nothing is fetched.
-export default function TodaySettings({
-  enabled,
-  onEnabledChange,
-  model,
-  onModelChange,
-  onConnectionsChanged,
-}: Props) {
-  const [status, setStatus] = useState<TodayStatus | null>(null);
-
-  const refresh = () => {
-    void getBridge()
-      .then((b) => b.status())
-      .then(setStatus)
-      .catch(() => setStatus(null));
-  };
-
-  useEffect(() => {
-    if (enabled) refresh();
-  }, [enabled]);
-
-  const changed = (kind: "todoist" | "claude" | "google") => {
-    refresh();
-    onConnectionsChanged(kind);
-  };
-
+// Settings → "Today": the switch and the model. It is Off by default (like the habit
+// tracker); with it Off nothing below the switch renders.
+export default function TodaySettings({ enabled, onEnabledChange, model, onModelChange }: Props) {
   return (
     <>
       <div className="setting setting--col">
@@ -259,49 +235,12 @@ export default function TodaySettings({
           Up next from Todoist above the timer, today's calendar on the left, and Ask Focusbox.
         </span>
       </div>
-      {enabled && status && (
-        <div className="today-settings">
-          <span className="today-settings__group">Connections</span>
-          <KeyField
-            label="Todoist API key"
-            saved={status.todoist}
-            placeholder="Paste your API key"
-            onSave={async (v) => {
-              const b = await getBridge();
-              const r = await b.todoistSetToken(v);
-              changed("todoist");
-              return r;
-            }}
-            onRemove={async () => {
-              const b = await getBridge();
-              await b.todoistClearToken();
-              changed("todoist");
-            }}
-            hint="Tasks from all projects. Focusbox only closes a task when you tap Done, and adds subtasks only when you tap Add. In Todoist: Settings, Integrations, Developer."
-          />
-          <GoogleRow status={status} onChanged={changed} />
-          <KeyField
-            label="Claude API key"
-            saved={status.claude}
-            placeholder="Paste your key"
-            onSave={async (v) => {
-              const b = await getBridge();
-              const r = await b.claudeSetKey(v);
-              changed("claude");
-              return r;
-            }}
-            onRemove={async () => {
-              const b = await getBridge();
-              await b.claudeClearKey();
-              changed("claude");
-            }}
-            hint="Stored in the macOS Keychain, never synced. Without a key, Up next uses a plain sort."
-          />
-          <span className="today-settings__group">AI</span>
+      {enabled && (
+        <>
           <div className="setting">
-            <span className="setting__label">Model</span>
+            <span className="setting__label">Claude model</span>
             <Segmented
-              label="Model"
+              label="Claude model"
               value={model}
               options={[
                 { value: "haiku", label: "Haiku · fast" },
@@ -313,8 +252,87 @@ export default function TodaySettings({
           <p className="setting__hint today-settings__order">
             Ranking order: deadline or money at risk, someone waiting, priority, makes money, longest overdue.
           </p>
-        </div>
+          {/* Slot for "New events go to" (calendar picker), added later by the lead. */}
+        </>
       )}
     </>
+  );
+}
+
+// Settings → "Connections": the Todoist key, the Claude key and Google Calendar, each
+// once. The Focus guard uses the same stored Todoist key. Status is read when this
+// section opens, so nothing touches the Keychain while it stays closed.
+export function ConnectionsSettings({
+  onConnectionsChanged,
+}: Pick<Props, "onConnectionsChanged">) {
+  const [status, setStatus] = useState<TodayStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const refresh = () => {
+    void getBridge()
+      .then((b) => b.status())
+      .then((st) => {
+        setStatus(st);
+        setFailed(false);
+      })
+      .catch(() => {
+        setStatus(null);
+        setFailed(true);
+      });
+  };
+
+  useEffect(refresh, []);
+
+  const changed = (kind: "todoist" | "claude" | "google") => {
+    refresh();
+    onConnectionsChanged(kind);
+  };
+
+  if (!status) {
+    return (
+      <p className="setting__hint">
+        {failed ? "Couldn't read the connection status." : "Checking connections…"}
+      </p>
+    );
+  }
+
+  return (
+    <div className="today-settings">
+      <KeyField
+        label="Todoist API key"
+        saved={status.todoist}
+        placeholder="Paste your API key"
+        onSave={async (v) => {
+          const b = await getBridge();
+          const r = await b.todoistSetToken(v);
+          changed("todoist");
+          return r;
+        }}
+        onRemove={async () => {
+          const b = await getBridge();
+          await b.todoistClearToken();
+          changed("todoist");
+        }}
+        hint="Used by the Today view and the Focus guard. Tasks from all projects. Focusbox only closes a task when you tap Done, and adds subtasks only when you tap Add. In Todoist: Settings, Integrations, Developer."
+      />
+      <KeyField
+        label="Claude API key"
+        saved={status.claude}
+        placeholder="Paste your key"
+        onSave={async (v) => {
+          const b = await getBridge();
+          const r = await b.claudeSetKey(v);
+          changed("claude");
+          return r;
+        }}
+        onRemove={async () => {
+          const b = await getBridge();
+          await b.claudeClearKey();
+          changed("claude");
+        }}
+        hint="Stored in the macOS Keychain, never synced. Without a key, Up next uses a plain sort."
+      />
+      <GoogleRow status={status} onChanged={changed} />
+    </div>
   );
 }
