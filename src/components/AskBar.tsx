@@ -35,7 +35,10 @@ interface Turn {
   busy: boolean;
 }
 
-// "Ask Focusbox: what now?" at the bottom of the timer column. Opens a small panel with
+/** Height the panel gets in a short window before it starts to scroll inside. */
+const ROOM_WANTED = 300;
+
+// The "Ask Focusbox" bar at the bottom of the timer column. Opens a small panel with
 // quick prompts and Claude's answers. AI only suggests: the one write here is "Add as
 // subtasks", and only when tapped.
 export default function AskBar({ today, model, onStart, onOpenSettings }: Props) {
@@ -128,6 +131,12 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
       schedule();
     });
     mo.observe(column, { childList: true }); // a swap inside one child resizes it, so the RO sees that
+    // A short window has too little room there: scroll the column up until the panel fits
+    // under the timer's buttons, and back again when it closes.
+    const scrolledFrom = column.scrollTop;
+    const buttons = column.querySelector<HTMLElement>(".timer__controls")?.getBoundingClientRect();
+    if (buttons) column.scrollTop += Math.max(0, ROOM_WANTED - (root.getBoundingClientRect().top - 8 - buttons.bottom - 8));
+    const scrolledTo = column.scrollTop;
     fit();
     watch();
     column.addEventListener("scroll", schedule, { passive: true });
@@ -138,6 +147,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
       mo.disconnect();
       column.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
+      if (column.scrollTop === scrolledTo) column.scrollTop = scrolledFrom;
     };
   }, [open]);
 
@@ -265,7 +275,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
           id="ask-input"
           ref={inputRef}
           className="ask__input"
-          placeholder={open ? "Ask anything about today…" : "Ask Focusbox: what now?"}
+          placeholder="Ask Focusbox about today…"
           value={draft}
           autoComplete="off"
           maxLength={500}

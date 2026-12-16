@@ -109,11 +109,22 @@ describe("left column tabs", () => {
   });
 });
 
-import { dueFieldText } from "./todoistTasks";
+import { dueFieldText, dueToSend } from "./todoistTasks";
+describe("dueToSend", () => {
+  it("drops the weekday in front of a full date and nothing else", () => {
+    expect(dueToSend("Tue 15 Dec 9:30am")).toBe("15 Dec 9:30am");
+    expect(dueToSend(" Tuesday 18 Dec ")).toBe("18 Dec");
+    expect(dueToSend("fri 3pm")).toBe("fri 3pm");
+    expect(dueToSend("monday")).toBe("monday");
+    expect(dueToSend("every fri")).toBe("every fri");
+    expect(dueToSend("")).toBe("");
+  });
+});
+
 describe("dueFieldText", () => {
   it("writes plain words Todoist reads back", () => {
-    expect(dueFieldText(task("a", "2026-12-15T09:30:00"))).toBe("15 Dec 9:30am");
-    expect(dueFieldText(task("a", "2026-12-16"))).toBe("16 Dec");
+    expect(dueFieldText(task("a", "2026-12-15T09:30:00"))).toBe("Tue 15 Dec 9:30am");
+    expect(dueFieldText(task("a", "2026-12-16"))).toBe("Wed 16 Dec");
     expect(dueFieldText(task("a", null))).toBe("");
     const rec = { ...task("a", "2026-12-16"), due: { date: "2026-12-16", string: "every day", recurring: true } };
     expect(dueFieldText(rec)).toBe("every day");

@@ -222,10 +222,15 @@ export function dueFieldText(t: ListTask): string {
   if (t.due.recurring && t.due.string) return t.due.string;
   const p = dueParts(t.due.date);
   if (!p) return t.due.string ?? "";
-  // "15 Dec 9:30am": plain words Todoist reads back, not an ISO stamp.
-  const [, m, d] = p.day.split("-").map(Number);
+  // "Tue 15 Dec 9:30am": written like the list's days; dueToSend turns it back for Todoist.
   const clock = p.time ? clockLabel(p.time).replace(" ", "").toLowerCase() : "";
-  return [`${d} ${MO[m - 1]}`, clock].filter(Boolean).join(" ");
+  return [dayLabel(p.day), clock].filter(Boolean).join(" ");
+}
+
+/** The edit form's due text for Todoist: the weekday in front of a full date goes ("Tue 16
+ *  Dec" is "16 Dec"), so changing only the day number can't send a weekday that disagrees. */
+export function dueToSend(text: string): string {
+  return text.trim().replace(/^(sun|mon|tue|wed|thu|fri|sat)\w*,?\s+(?=\d{1,2}\s+[a-z]{3})/i, "");
 }
 
 /** Row small text: project, priority, due, joined by a middle dot. The project is left out

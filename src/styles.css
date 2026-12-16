@@ -5,6 +5,8 @@
    ============================================================ */
 
 :root {
+  /* Anything the system still draws (scroll bars, spell-check marks) follows the theme. */
+  color-scheme: light;
   --font-display: "Fraunces", Georgia, "Times New Roman", serif;
   --font-ui: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
   /* Todoist's priority colours (Tasks tab check circles and the priority picker). */
@@ -39,6 +41,7 @@
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --prio-1: #ff7066;
   --prio-2: #ff9a14;
   --prio-3: #5297ff;
@@ -206,6 +209,13 @@
 
 * {
   box-sizing: border-box;
+}
+
+/* Keyboard focus: one ring for everything that has no own rule (the browser's default is
+   barely visible on paper). :where() keeps it weaker than any class. */
+:where(button, a, summary, [role="button"], [role="tab"], input[type="checkbox"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 html,
@@ -496,7 +506,7 @@ body.col-resizing * {
 /* ---------- Settings: section list + options ---------- */
 .modal--settings {
   width: min(760px, calc(100vw - 48px));
-  height: min(560px, calc(100vh - 48px));
+  height: min(640px, calc(100vh - 48px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -549,7 +559,10 @@ body.col-resizing * {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 4px;
+  /* More below fades out at the edge instead of being cut through a line of text. */
+  padding: 0 4px 28px 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
 }
 .settings__title {
   margin: 0 0 4px;
@@ -640,6 +653,45 @@ body.col-resizing * {
   justify-content: space-between;
   gap: 14px;
   width: 100%;
+}
+.setting__row .setting__label {
+  white-space: nowrap;
+}
+/* Dropdown.tsx: the app's pick-one list. A field like .account__input with the app's menu. */
+.dropdown {
+  position: relative;
+  flex: 0 1 260px;
+  min-width: 0;
+}
+.dropdown__btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+.dropdown__btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.dropdown__btn[aria-expanded="true"] {
+  border-color: var(--line-strong);
+}
+.dropdown__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dropdown__menu {
+  left: 0;
+  right: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.dropdown__menu .tasks-chip-menu__item {
+  flex: none;
 }
 .setting__label {
   font-size: 14.5px;
@@ -1752,6 +1804,30 @@ body.col-resizing * {
 @media (min-width: 1100px) {
   .habits-pill {
     display: none;
+  }
+}
+/* Today view in a narrow window: the pill slides the left column in over the timer
+   (useLeftDrawer.ts). */
+@media (max-width: 1099.98px) {
+  .app__today--open {
+    display: flex;
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 45;
+    width: min(340px, calc(100vw - 24px));
+    background: var(--bg);
+    box-shadow: var(--shadow);
+    animation: drawer-in 0.18s ease-out;
+  }
+}
+@keyframes drawer-in {
+  from {
+    transform: translateX(-16px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app__today--open {
+    animation: none;
   }
 }
 
@@ -3026,11 +3102,14 @@ p.nudge__heading {
   font-size: 19px;
 }
 .today-col__date {
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--ink-faint);
   white-space: nowrap;
+}
+.today-col__close {
+  margin: 0 -8px 0 -4px;
 }
 .today-tabs {
   display: inline-flex;
@@ -3932,9 +4011,9 @@ p.nudge__heading {
   overflow: hidden;
   animation: ask-rise 0.18s ease-out;
 }
+/* Moves but never fades: half see-through, its text ran into the card behind it. */
 @keyframes ask-rise {
   from {
-    opacity: 0;
     transform: translateY(6px);
   }
 }
@@ -4189,10 +4268,12 @@ p.nudge__heading {
 }
 .today-settings__order {
   margin: 0;
+  padding-bottom: 14px; /* the same air above the next divider as the other rows */
 }
-/* Short windows (the default is 600px tall): the bar would cover the timer's Start
-   button, so it sits at the end of the column instead of sticking to the bottom. */
-@media (max-height: 760px) {
+/* Very short windows (the smallest is 480px tall): the bar would cover the timer's Start
+   button, so it sits at the end of the column instead of sticking to the bottom. At the
+   default 600px it sticks: Start ends 80px above it. */
+@media (max-height: 559px) {
   .ask {
     position: relative;
     bottom: 0;
@@ -4263,7 +4344,23 @@ p.nudge__heading {
   flex-basis: 100%;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 0 0 2px 28px;
+  padding: 0 0 2px;
+}
+/* The pills share one line: a long project name is cut with dots rather than dropped to a row
+   of its own, unless less than 84px is left for it. */
+.tasks-add__pills > *,
+.tasks-edit__chips > * {
+  flex: none;
+}
+.tasks-add__pills > :last-child,
+.tasks-edit__chips > :last-child {
+  flex: 1 1 84px;
+  max-width: max-content;
+  min-width: 0;
+}
+.tasks-add__pills > :last-child .tasks-chip,
+.tasks-edit__chips > :last-child .tasks-chip {
+  max-width: 100%;
 }
 .tasks-add:focus-within .tasks-add__pills,
 .tasks-add--active .tasks-add__pills {
@@ -4508,10 +4605,14 @@ p.nudge__heading {
   outline-offset: 2px;
   border-radius: 3px;
 }
+.tasks-row__meta span + span::before {
+  content: " · "; /* the same mark as Today's 3 */
+  white-space: pre;
+}
 .tasks-row__meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 8px;
+  gap: 2px 0;
   margin-top: 2px;
   font-size: 12px;
   color: var(--ink-faint);
@@ -4568,7 +4669,12 @@ p.nudge__heading {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-left: 30px; /* under the title, past the ring */
+}
+.tasks-edit__due-hint {
+  padding: 6px 10px 4px;
+  font-size: 12px;
+  color: var(--ink-faint);
+  white-space: nowrap;
 }
 .tasks-chip {
   display: inline-flex;
@@ -4615,6 +4721,7 @@ p.nudge__heading {
   color: var(--ink-faint);
 }
 .tasks-chip__text {
+  min-width: 0;
   max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;

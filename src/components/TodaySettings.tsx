@@ -188,7 +188,7 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
       ? "Google signed Focusbox out. Sign in again to see today's events."
       : state === "connected" && !status.canEdit
         ? "Today's events in the day column. To add, move or delete events from Focusbox, disconnect and connect again."
-        : "Today's events in the day column. Click one for details, or drag on empty time to add one.";
+        : "Today's events in the day column. Click one for details, drag it to move it, or drag on empty time to add one.";
 
   return (
     <div className="today-settings__row">

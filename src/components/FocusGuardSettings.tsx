@@ -25,7 +25,8 @@ import {
   type GuardPrefs,
   type TodoistStatus,
 } from "../lib/focusGuard";
-import { hhmmToMin, WEEKDAYS } from "../lib/startNudge";
+import Dropdown, { timeOptions } from "./Dropdown";
+import { WEEKDAYS } from "../lib/startNudge";
 
 interface Props {
   prefs: GuardPrefs;
@@ -136,13 +137,12 @@ function AlwaysAllowed({ extras }: { extras: GuardExtras }) {
         <span className="setting__hint">No other running apps to add.</span>
       ) : (
         <div className="account__row guard-settings__keyrow">
-          <select className="account__input" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Running apps">
-            {running.map((x) => (
-              <option key={x.bundleId} value={x.bundleId}>
-                {x.name}
-              </option>
-            ))}
-          </select>
+          <Dropdown
+            ariaLabel="Running apps"
+            value={pick}
+            options={running.map((x) => ({ value: x.bundleId, label: x.name }))}
+            onChange={setPick}
+          />
           <button
             type="button"
             className="account__btn account__btn--primary"
@@ -383,23 +383,17 @@ export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previ
               <div className="setting__row">
                 <span className="guard-settings__label">Work hours</span>
                 <div className="account__row guard-settings__keyrow">
-                  <input
-                    className="account__input"
-                    type="time"
+                  <Dropdown
+                    ariaLabel="Work hours start"
                     value={sn.start}
-                    aria-label="Work hours start"
-                    onChange={(e) => {
-                      if (hhmmToMin(e.target.value) !== null) setStart({ start: e.target.value });
-                    }}
+                    options={timeOptions(sn.start)}
+                    onChange={(start) => setStart({ start })}
                   />
-                  <input
-                    className="account__input"
-                    type="time"
+                  <Dropdown
+                    ariaLabel="Work hours end"
                     value={sn.end}
-                    aria-label="Work hours end"
-                    onChange={(e) => {
-                      if (hhmmToMin(e.target.value) !== null) setStart({ end: e.target.value });
-                    }}
+                    options={timeOptions(sn.end)}
+                    onChange={(end) => setStart({ end })}
                   />
                 </div>
               </div>

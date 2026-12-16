@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { errorText, getBridge, type WritableCalendar } from "../lib/todayBridge";
+import Dropdown, { type DropdownOption } from "./Dropdown";
 import { DEFAULT_CALENDAR, getCalendarTarget, setCalendarTarget } from "../lib/calendarEdit";
 
 /**
@@ -34,7 +35,11 @@ export default function CalendarTargetSetting() {
   // which is what new events then use.
   const known = calendars?.some((c) => c.id === value) ?? false;
   const shown = known ? value : DEFAULT_CALENDAR;
-  const primary = calendars?.find((c) => c.primary);
+  const options: DropdownOption[] = (calendars ?? []).map((c) => ({
+    value: c.primary ? DEFAULT_CALENDAR : c.id,
+    label: c.primary ? `${c.name} (main)` : c.name,
+  }));
+  if (calendars && !calendars.some((c) => c.primary)) options.unshift({ value: DEFAULT_CALENDAR, label: "Main calendar" });
 
   return (
     <div className="setting setting--col">
@@ -42,24 +47,18 @@ export default function CalendarTargetSetting() {
         <label className="setting__label" htmlFor={id}>
           New events go into
         </label>
-        <select
+        <Dropdown
           id={id}
-          className="account__input"
+          ariaLabel="New events go into"
           value={shown}
+          options={options}
           disabled={!calendars}
-          onChange={(e) => pick(e.target.value)}
-        >
-          {!calendars && <option value={DEFAULT_CALENDAR}>Loading…</option>}
-          {calendars && !primary && <option value={DEFAULT_CALENDAR}>Main calendar</option>}
-          {calendars?.map((c) => (
-            <option key={c.id} value={c.primary ? DEFAULT_CALENDAR : c.id}>
-              {c.primary ? `${c.name} (main)` : c.name}
-            </option>
-          ))}
-        </select>
+          placeholder={error ? "Main calendar" : "Loading…"}
+          onChange={pick}
+        />
       </div>
       <span className="setting__hint" role={error ? "status" : undefined}>
-        {error ?? "Events you draw on the day calendar are added here. Only calendars you can edit are listed."}
+        {error ?? "Events you draw or drop on the day calendar are added here. Only calendars you can edit are listed."}
       </span>
     </div>
   );

@@ -286,12 +286,12 @@ export function upNextBlock(
   return { top: minToPx(start), height: minToPx(drawn), start: at.getTime() + start * 60_000, tight: drawn < labelSlot };
 }
 
-/** "FRI 11 DEC" */
+/** "Fri 11 Dec", written like the Tasks tab's days. */
 export function dayHeading(now: number): string {
   const d = new Date(now);
   const wd = d.toLocaleDateString("en-GB", { weekday: "short" });
   const mo = d.toLocaleDateString("en-GB", { month: "short" });
-  return `${wd} ${d.getDate()} ${mo}`.toUpperCase();
+  return `${wd} ${d.getDate()} ${mo}`;
 }
 
 /** Calendar lines for the Ask prompt: what's left of today, "14:00-15:00 Title", and what it is. */

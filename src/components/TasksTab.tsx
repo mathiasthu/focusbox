@@ -3,6 +3,7 @@ import { errorText, getBridge, newRequestId, type TodayBridge } from "../lib/tod
 import {
   apiPriority,
   dueFieldText,
+  dueToSend,
   groupNoDate,
   groupProject,
   groupTasks,
@@ -725,6 +726,8 @@ function TaskEditor({
   const [prio, setPrio] = useState<number>(uiPriority(task.priority));
   const [project, setProject] = useState(task.projectId);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Quick dates under the due field while it has the caret.
+  const [dueOpen, setDueOpen] = useState(false);
   const titleRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => titleRef.current?.focus(), []);
   const projectName = projects.find((p) => p.id === project)?.name ?? "Project";
@@ -734,7 +737,7 @@ function TaskEditor({
     if (!canSave) return;
     const patch: TaskPatch = {};
     if (title.trim() !== task.content) patch.content = title.trim();
-    if (due.trim() !== initialDue.trim()) patch.dueString = due.trim();
+    if (due.trim() !== initialDue.trim()) patch.dueString = dueToSend(due);
     if (apiPriority(prio) !== task.priority) patch.priority = apiPriority(prio);
     if (project !== task.projectId) patch.projectId = project;
     if (Object.keys(patch).length === 0) onCancel();
@@ -769,21 +772,55 @@ function TaskEditor({
         />
       </div>
       <div className="tasks-edit__chips">
-        <label className="tasks-chip tasks-chip--input" title="Due: tomorrow, fri 3pm, 20 dec; empty for none">
-          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="2" y="3" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" fill="none" />
-            <path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          </svg>
-          <input
-            type="text"
-            value={due}
-            maxLength={200}
-            placeholder="No date"
-            aria-label="Due date"
-            size={Math.max(7, due.length + 1)}
-            onChange={(e) => setDue(e.target.value)}
-          />
-        </label>
+        <div
+          className="tasks-chip-menu tasks-edit__due"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && dueOpen) {
+              e.preventDefault();
+              e.stopPropagation(); // close the dates, not the editor
+              setDueOpen(false);
+            }
+          }}
+        >
+          <label className="tasks-chip tasks-chip--input" title="Due: tomorrow, fri 3pm, 20 dec; empty for none">
+            <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2" y="3" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" fill="none" />
+              <path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+            <input
+              type="text"
+              value={due}
+              maxLength={200}
+              placeholder="No date"
+              aria-label="Due date"
+              style={{ width: `${Math.max(7, due.length) + 0.5}ch` }}
+              onFocus={() => setDueOpen(true)}
+              onClick={() => setDueOpen(true)}
+              onBlur={() => setDueOpen(false)}
+              onChange={(e) => setDue(e.target.value)}
+            />
+          </label>
+          {dueOpen && (
+            // The press keeps the caret in the field, so picking doesn't count as leaving it.
+            <div className="habit__menu tasks-chip-menu__panel" role="group" aria-label="Quick dates" onMouseDown={(e) => e.preventDefault()}>
+              {QUICK_DATES.map((d) => (
+                <button
+                  key={d.label}
+                  type="button"
+                  tabIndex={-1}
+                  className="habit__menu-item tasks-chip-menu__item"
+                  onClick={() => {
+                    setDue(d.due);
+                    setDueOpen(false);
+                  }}
+                >
+                  {d.label}
+                </button>
+              ))}
+              <span className="tasks-edit__due-hint">Or type: fri 3pm, 20 dec</span>
+            </div>
+          )}
+        </div>
         <ChipMenu
           label={prio === 4 ? "P4" : `P${prio}`}
           ariaLabel="Priority"

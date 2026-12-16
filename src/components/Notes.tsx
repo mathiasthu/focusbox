@@ -537,7 +537,7 @@ export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, 
         // A hyphen can still end a line before a no-break space (UAX #14), so "-" is glued
         // to it with a U+2060 word joiner.
         placeholder:
-          "Start writing… Type #\u00A0for a heading, -\u2060\u00A0for a list, []\u00A0for a checkbox.",
+          "Start writing… #\u00A0heading, -\u2060\u00A0list, []\u00A0checkbox",
       }),
     ],
     content: doc ?? "",

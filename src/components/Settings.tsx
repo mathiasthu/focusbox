@@ -391,7 +391,7 @@ function SettingsDialog({
                   </button>
                 </div>
               </div>
-              {todayOn && <span className="setting__hint">Hidden while Today view is on.</span>}
+              {todayOn && <span className="setting__hint">Focusbox's own task list. With the Today view on, your Todoist tasks show instead.</span>}
             </div>
 
             {/* Desktop only. Unlike most rows here, this one isn't synced — it registers

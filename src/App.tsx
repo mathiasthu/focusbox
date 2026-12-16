@@ -26,6 +26,7 @@ import { useHabitDelete } from "./hooks/useHabitDelete";
 import TodayColumn from "./components/TodayColumn";
 import UpNextCard from "./components/UpNextCard";
 import AskBar from "./components/AskBar";
+import { useLeftDrawer } from "./hooks/useLeftDrawer";
 import { useToday } from "./hooks/useToday";
 import { useNotesThree } from "./hooks/useNotesThree";
 import { getBridge } from "./lib/todayBridge";
@@ -758,6 +759,7 @@ export default function App() {
   // Today view. With the switch Off (the default) `todayOn` is false and useToday does
   // nothing: no Keychain read, no network call, no timer, and none of its UI renders.
   const todayOn = todayEnabled && todayAvailable && !mobileWeb && !demo;
+  const leftDrawer = useLeftDrawer(todayOn);
   const todayView = useToday(todayOn, todayModel, (rows) => notesThree.run(rows));
   // Today's 3 in Notes: write the confirmed three into the notes, sync step ticks to Todoist,
   // jump to a task's line when its timer starts.
@@ -1031,7 +1033,7 @@ export default function App() {
     >
       {showLeft &&
         (todayOn ? (
-          <section className="app__habits app__today" aria-label="Today">
+          <section className={`app__habits app__today${leftDrawer.open ? " app__today--open" : ""}`} aria-label="Today">
             <TodayColumn
               today={todayView}
               habitsOn={showHabits}
@@ -1050,6 +1052,7 @@ export default function App() {
               nowUntil={nowUntil}
               onConnectCalendar={() => void connectCalendar()}
               connecting={calConnecting}
+              onClose={leftDrawer.open ? leftDrawer.close : undefined}
             />
           </section>
         ) : (
@@ -1086,7 +1089,12 @@ export default function App() {
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
           </svg>
         </button>
-        {showHabits && (
+        {todayOn && (
+          <button type="button" className="habits-pill today-pill" aria-expanded={leftDrawer.open} onClick={leftDrawer.toggle}>
+            Today
+          </button>
+        )}
+        {showHabits && !todayOn && (
           <HabitsPill
             habits={habits}
             onChange={updateHabits}

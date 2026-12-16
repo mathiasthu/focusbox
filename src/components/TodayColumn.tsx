@@ -34,6 +34,8 @@ interface Props {
   nowUntil: number | null;
   onConnectCalendar: () => void;
   connecting: boolean;
+  /** Set while the column is slid in over a narrow window: shows a close button. */
+  onClose?: () => void;
 }
 
 // Left column of the Today view (wide windows only, like the habits column it shares a
@@ -41,7 +43,7 @@ interface Props {
 // "now" line and the Up next task as a clay block. Events open a card (details, delete),
 // blocks drag to other times and dragging on empty time draws a new event: that lives in
 // CalendarEditLayer.tsx.
-export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, onTab, habits, tasks, upNext, nowUntil, onConnectCalendar, connecting }: Props) {
+export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, onTab, habits, tasks, upNext, nowUntil, onConnectCalendar, connecting, onClose }: Props) {
   const tabs = leftTabs(tasksOn, habitsOn);
   const tab = effectiveLeftTab(storedTab, tabs);
   const multi = tabs.length > 1;
@@ -80,6 +82,13 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
           <h2 className="today-col__title">Today</h2>
         )}
         <span className="today-col__date">{dayHeading(today.now)}</span>
+        {onClose && (
+          <button type="button" className="iconbtn today-col__close" aria-label="Close" title="Close" onClick={onClose}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        )}
       </div>
       <div
         id="today-col-panel"

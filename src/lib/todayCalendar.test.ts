@@ -34,7 +34,7 @@ describe("grid", () => {
     expect(DAY_PX).toBe(616);
   });
   it("heads the column with the day", () => {
-    expect(dayHeading(NOW)).toBe("FRI 11 DEC");
+    expect(dayHeading(NOW)).toBe("Fri 11 Dec");
   });
 });
 
