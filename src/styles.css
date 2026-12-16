@@ -4024,65 +4024,64 @@ p.nudge__heading {
 }
 
 /* Tall enough for the big dial, but only just: it gives way before the card gets cut off. */
-.app__focus--today:not(:has(> .ask--open)) .dial {
+.app__focus--today:not(.app__focus--side) .dial {
   width: clamp(210px, min(24vw, 100vh - 640px), 300px);
 }
-/* Shorter windows: the dial sits beside its buttons, so Today's 3 fits above the Ask bar. */
-@media (max-height: 849px) {
-  .app__focus--today:not(:has(> .ask--open)) {
-    gap: 14px;
-    padding-top: 62px;
-  }
-  .app__focus--today:not(:has(> .ask--open)) > .timer {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-content: center;
-    gap: 12px 22px;
-    width: 100%;
-    max-width: 440px;
-    margin-top: 0;
-  }
-  .app__focus--today:not(:has(> .ask--open)) .dial {
-    grid-row: 1 / span 2;
-    width: clamp(124px, 100vh - 500px, 190px);
-  }
-  .app__focus--today:not(:has(> .ask--open)) .dial__track {
-    stroke-width: 4;
-  }
-  .app__focus--today:not(:has(> .ask--open)) .dial__progress {
-    stroke-width: 7;
-  }
-  .app__focus--today:not(:has(> .ask--open)) .dial__center {
-    gap: 4px;
-  }
-  .app__focus--today:not(:has(> .ask--open)) :is(.dial__readout, .dial__edit) {
-    font-size: clamp(22px, (100vh - 500px) * 0.19, 36px); /* follows the dial's width above */
-  }
-  .app__focus--today:not(:has(> .ask--open)) .dial__status {
-    font-size: var(--text-3xs);
-    letter-spacing: 0.14em;
-  }
-  .app__focus--today:not(:has(> .ask--open)) .timer__presets {
-    display: grid;
-    grid-template-columns: auto auto;
-    justify-content: start;
-    justify-items: start;
-    align-self: end;
-  }
-  .app__focus--today:not(:has(> .ask--open)) .timer__controls {
-    grid-column: 2;
-    align-self: start;
-  }
-  /* Nothing above the buttons (running, paused): centre them on the dial. */
-  .app__focus--today:not(:has(> .ask--open)) .dial + .timer__controls {
-    grid-row: 1 / span 2;
-    align-self: center;
-  }
+/* The dial beside its buttons: in shorter windows, so Today's 3 fits above the Ask bar, and
+   while chatting, so the timer stays in view. App.tsx sets the class. */
+.app__focus--side {
+  gap: 14px;
+  padding-top: 62px;
+}
+.app__focus--side > .timer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  gap: 12px 22px;
+  width: 100%;
+  max-width: 440px;
+  margin-top: 0;
+}
+.app__focus--side .dial {
+  grid-row: 1 / span 2;
+  width: clamp(124px, 100vh - 500px, 190px);
+}
+.app__focus--side .dial__track {
+  stroke-width: 4;
+}
+.app__focus--side .dial__progress {
+  stroke-width: 7;
+}
+.app__focus--side .dial__center {
+  gap: 4px;
+}
+.app__focus--side :is(.dial__readout, .dial__edit) {
+  font-size: clamp(22px, (100vh - 500px) * 0.19, 36px); /* follows the dial's width above */
+}
+.app__focus--side .dial__status {
+  font-size: var(--text-3xs);
+  letter-spacing: 0.14em;
+}
+.app__focus--side .timer__presets {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: start;
+  justify-items: start;
+  align-self: end;
+}
+.app__focus--side .timer__controls {
+  grid-column: 2;
+  align-self: start;
+}
+/* Nothing above the buttons (running, paused): centre them on the dial. */
+.app__focus--side .dial + .timer__controls {
+  grid-row: 1 / span 2;
+  align-self: center;
 }
 
 /* The smallest windows: a small dial, so the times go in one row beside it. */
 @media (max-height: 649px) {
-  .app__focus--today:not(:has(> .ask--open)) .timer__presets {
+  .app__focus--side .timer__presets {
     display: flex;
   }
 }
@@ -4154,65 +4153,75 @@ p.nudge__heading {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-/* Chat open: the timer becomes one slim row, the cards below it wait, and the chat gets the
-   rest of the column. Its size follows the window only, never its content or the timer. */
-.app__focus--today:has(> .ask--open) {
-  gap: 14px;
+/* Chatting: the cards below the timer wait, and the chat takes the space under it, up to a
+   size that is easy to read. Its size follows the window only, never its content. */
+.app__focus--chat {
   overflow: hidden;
 }
-.app__focus--today:has(> .ask--open)
-  > :not(.wordmark, .gear, .habits-pill, .timer, .ask, .undo-toast, .focus-slot--target) {
+.app__focus--chat > :not(.wordmark, .gear, .habits-pill, .timer, .ask, .undo-toast, .focus-slot--target) {
   display: none;
 }
-.app__focus--today:has(> .ask--open) > .timer {
-  flex-direction: row;
-  flex-shrink: 0;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  max-width: 640px;
-  margin-top: 0;
+/* The smallest windows have no room for the dial as well: one slim row. */
+@media (max-height: 559px) {
+  .app__focus--chat > .timer {
+    flex-direction: row;
+    flex-shrink: 0;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    max-width: 640px;
+    margin-top: 0;
+  }
+  .app__focus--chat .dial {
+    width: auto;
+    aspect-ratio: auto;
+  }
+  .app__focus--chat .dial__svg,
+  .app__focus--chat .timer:not(.timer--finished) .timer__presets {
+    display: none;
+  }
+  .app__focus--chat .dial__center {
+    position: static;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 12px;
+  }
+  .app__focus--chat :is(.dial__readout, .dial__edit) {
+    font-size: 1.9rem;
+  }
 }
-.app__focus--today:has(> .ask--open) .dial {
-  width: auto;
-  aspect-ratio: auto;
-}
-.app__focus--today:has(> .ask--open) .dial__svg,
-.app__focus--today:has(> .ask--open) .timer:not(.timer--finished) .timer__presets {
-  display: none;
-}
-.app__focus--today:has(> .ask--open) .dial__center {
-  position: static;
-  flex-direction: row;
-  align-items: baseline;
-  gap: 12px;
-}
-.app__focus--today:has(> .ask--open) :is(.dial__readout, .dial__edit) {
-  font-size: 1.9rem;
-}
-.ask.ask--open {
+.ask.ask--chat {
   position: static;
   display: flex;
-  flex: 1 1 0;
+  flex: 0 1 480px; /* about half of a normal window, the bar included */
   flex-direction: column;
   gap: 8px;
   min-height: 0;
-  max-width: 640px;
-  margin: 0;
+  margin: auto 0 0;
   padding: 0 0 2px;
   background: none;
 }
+/* Before the first question it is a small box over the bar, and the column stays as it is. */
 .ask__panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% - 10px); /* the bar's own padding above it is 18px */
   display: flex;
-  flex: 1 1 0;
   flex-direction: column;
-  min-height: 0;
+  max-height: calc(100vh - 150px);
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
   background: var(--bg);
   box-shadow: var(--shadow);
   overflow: hidden;
   animation: ask-rise 0.18s ease-out;
+}
+.ask--chat .ask__panel {
+  position: static;
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
 }
 /* Moves but never fades: half see-through, its text ran into the card behind it. */
 @keyframes ask-rise {

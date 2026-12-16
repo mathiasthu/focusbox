@@ -30,6 +30,7 @@ import { useLeftDrawer } from "./hooks/useLeftDrawer";
 import { useToday } from "./hooks/useToday";
 import { useNotesThree } from "./hooks/useNotesThree";
 import { useNotesPlan } from "./hooks/useNotesPlan";
+import { useMedia } from "./hooks/useMedia";
 import { getBridge } from "./lib/todayBridge";
 import {
   getLeftTab,
@@ -190,6 +191,8 @@ export default function App() {
   const [todayModel, setTodayModel] = useState<TodayModel>(getTodayModel);
   const [notesMode, setNotesMode] = useState<NotesMode>(getNotesMode);
   const [askOn, setAskOn] = useState<boolean>(getAskOn);
+  const [chatting, setChatting] = useState(false);
+  const shortWindow = useMedia("(max-height: 849px)");
   // Topic labels in the Tasks tab (Haiku). Device-local and off by default, like the model choice.
   const [taskTopics, setTaskTopics] = useState<boolean>(getTaskTopicsOn);
   const changeTaskTopics = (on: boolean) => {
@@ -1092,7 +1095,11 @@ export default function App() {
         />
       ) : (
       <>
-      <aside className={`app__focus${todayOn ? " app__focus--today" : ""}`}>
+      <aside
+        className={`app__focus${todayOn ? " app__focus--today" : ""}${todayOn && (shortWindow || chatting) ? " app__focus--side" : ""}${
+          todayOn && chatting ? " app__focus--chat" : ""
+        }`}
+      >
         <svg className="wordmark" viewBox="35 44 452 60" role="img" aria-label="Focusbox" fill="none">
           <title>Focusbox</title>
           <g transform="translate(16,20) scale(1.1)">
@@ -1192,6 +1199,7 @@ export default function App() {
             model={todayModel}
             onStart={startTodayTask}
             onOpenSettings={() => openSettings("connections")}
+            onChatting={setChatting}
             onAddNotes={(lines) => (editorRef.current ? addLinesToNotes(editorRef.current, lines) : null)}
           />
         )}

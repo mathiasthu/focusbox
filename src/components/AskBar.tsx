@@ -27,6 +27,8 @@ interface Props {
   onOpenSettings: () => void;
   /** Put lines in the notes; returns the undo (false = the list was changed since), or null when it failed. */
   onAddNotes: (lines: string[]) => (() => boolean) | null;
+  /** A chat is on screen: the timer column makes room for it. */
+  onChatting: (on: boolean) => void;
 }
 
 /** What happened to the lines Ask put in the notes. */
@@ -49,12 +51,12 @@ interface Turn {
 /** Questions kept in the chat; "New chat" clears them. */
 const MAX_TURNS = 30;
 
-// The "Ask Focusbox" bar at the bottom of the timer column. Opens a chat that fills the
-// column under the timer, which turns into one slim row meanwhile. That is all CSS
-// (.app__focus:has(.ask--open)), so nothing that happens elsewhere can resize the chat.
+// The "Ask Focusbox" bar at the bottom of the timer column. Opens a small box with quick
+// questions; the first question turns it into a chat under the timer. Its size is all CSS
+// (.ask--chat and .app__focus--chat), so nothing that happens elsewhere can resize it.
 // AI only suggests. Two writes: "Add as subtasks", when tapped, and lines in the notes,
 // with an undo: straight away when the typed question asks for that, else when tapped.
-export default function AskBar({ today, model, onStart, onOpenSettings, onAddNotes }: Props) {
+export default function AskBar({ today, model, onStart, onOpenSettings, onAddNotes, onChatting }: Props) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -102,17 +104,33 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  // The timer shrinks and the cards hide while the chat is open, which drops the column's
+  const chatting = open && turns.length > 0;
+  useLayoutEffect(() => {
+    onChatting(chatting);
+    return () => onChatting(false);
+  }, [chatting, onChatting]);
+
+  // With nothing asked yet the box only covers things: a click elsewhere puts it away.
+  useEffect(() => {
+    if (!open || chatting) return;
+    const onDown = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open, chatting]);
+
+  // The timer moves aside and the cards hide while chatting, which drops the column's
   // scroll position: put it back when the chat closes.
   useLayoutEffect(() => {
     const column = rootRef.current?.closest<HTMLElement>(".app__focus");
-    if (!open || !column) return;
+    if (!chatting || !column) return;
     return () => {
       requestAnimationFrame(() => {
         column.scrollTop = scrolledFrom.current;
       });
     };
-  }, [open]);
+  }, [chatting]);
 
   // The newest question goes to the top of the list, so a long answer is read from its start.
   const lastTurn = turns[turns.length - 1];
@@ -201,7 +219,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
   }
 
   return (
-    <div className={`ask${open ? " ask--open" : ""}`} ref={rootRef}>
+    <div className={`ask${open ? " ask--open" : ""}${chatting ? " ask--chat" : ""}`} ref={rootRef}>
       {open && (
         <div className="ask__panel" role="dialog" aria-label="Ask Focusbox" >
           <div className="ask__head">
