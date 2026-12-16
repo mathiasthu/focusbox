@@ -35,7 +35,8 @@ interface Turn {
   busy: boolean;
 }
 
-/** Height the panel gets in a short window before it starts to scroll inside. */
+/** Less room than this under the timer's buttons cuts the empty panel off; then it gets this much. */
+const ROOM_NEEDED = 240;
 const ROOM_WANTED = 300;
 
 // The "Ask Focusbox" bar at the bottom of the timer column. Opens a small panel with
@@ -135,7 +136,8 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
     // under the timer's buttons, and back again when it closes.
     const scrolledFrom = column.scrollTop;
     const buttons = column.querySelector<HTMLElement>(".timer__controls")?.getBoundingClientRect();
-    if (buttons) column.scrollTop += Math.max(0, ROOM_WANTED - (root.getBoundingClientRect().top - 8 - buttons.bottom - 8));
+    const room = buttons ? root.getBoundingClientRect().top - 8 - buttons.bottom - 8 : Infinity;
+    if (room < ROOM_NEEDED) column.scrollTop += ROOM_WANTED - room;
     const scrolledTo = column.scrollTop;
     fit();
     watch();

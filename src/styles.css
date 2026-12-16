@@ -4357,14 +4357,14 @@ p.nudge__heading {
   padding: 0 0 2px;
 }
 /* The pills share one line: a long project name is cut with dots rather than dropped to a row
-   of its own, unless less than 84px is left for it. */
+   of its own, unless less than 78px is left for it. */
 .tasks-add__pills > *,
 .tasks-edit__chips > * {
   flex: none;
 }
 .tasks-add__pills > :last-child,
 .tasks-edit__chips > :last-child {
-  flex: 1 1 84px;
+  flex: 1 1 78px;
   max-width: max-content;
   min-width: 0;
 }
@@ -4679,6 +4679,9 @@ p.nudge__heading {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.tasks-edit__chips .tasks-chip {
+  padding: 0 8px;
 }
 .tasks-edit__due-hint {
   padding: 6px 10px 4px;

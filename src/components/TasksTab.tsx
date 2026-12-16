@@ -793,7 +793,7 @@ function TaskEditor({
               maxLength={200}
               placeholder="No date"
               aria-label="Due date"
-              style={{ width: `${Math.max(7, due.length) + 0.5}ch` }}
+              style={{ width: `${Math.max(7, due.length) * 0.9 + 0.5}ch` }}
               onFocus={() => setDueOpen(true)}
               onClick={() => setDueOpen(true)}
               onBlur={() => setDueOpen(false)}
