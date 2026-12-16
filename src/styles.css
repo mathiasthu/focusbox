@@ -258,6 +258,18 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Only the notes and typing fields can be selected and copied, plus the recovery key, which
+   has to be copyable by hand. Same list as SELECTABLE in src/lib/textSelection.ts. */
+.ProseMirror,
+input,
+textarea,
+.account__recovery {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* Film grain overlay */
