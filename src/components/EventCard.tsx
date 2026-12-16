@@ -4,7 +4,7 @@ import { getBridge, errorText } from "../lib/todayBridge";
 import { deleteConfirmText, eventActions, htmlToText, isHttpUrl } from "../lib/calendarEdit";
 import { timeRange, type CalEvent } from "../lib/todayCalendar";
 
-export const RECONNECT_TEXT = "To delete or add events, reconnect Google";
+export const RECONNECT_TEXT = "To add, move or delete events, reconnect Google";
 
 const CARD_W = 288;
 const GAP = 8;

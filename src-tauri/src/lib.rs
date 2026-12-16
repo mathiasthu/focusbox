@@ -46,6 +46,7 @@ macro_rules! app_commands {
             crate::today::google_events,
             crate::today::calendar_edit::calendar_create_event,
             crate::today::calendar_edit::calendar_delete_event,
+            crate::today::calendar_edit::calendar_move_event,
             crate::today::calendar_edit::calendar_list_writable,
             crate::today::calendar_edit::calendar_open_event,
             crate::relaunch::app_relaunch
@@ -287,6 +288,7 @@ mod acl_tests {
             "google_events",
             "calendar_create_event",
             "calendar_delete_event",
+            "calendar_move_event",
             "calendar_list_writable",
             "calendar_open_event",
         ] {
@@ -334,6 +336,7 @@ mod acl_tests {
             "google_events",
             "calendar_create_event",
             "calendar_delete_event",
+            "calendar_move_event",
             "calendar_list_writable",
             "calendar_open_event",
             "app_relaunch",
@@ -381,6 +384,7 @@ mod acl_tests {
             "google_events",
             "calendar_create_event",
             "calendar_delete_event",
+            "calendar_move_event",
             "calendar_list_writable",
             "calendar_open_event",
             "app_relaunch",

@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 import "./testDomShim";
 import {
+  alreadyPlanned,
   CALENDAR_TARGET_KEY,
   MIN_DRAG_PX,
   dragRange,
   eventActions,
   eventKey,
+  eventTitle,
   getCalendarTarget,
   htmlToText,
   isHttpUrl,
@@ -13,11 +15,14 @@ import {
   deleteConfirmText,
   minutesToMs,
   minutesToPx,
+  moveBlocker,
+  movedSpan,
   pointerToMinutes,
   setCalendarTarget,
+  suggestedMinutes,
   toRfc3339,
 } from "./calendarEdit";
-import { HOUR_PX } from "./todayCalendar";
+import { HOUR_PX, type CalEvent } from "./todayCalendar";
 
 describe("pointerToMinutes", () => {
   it("maps the top of the grid to 8 AM and an hour of pixels to an hour", () => {
@@ -31,6 +36,77 @@ describe("pointerToMinutes", () => {
   });
   it("is undone by minutesToPx", () => {
     expect(minutesToPx(pointerToMinutes(123, 1.3), 1.3)).toBeCloseTo(123);
+  });
+});
+
+describe("movedSpan", () => {
+  const DAY = new Date(2026, 11, 16).getTime();
+  const at = (h: number, m = 0, d = 16) => new Date(2026, 11, d, h, m).getTime();
+  const hm = (s: { start: number; end: number }) => [s.start, s.end].map((t) => new Date(t).toTimeString().slice(0, 5));
+  it("moves by the dragged distance, snaps the start and keeps the length", () => {
+    expect(hm(movedSpan({ start: at(9), end: at(10, 30) }, HOUR_PX * 2, 1, DAY))).toEqual(["11:00", "12:30"]);
+    expect(hm(movedSpan({ start: at(9), end: at(10, 30) }, HOUR_PX * 2 * 1.4, 1.4, DAY))).toEqual(["11:00", "12:30"]);
+    expect(hm(movedSpan({ start: at(14), end: at(14, 25) }, -HOUR_PX * 0.2, 1, DAY))).toEqual(["13:45", "14:10"]);
+  });
+  it("stays put for less than half a snap", () => {
+    expect(hm(movedSpan({ start: at(9), end: at(10) }, HOUR_PX * 0.1, 1, DAY))).toEqual(["09:00", "10:00"]);
+  });
+  it("puts an off-grid start on a quarter hour", () => {
+    expect(hm(movedSpan({ start: at(9, 10), end: at(9, 40) }, HOUR_PX, 1, DAY))).toEqual(["10:15", "10:45"]);
+  });
+  it("stays inside 8 AM to 10 PM", () => {
+    expect(hm(movedSpan({ start: at(9), end: at(10) }, -5000, 1, DAY))).toEqual(["08:00", "09:00"]);
+    expect(hm(movedSpan({ start: at(9), end: at(10) }, 5000, 1, DAY))).toEqual(["21:00", "22:00"]);
+  });
+  it("works from the real times of an event that reaches past the grid", () => {
+    // Dinner to 11 PM: drawn clipped at 10 PM. Down: no further out. Up: the real hour moves.
+    expect(hm(movedSpan({ start: at(20), end: at(23) }, 300, 1, DAY))).toEqual(["20:00", "23:00"]);
+    expect(hm(movedSpan({ start: at(20), end: at(23) }, -HOUR_PX, 1, DAY))).toEqual(["19:00", "22:00"]);
+    expect(hm(movedSpan({ start: at(7), end: at(9) }, HOUR_PX, 1, DAY))).toEqual(["08:00", "10:00"]);
+    // Overnight: the end stays on the next day.
+    expect(movedSpan({ start: at(21), end: at(6, 0, 17) }, -HOUR_PX, 1, DAY)).toEqual({ start: at(20), end: at(5, 0, 17) });
+  });
+});
+
+describe("moveBlocker", () => {
+  const DAY = new Date(2026, 11, 16).getTime();
+  const e = { id: "a", calendarId: "primary", canEdit: true, canMove: true, allDay: false, start: new Date(2026, 11, 16, 9).toISOString() };
+  it("lets the user's own event of today move", () => {
+    expect(moveBlocker(e, true, DAY)).toBeNull();
+  });
+  it("says why not", () => {
+    expect(moveBlocker(e, false, DAY)).toBe("reconnect");
+    expect(moveBlocker({ ...e, canEdit: false }, true, DAY)).toBe("read_only");
+    expect(moveBlocker({ ...e, canMove: false }, true, DAY)).toBe("not_yours");
+    expect(moveBlocker({ ...e, canMove: undefined }, true, DAY)).toBe("not_yours");
+    expect(moveBlocker({ ...e, start: new Date(2026, 11, 15, 22).toISOString() }, true, DAY)).toBe("other_day");
+  });
+});
+
+describe("the suggested block as an event", () => {
+  const now = new Date(2026, 11, 16, 12).getTime();
+  const ev = (title: string, h: number): CalEvent => ({
+    id: title,
+    title,
+    start: new Date(2026, 11, 16, h).toISOString(),
+    end: new Date(2026, 11, 16, h + 1).toISOString(),
+    allDay: false,
+    calendar: 0,
+  });
+  it("is at least 30 minutes, in quarter hours", () => {
+    expect(suggestedMinutes(null)).toBe(30);
+    expect(suggestedMinutes(5)).toBe(30);
+    expect(suggestedMinutes(40)).toBe(45);
+    expect(suggestedMinutes(60)).toBe(60);
+  });
+  it("has a one-line title", () => {
+    expect(eventTitle("  Pay\n the   deposit ")).toBe("Pay  the   deposit");
+    expect(eventTitle("x".repeat(600))).toHaveLength(500);
+  });
+  it("isn't suggested again while its event is still ahead", () => {
+    expect(alreadyPlanned("Pay wedding deposit", [ev("pay wedding deposit ", 15)], now)).toBe(true);
+    expect(alreadyPlanned("Pay wedding deposit", [ev("Pay wedding deposit", 9)], now)).toBe(false);
+    expect(alreadyPlanned("Pay wedding deposit", [ev("Lunch", 15)], now)).toBe(false);
   });
 });
 

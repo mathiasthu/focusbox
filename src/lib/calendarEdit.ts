@@ -1,7 +1,8 @@
-// Day calendar editing: the pure parts. Pointer position to snapped minutes, Google's
+// Day calendar editing: the pure parts. Pointer position to snapped minutes, moving an
+// event by a drag, Google's
 // description HTML to plain text, which events can be deleted, and the device-local choice
 // of the calendar new events go into. The Google calls live in calendar_edit.rs.
-import { DAY_END_HOUR, DAY_START_HOUR, HOUR_PX, type CalEvent } from "./todayCalendar";
+import { DAY_END_HOUR, DAY_START_HOUR, HOUR_PX, MIN_SLOT_MINUTES, type CalEvent } from "./todayCalendar";
 
 /** A drawn block snaps to quarter hours. */
 export const SNAP_MINUTES = 15;
@@ -52,6 +53,61 @@ export function dragRange(y0: number, y1: number, k: number): MinuteRange | null
     start = Math.min(start, LAST_MIN - SNAP_MINUTES);
   }
   return { start, end };
+}
+
+export interface TimeSpan {
+  /** Epoch ms. */
+  start: number;
+  end: number;
+}
+
+/**
+ * Where an event lands after its block is dragged `dy` pixels: the start snaps to a quarter
+ * hour, the length never changes, and it stays inside 8 AM to 10 PM. The sums use the real
+ * times, not the drawn block, which is clipped at the grid's edges. An event that already
+ * reaches past an edge (dinner to 11 PM) may stay as far out as it was, never further.
+ */
+export function movedSpan(span: TimeSpan, dy: number, k: number, dayStart: number): TimeSpan {
+  if (!(k > 0)) return span;
+  const s = new Date(span.start);
+  const from = s.getHours() * 60 + s.getMinutes();
+  const length = (span.end - span.start) / 60_000;
+  const lowest = Math.min(FIRST_MIN, from);
+  const highest = Math.max(FIRST_MIN, LAST_MIN - length, from);
+  const snapped = Math.round((from + (dy / (HOUR_PX * k)) * 60) / SNAP_MINUTES) * SNAP_MINUTES;
+  const start = minutesToMs(dayStart, Math.min(highest, Math.max(lowest, snapped)));
+  return { start, end: start + (span.end - span.start) };
+}
+
+/** Why an event can't be dragged to another time, or null when it can. */
+export function moveBlocker(
+  e: Pick<CalEvent, "id" | "calendarId" | "canEdit" | "canMove" | "start" | "allDay">,
+  accountCanEdit: boolean,
+  dayStart: number,
+): "read_only" | "not_yours" | "reconnect" | "other_day" | null {
+  if (e.allDay || Date.parse(e.start) < dayStart) return "other_day";
+  if (e.canEdit !== true || !e.calendarId || !e.id) return "read_only";
+  if (e.canMove !== true) return "not_yours";
+  return accountCanEdit ? null : "reconnect";
+}
+
+/** How long the suggested block becomes as an event: the task's estimate, at least the 30
+ *  minutes it is drawn with, in quarter hours. */
+export function suggestedMinutes(minutes: number | null): number {
+  const m = Math.max(MIN_SLOT_MINUTES, minutes && minutes > 0 ? minutes : 0);
+  return Math.ceil(m / SNAP_MINUTES) * SNAP_MINUTES;
+}
+
+/** A task's title as an event title: one line, within Google's and calendar_edit.rs's limits. */
+export function eventTitle(title: string): string {
+  return [...title.replace(/\p{Cc}+/gu, " ").trim()].slice(0, 500).join("");
+}
+
+/** The task is already in today's calendar (dragged there, or added in Google) and that time
+ *  isn't over, so suggesting a slot for it would show it twice. */
+export function alreadyPlanned(title: string, events: CalEvent[], now: number): boolean {
+  const t = eventTitle(title).toLowerCase();
+  return t !== "" && events.some((e) => !e.allDay && e.title.trim().toLowerCase() === t && Date.parse(e.end) > now);
 }
 
 /** Epoch ms of `minutes` after local midnight on the day starting at `dayStart`. */

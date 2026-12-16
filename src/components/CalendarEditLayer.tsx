@@ -1,17 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { SUGGESTION, useCalendarDrag, type Moving } from "../hooks/useCalendarDrag";
 import { errorText, getBridge } from "../lib/todayBridge";
 import {
   dragRange,
   eventKey,
+  eventTitle,
   getCalendarTarget,
   minutesToMs,
   minutesToPx,
+  moveBlocker,
+  suggestedMinutes,
   systemZone,
   toRfc3339,
   type MinuteRange,
+  type TimeSpan,
 } from "../lib/calendarEdit";
-import { dayStartMs, timeRange, type CalEvent, type Placed } from "../lib/todayCalendar";
+import { DAY_END_HOUR, dayStartMs, minToPx, minutesIntoDay, timeLabel, timeRange, type CalEvent, type Placed } from "../lib/todayCalendar";
 import EventCard, { RECONNECT_TEXT } from "./EventCard";
+import UndoToast from "./UndoToast";
+
+/** Up next's suggested slot: drawn here so it can be dragged to a time and become an event. */
+export interface Suggestion {
+  title: string;
+  /** The task's own estimate, when it has one. */
+  minutes: number | null;
+  start: number;
+  /** Natural pixels (before the fill scale k). */
+  top: number;
+  height: number;
+  tight: boolean;
+}
 
 interface Props {
   events: CalEvent[];
@@ -22,7 +41,10 @@ interface Props {
   now: number;
   /** Google editing is granted (status.canEdit). */
   accountCanEdit: boolean;
-  /** Re-read the events after a create or delete. */
+  suggestion: Suggestion | null;
+  /** Show a created or moved event at once, before the reload. */
+  applyEvent: (ev: CalEvent) => void;
+  /** Re-read the events after a change. */
   refresh: () => Promise<void>;
   onReconnect: () => void;
   connecting: boolean;
@@ -41,15 +63,28 @@ interface Note {
 }
 
 const DRAFT_MIN_PX = 24;
+const UNDO_MS = 8000;
 
 /**
  * Everything on the day grid that reads or changes real events: the event blocks (buttons
- * that open a card), dragging on empty time to draw a new block with a title field, and the
- * messages for a failed save or for Google editing not granted. Rendered inside the grid.
+ * that open a card, dragged up or down to another time), the suggested block (dragged to a
+ * time to become an event), dragging on empty time to draw a new block with a title field,
+ * and the messages for a failed save or for Google editing not granted. Inside the grid.
  * Events, the suggested-task block and the now line sit above the drag surface, so a drag
  * only ever starts on empty time.
  */
-export default function CalendarEditLayer({ events, placed, k, now, accountCanEdit, refresh, onReconnect, connecting }: Props) {
+export default function CalendarEditLayer({
+  events,
+  placed,
+  k,
+  now,
+  accountCanEdit,
+  suggestion,
+  applyEvent,
+  refresh,
+  onReconnect,
+  connecting,
+}: Props) {
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const drag = useRef<{ id: number; y0: number } | null>(null);
   const [sweep, setSweep] = useState<MinuteRange | null>(null);
@@ -58,9 +93,158 @@ export default function CalendarEditLayer({ events, placed, k, now, accountCanEd
   const [open, setOpen] = useState<{ key: string; event: CalEvent; anchor: DOMRect; opener: HTMLElement } | null>(null);
   // Deleted this session: hidden at once, whatever the reload shows meanwhile.
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  // The same for a placed suggestion taken back: by event id alone, because Google lists the
+  // "primary" calendar under its own id.
+  const [goneIds, setGoneIds] = useState<ReadonlySet<string>>(new Set());
   const saving = useRef(false);
+  // The last drag can be taken back for a few seconds.
+  const [undo, setUndo] = useState<{ message: string; run: () => void } | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
 
   const byKey = new Map(events.map((e) => [eventKey(e), e]));
+  const day = dayStartMs(now);
+  const topOf = (ms: number) => minToPx(minutesIntoDay(ms, now)) * k;
+
+  const { moving, setMoving, bind, wasDrag } = useCalendarDrag({
+    k,
+    dayStart: day,
+    yOf,
+    onStart: (key) => {
+      if (saving.current) return false;
+      setOpen(null);
+      setNote(null);
+      setDraft(null);
+      setUndo(null);
+      const ev = byKey.get(key);
+      const why = key === SUGGESTION ? (accountCanEdit ? null : "reconnect") : ev ? moveBlocker(ev, accountCanEdit, day) : "read_only";
+      if (why === null) return true;
+      const top = Math.max(0, key === SUGGESTION ? (suggestion?.top ?? 0) * k : topOf(Date.parse(ev?.start ?? "")) || 0);
+      setNote(
+        why === "reconnect"
+          ? { kind: "reconnect", text: RECONNECT_TEXT, top }
+          : {
+              kind: "error",
+              text:
+                why === "not_yours"
+                  ? "Only the organiser can move this event."
+                  : why === "other_day"
+                    ? "This event started on another day. Move it in Google Calendar."
+                    : "This calendar is read-only, so the event can't be moved here.",
+              top,
+            },
+      );
+      return false;
+    },
+    onDrop: (m) => {
+      if (m.key === SUGGESTION) {
+        void place(m);
+        return;
+      }
+      const ev = byKey.get(m.key);
+      if (!ev || m.to.start === m.from.start) {
+        setMoving(null);
+        return;
+      }
+      // Google emails the guests, so that needs a yes first.
+      if (ev.guests && ev.guests > 0) setMoving({ ...m, phase: "confirm" });
+      else void move(m);
+    },
+  });
+
+  useEffect(() => {
+    if (!undo) return;
+    const id = setTimeout(() => setUndo(null), UNDO_MS);
+    return () => clearTimeout(id);
+  }, [undo]);
+
+  // In a short window the grid scrolls: keep the dragged block in view.
+  const ghostStart = moving?.to.start;
+  useEffect(() => {
+    if (ghostStart !== undefined) ghostRef.current?.scrollIntoView({ block: "nearest" });
+  }, [ghostStart]);
+
+  function failed(what: string, e: unknown, top: number) {
+    setNote(
+      String(e ?? "") === "no_edit_scope"
+        ? { kind: "reconnect", text: RECONNECT_TEXT, top }
+        : { kind: "error", text: `${what} ${errorText(e, "Google Calendar")}`, top },
+    );
+  }
+
+  /** Send an event's new times, show them, then reload. Throws the error code on failure. */
+  async function sendMove(ev: CalEvent, to: TimeSpan) {
+    const start = toRfc3339(to.start);
+    const end = toRfc3339(to.end);
+    await (await getBridge()).calendarMove(ev.calendarId ?? "", ev.id, start, end, systemZone());
+    applyEvent({ ...ev, start, end });
+  }
+
+  async function move(m: Moving) {
+    const ev = byKey.get(m.key);
+    if (!ev || saving.current) return;
+    saving.current = true;
+    setMoving({ ...m, phase: "saving" });
+    try {
+      await sendMove(ev, m.to);
+      // With guests it was confirmed, and an undo would email them all again.
+      if (!ev.guests) {
+        setUndo({ message: `Moved to ${timeLabel(m.to.start)}`, run: () => void takeBack(() => sendMove(ev, m.from), "Couldn't move it back.", m.to.start) });
+      }
+    } catch (e) {
+      failed("Couldn't move the event.", e, Math.max(0, topOf(m.from.start)));
+    }
+    saving.current = false;
+    setMoving(null);
+    void refresh().catch(() => {});
+  }
+
+  /** The suggested block was dropped on a time: it becomes a real event there. */
+  async function place(m: Moving) {
+    if (saving.current) return;
+    saving.current = true;
+    setMoving({ ...m, phase: "saving" });
+    const calendarId = getCalendarTarget();
+    const title = eventTitle(m.title);
+    const start = toRfc3339(m.to.start);
+    const end = toRfc3339(m.to.end);
+    try {
+      const id = await (await getBridge()).calendarCreate(calendarId, title, start, end, systemZone());
+      if (id) {
+        const ev: CalEvent = { id, calendarId, title, start, end, allDay: false, calendar: 0, canEdit: true, canMove: true };
+        applyEvent(ev);
+        setUndo({
+          message: `Added at ${timeLabel(m.to.start)}`,
+          run: () =>
+            void takeBack(
+              async () => {
+                await (await getBridge()).calendarDelete(calendarId, id);
+                setGoneIds((g) => new Set(g).add(id));
+              },
+              "Couldn't take it back.",
+              m.to.start,
+            ),
+        });
+      }
+    } catch (e) {
+      failed("Couldn't add the event.", e, Math.max(0, topOf(m.to.start)));
+    }
+    saving.current = false;
+    setMoving(null);
+    void refresh().catch(() => {});
+  }
+
+  async function takeBack(job: () => Promise<void>, what: string, at: number) {
+    setUndo(null);
+    if (saving.current) return;
+    saving.current = true;
+    try {
+      await job();
+    } catch (e) {
+      failed(what, e, Math.max(0, topOf(at)));
+    }
+    saving.current = false;
+    void refresh().catch(() => {});
+  }
 
   const closeCard = useCallback(() => {
     setOpen((o) => {
@@ -76,13 +260,19 @@ export default function CalendarEditLayer({ events, placed, k, now, accountCanEd
     return () => clearTimeout(id);
   }, [note]);
 
-  // Escape clears the message (the card and the title field handle their own).
+  // Escape clears the message or the "Move?" question (the card, the title field and a drag
+  // handle their own).
+  const asking = moving?.phase === "confirm";
   useEffect(() => {
-    if (!note) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setNote(null);
+    if (!note && !asking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setNote(null);
+      if (asking) setMoving(null);
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [note]);
+  }, [note, asking, setMoving]);
 
   function yOf(e: React.PointerEvent): number {
     const rect = surfaceRef.current?.getBoundingClientRect();
@@ -93,6 +283,7 @@ export default function CalendarEditLayer({ events, placed, k, now, accountCanEd
     if (e.button !== 0 || saving.current) return;
     setOpen(null);
     setNote(null);
+    setMoving(null);
     // A new drag replaces a title field that was left open, with or without text.
     setDraft(null);
     drag.current = { id: e.pointerId, y0: yOf(e) };
@@ -137,7 +328,6 @@ export default function CalendarEditLayer({ events, placed, k, now, accountCanEd
     const top = minutesToPx(d.start, k);
     try {
       const b = await getBridge();
-      const day = dayStartMs(now);
       await b.calendarCreate(
         getCalendarTarget(),
         title,
@@ -179,6 +369,7 @@ export default function CalendarEditLayer({ events, placed, k, now, accountCanEd
   }
 
   function toggleCard(p: Placed, btn: HTMLElement) {
+    if (wasDrag() || moving) return;
     const ev = byKey.get(eventKey(p));
     if (!ev) return;
     const key = eventKey(ev);
@@ -191,7 +382,16 @@ export default function CalendarEditLayer({ events, placed, k, now, accountCanEd
     setOpen({ key, event: ev, anchor: (btn.closest("li") ?? btn).getBoundingClientRect(), opener: btn });
   }
 
-  const visible = placed.filter((p) => !gone.has(eventKey(p)));
+  const visible = placed.filter((p) => !gone.has(eventKey(p)) && !goneIds.has(p.id));
+  const sourceOf = (p: Placed) => {
+    const ev = byKey.get(eventKey(p));
+    if (!ev) return null;
+    return { key: eventKey(p), title: p.title, tint: p.tint, from: { start: Date.parse(ev.start), end: Date.parse(ev.end) } };
+  };
+  // The dragged block, clipped to the grid like the events are.
+  const gridPx = minutesToPx(DAY_END_HOUR * 60, k);
+  const ghostTop = moving ? Math.max(0, topOf(moving.to.start)) : 0;
+  const ghostHeight = moving ? Math.max(DRAFT_MIN_PX, Math.min(gridPx, topOf(moving.to.end)) - ghostTop - 2) : 0;
   const block = draft ?? sweep;
   const blockTop = block ? minutesToPx(block.start, k) : 0;
   const blockHeight = block ? Math.max(DRAFT_MIN_PX, minutesToPx(block.end, k) - blockTop - 1) : 0;
@@ -210,7 +410,9 @@ export default function CalendarEditLayer({ events, placed, k, now, accountCanEd
         {visible.map((p) => (
           <li
             key={eventKey(p) + p.top}
-            className={`today-cal__event today-tint-${p.tint}${p.height * k < 30 ? " today-cal__event--short" : ""}`}
+            className={`today-cal__event today-tint-${p.tint}${p.height * k < 30 ? " today-cal__event--short" : ""}${
+              moving?.key === eventKey(p) ? " today-cal__event--moving" : ""
+            }`}
             style={{
               top: p.top * k,
               height: p.height * k - 2,
@@ -226,6 +428,7 @@ export default function CalendarEditLayer({ events, placed, k, now, accountCanEd
               aria-expanded={open?.key === eventKey(p)}
               title={`${p.title} · ${p.time}`}
               onClick={(e) => toggleCard(p, e.currentTarget)}
+              {...bind(sourceOf(p))}
             >
               <span className="today-cal__event-title">{p.title}</span>
               {p.height * k >= 40 && <span className="today-cal__event-time">{p.time}</span>}
@@ -233,6 +436,55 @@ export default function CalendarEditLayer({ events, placed, k, now, accountCanEd
           </li>
         ))}
       </ul>
+      {suggestion && (
+        <div
+          className={`today-cal__upnext today-cal__upnext--drag${suggestion.tight ? " today-cal__upnext--tight" : ""}${
+            moving?.key === SUGGESTION ? " today-cal__upnext--moving" : ""
+          }`}
+          style={{ top: suggestion.top * k, [suggestion.tight ? "height" : "minHeight"]: suggestion.height * k - 2 }}
+          title={`Suggested slot for Up next: ${timeLabel(suggestion.start)} · ${suggestion.title}. Drag it to a time to put it in your calendar.`}
+          {...bind({
+            key: SUGGESTION,
+            title: suggestion.title,
+            tint: null,
+            from: { start: suggestion.start, end: suggestion.start + suggestedMinutes(suggestion.minutes) * 60_000 },
+          })}
+        >
+          <span className="today-cal__upnext-tag">Suggested</span> {suggestion.title}
+        </div>
+      )}
+      {moving && (
+        <div
+          ref={ghostRef}
+          className={`today-cal__ghost today-cal__ghost--${moving.phase}${moving.tint === null ? " today-cal__ghost--new" : ` today-tint-${moving.tint}`}${
+            ghostHeight < 38 ? " today-cal__ghost--row" : ""
+          }`}
+          style={{ top: ghostTop, height: ghostHeight }}
+          aria-busy={moving.phase === "saving" || undefined}
+        >
+          <span className="today-cal__ghost-title">{moving.title}</span>
+          <span className="today-cal__ghost-time">{timeRange(moving.to.start, moving.to.end)}</span>
+        </div>
+      )}
+      {moving?.phase === "confirm" && (
+        <div
+          className="today-cal__note"
+          // Below the block, or above it late in the day, where there is no room below.
+          style={ghostTop + ghostHeight > gridPx - 110 ? { bottom: gridPx - ghostTop + 6 } : { top: ghostTop + ghostHeight + 6 }}
+          role="group" aria-label="Confirm the new time"
+        >
+          <span>Move to {timeRange(moving.to.start, moving.to.end)}? Guests will get an email with the new time.</span>
+          <div className="today-cal__note-row">
+            <button type="button" className="btn btn--primary btn--sm" autoFocus onClick={() => void move(moving)}>
+              Move
+            </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setMoving(null)}>
+              Keep it
+            </button>
+          </div>
+        </div>
+      )}
+      {undo && createPortal(<UndoToast message={undo.message} actionLabel="Undo" onAction={undo.run} />, document.body)}
       {block && (
         <div
           className={`today-cal__draft${draft?.saving ? " today-cal__draft--saving" : ""}${draft ? "" : " today-cal__draft--sweep"}`}

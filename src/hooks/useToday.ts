@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dayKey } from "../lib/habits";
 import { errorText, getBridge, isRetryable, newRequestId, statusAfterEventsError, type TodayStatus } from "../lib/todayBridge";
+import { eventKey } from "../lib/calendarEdit";
 import { dayWindow, type CalEvent } from "../lib/todayCalendar";
 import { RANK_SCHEMA, rankSystemPrompt, rankUserPrompt, rankWithFallback, tasksForAi } from "../lib/todayAi";
 import { hiddenToday, localRank, skipTask, type RankedTask, type TodayTask } from "../lib/todayRank";
@@ -317,6 +318,15 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
       setStatus((s) => statusAfterEventsError(s, String(e)));
       return String(e);
     }
+  }, []);
+
+  /** Show an event the user just created or moved at once; the next load brings Google's copy. */
+  const applyEvent = useCallback((ev: CalEvent) => {
+    const key = eventKey(ev);
+    setEvents((list) => {
+      const all = list ?? [];
+      return all.some((e) => eventKey(e) === key) ? all.map((e) => (eventKey(e) === key ? ev : e)) : [...all, ev];
+    });
   }, []);
 
   /** Google connected or disconnected: re-read the status and the events, no re-rank. */
@@ -620,6 +630,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     /** Cmd/Ctrl+R and the Retry buttons: load everything now. */
     reload: refresh,
     refreshGoogle,
+    applyEvent,
     refreshEvents: () => refreshEvents(status),
     done,
     undoDone,

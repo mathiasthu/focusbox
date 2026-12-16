@@ -1,13 +1,14 @@
-//! Day calendar editing: create and delete one Google Calendar event, list the calendars
+//! Day calendar editing: create, move and delete one Google Calendar event, list the calendars
 //! new events can go into, and open an event in Google Calendar. Declared as a child of
 //! today.rs (it shares the Google sign-in, the access token and its 401 retry).
 //!
-//! Every write needs the user's tap (a drawn block plus Enter, or Delete plus its confirm
-//! step). Both need the calendar.events scope: `GoogleBundle.scope` holds what Google
+//! Every write needs the user's hand (a drawn block plus Enter, an event or the suggested
+//! block dragged to a time, or Delete plus its confirm step; moving an event with guests
+//! asks first). All need the calendar.events scope: `GoogleBundle.scope` holds what Google
 //! granted, and without it these commands stop at "no_edit_scope" before any request, so
-//! the webview shows its "reconnect Google" message. Events are never edited, only created
-//! and deleted. A repeating event arrives as single instances (singleEvents=true in
-//! events_for), so deleting an event's id removes that one occurrence only.
+//! the webview shows its "reconnect Google" message. The only edit is an event's start and
+//! end. A repeating event arrives as single instances (singleEvents=true in events_for), so
+//! moving or deleting an event's id changes that one occurrence only.
 
 use std::sync::Arc;
 
@@ -162,6 +163,48 @@ pub async fn create_event(
     Ok(v.get("id").and_then(Value::as_str).unwrap_or("").to_string())
 }
 
+/// The request body that moves an event: its times and nothing else, so a PATCH keeps the
+/// title, guests and everything the user can't see here.
+pub fn move_body(start: &str, end: &str, zone: &str) -> Value {
+    json!({
+        "start": { "dateTime": start, "timeZone": zone },
+        "end": { "dateTime": end, "timeZone": zone },
+    })
+}
+
+/// Move one timed event (for a repeating event, the one occurrence whose id it is), telling
+/// the guests (`sendUpdates=all`). Errors as create_event.
+pub async fn move_event(
+    t: &Arc<Today>,
+    calendar_id: &str,
+    event_id: &str,
+    start: &str,
+    end: &str,
+    zone: &str,
+) -> Result<(), String> {
+    if !valid_calendar_id(calendar_id)
+        || !valid_event_id(event_id)
+        || !valid_datetime(start)
+        || !valid_datetime(end)
+        || start == end
+        || !valid_zone(zone)
+    {
+        return Err("bad_request".into());
+    }
+    require_edit(t).await?;
+    let mut url = event_url(t, calendar_id, Some(event_id))?;
+    url.query_pairs_mut().append_pair("sendUpdates", "all");
+    let body = move_body(start, end, zone).to_string();
+    let r = send_authed(t, |c, token| {
+        c.patch(url.clone()).bearer_auth(token).header("Content-Type", "application/json").body(body.clone())
+    })
+    .await?;
+    if r.status().is_success() {
+        return Ok(());
+    }
+    Err(write_error(r.status().as_u16()))
+}
+
 /// Delete one event (for a repeating event, the one occurrence whose id it is), telling the
 /// guests (`sendUpdates=all`). An event
 /// that is already gone (404, 410) counts as deleted.
@@ -250,6 +293,18 @@ pub async fn calendar_create_event(
     time_zone: String,
 ) -> Result<String, String> {
     create_event(t.inner(), &calendar_id, &title, &start, &end, &time_zone).await
+}
+
+#[tauri::command]
+pub async fn calendar_move_event(
+    t: State<'_, Arc<Today>>,
+    calendar_id: String,
+    event_id: String,
+    start: String,
+    end: String,
+    time_zone: String,
+) -> Result<(), String> {
+    move_event(t.inner(), &calendar_id, &event_id, &start, &end, &time_zone).await
 }
 
 #[tauri::command]
@@ -350,6 +405,10 @@ mod tests {
                 Err("no_edit_scope".into())
             );
             assert_eq!(tauri::async_runtime::block_on(delete_event(&t, "primary", "abc")), Err("no_edit_scope".into()));
+            assert_eq!(
+                tauri::async_runtime::block_on(move_event(&t, "primary", "abc", START, END, "Asia/Bangkok")),
+                Err("no_edit_scope".into())
+            );
         }
         assert_eq!(m.calls("/cal/"), 0);
         assert_eq!(m.calls("/token"), 0);
@@ -384,6 +443,47 @@ mod tests {
                 assert_eq!(r, Err("forbidden".into()));
             }
         }
+    }
+
+    #[test]
+    fn move_patches_only_the_times_of_the_one_event() {
+        for (status, want) in [(200u16, Ok(())), (403, Err("forbidden")), (404, Err("not_found")), (500, Err("offline"))] {
+            let m = mock(move |head, _| token_ok(head).unwrap_or((status, "{}".into())));
+            let t = connected(&m);
+            with_scope(&t, EDIT);
+            let r = tauri::async_runtime::block_on(move_event(&t, "person@example.com", "abc_20261215T023000Z", START, END, "Asia/Bangkok"));
+            assert_eq!(r, want.map_err(String::from), "status {status}");
+            assert_eq!(m.calls("PATCH /cal/calendars/person@example.com/events/abc_20261215T023000Z?sendUpdates=all "), 1);
+            let (_, body) = m.log.lock().unwrap().iter().find(|(l, _)| l.starts_with("PATCH")).cloned().unwrap();
+            let v: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(v, json!({ "start": { "dateTime": START, "timeZone": "Asia/Bangkok" }, "end": { "dateTime": END, "timeZone": "Asia/Bangkok" } }));
+        }
+    }
+
+    #[test]
+    fn a_bad_move_is_refused_before_any_request() {
+        let m = mock(|_, _| (200, "{}".into()));
+        let t = connected(&m);
+        with_scope(&t, EDIT);
+        let go = |cal: &str, id: &str, s: &str, e: &str, z: &str| tauri::async_runtime::block_on(move_event(&t, cal, id, s, e, z));
+        assert_eq!(go("a/b", "abc", START, END, "Asia/Bangkok"), Err("bad_request".into()));
+        assert_eq!(go("primary", "../x", START, END, "Asia/Bangkok"), Err("bad_request".into()));
+        assert_eq!(go("primary", "abc", "2026-12-15", END, "Asia/Bangkok"), Err("bad_request".into()));
+        assert_eq!(go("primary", "abc", START, START, "Asia/Bangkok"), Err("bad_request".into()));
+        assert_eq!(go("primary", "abc", START, END, ""), Err("bad_request".into()));
+        assert_eq!(m.calls("/cal/") + m.calls("/token"), 0);
+    }
+
+    #[test]
+    fn only_the_users_own_timed_events_can_move() {
+        use super::super::can_move;
+        assert!(can_move(&json!({ "id": "a" })));
+        assert!(can_move(&json!({ "id": "a", "organizer": { "self": true }, "eventType": "focusTime" })));
+        // Someone else's invitation: Google refuses, or only this copy would move.
+        assert!(!can_move(&json!({ "id": "a", "organizer": { "email": "x@example.com" }, "attendees": [{ "self": true }] })));
+        assert!(!can_move(&json!({ "id": "a", "organizer": { "self": false } })));
+        assert!(!can_move(&json!({ "id": "a", "eventType": "fromGmail" })));
+        assert!(!can_move(&json!({ "id": "a", "locked": true })));
     }
 
     #[test]

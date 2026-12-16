@@ -43,6 +43,7 @@ const COMMANDS: &[&str] = &[
     "google_events",
     "calendar_create_event",
     "calendar_delete_event",
+    "calendar_move_event",
     "calendar_list_writable",
     "calendar_open_event",
     "app_relaunch",

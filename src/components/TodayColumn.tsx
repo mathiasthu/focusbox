@@ -14,6 +14,7 @@ import {
 import { effectiveLeftTab, leftTabs, type LeftTab } from "../lib/todaySettings";
 import { GOOGLE_UNAVAILABLE } from "../lib/todayBridge";
 import type { RankedTask } from "../lib/todayRank";
+import { alreadyPlanned } from "../lib/calendarEdit";
 import CalendarEditLayer from "./CalendarEditLayer";
 
 interface Props {
@@ -37,8 +38,9 @@ interface Props {
 
 // Left column of the Today view (wide windows only, like the habits column it shares a
 // slot with): a day calendar from 8 AM to 10 PM with today's Google Calendar events, the
-// "now" line and the Up next task as a clay block. Events open a card (details, delete) and
-// dragging on empty time draws a new event: that lives in CalendarEditLayer.tsx.
+// "now" line and the Up next task as a clay block. Events open a card (details, delete),
+// blocks drag to other times and dragging on empty time draws a new event: that lives in
+// CalendarEditLayer.tsx.
 export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, onTab, habits, tasks, upNext, nowUntil, onConnectCalendar, connecting }: Props) {
   const tabs = leftTabs(tasksOn, habitsOn);
   const tab = effectiveLeftTab(storedTab, tabs);
@@ -186,7 +188,7 @@ function DayCalendar({
             Finish signing in in your browser. Closed it? Tap the button again.
           </span>
         )}
-        <span className="setting__hint">Focusbox only changes your calendar when you add or delete an event here.</span>
+        <span className="setting__hint">Focusbox only changes your calendar when you add, move or delete an event here.</span>
       </div>
     );
   }
@@ -200,19 +202,13 @@ function DayCalendar({
   const running = upNext && nowUntil !== null && now !== null ? nowUntil : null;
   // Timer running before the grid starts (before 8 AM): no block at all, rather than a dashed
   // suggestion that isn't where the work is.
-  const block =
-    nowUntil !== null
-      ? running !== null && now !== null
-        ? {
-            top: now,
-            height: Math.min(DAY_PX - now, Math.max(NOW_BLOCK_MIN_PX, (nowLine(running) ?? DAY_PX) - now)),
-            start: today.now,
-            tight: false,
-          }
-        : null
-      : upNext
-        ? upNextBlock(today.now, upNext.task.minutes, events, labelSlotMinutes(upNext.title))
-        : null;
+  const nowHeight =
+    running !== null && now !== null ? Math.min(DAY_PX - now, Math.max(NOW_BLOCK_MIN_PX, (nowLine(running) ?? DAY_PX) - now)) : 0;
+  // A task that already has a time in today's calendar isn't suggested a second one.
+  const slot =
+    nowUntil === null && upNext && !alreadyPlanned(upNext.title, events, today.now)
+      ? upNextBlock(today.now, upNext.task.minutes, events, labelSlotMinutes(upNext.title))
+      : null;
 
   return (
     <div className="today-cal">
@@ -248,22 +244,19 @@ function DayCalendar({
           k={k}
           now={today.now}
           accountCanEdit={today.status.canEdit === true}
+          suggestion={slot && upNext ? { ...slot, title: upNext.title, minutes: upNext.task.minutes } : null}
+          applyEvent={today.applyEvent}
           refresh={today.refreshGoogle}
           onReconnect={onConnect}
           connecting={connecting}
         />
-        {block && upNext && (
+        {running !== null && now !== null && upNext && (
           <div
-            className={`today-cal__upnext${block.tight ? " today-cal__upnext--tight" : ""}`}
-            style={{ top: block.top * k, [block.tight ? "height" : "minHeight"]: block.height * k - 2 }}
-            title={
-              running !== null
-                ? `On the timer until ${timeLabel(running)} · ${upNext.title}`
-                : `Suggested slot for Up next (not in your calendar): ${timeLabel(block.start)} · ${upNext.title}`
-            }
+            className="today-cal__upnext"
+            style={{ top: now * k, minHeight: nowHeight * k - 2 }}
+            title={`On the timer until ${timeLabel(running)} · ${upNext.title}`}
           >
-            <span className="today-cal__upnext-tag">{running !== null ? "Now" : "Suggested"}</span>{" "}
-            {running !== null ? `${upNext.title} · until ${timeLabel(running)}` : upNext.title}
+            <span className="today-cal__upnext-tag">Now</span> {upNext.title} · until {timeLabel(running)}
           </div>
         )}
         {now !== null && (

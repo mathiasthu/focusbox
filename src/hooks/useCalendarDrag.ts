@@ -1,0 +1,110 @@
+import { useEffect, useRef, useState } from "react";
+import { MIN_DRAG_PX, movedSpan, type TimeSpan } from "../lib/calendarEdit";
+
+/** One block being dragged up or down the day grid. */
+export interface Moving {
+  /** The event's key, or SUGGESTION. */
+  key: string;
+  title: string;
+  /** The event's tint; null for the suggested block. */
+  tint: number | null;
+  /** Where it was. */
+  from: TimeSpan;
+  /** Where it is now (or will be, while asking and saving). */
+  to: TimeSpan;
+  phase: "drag" | "confirm" | "saving";
+}
+
+/** The suggested block's key: not a possible event key (those hold a calendar id). */
+export const SUGGESTION = "suggestion";
+
+type Source = Pick<Moving, "key" | "title" | "tint" | "from">;
+
+interface Options {
+  k: number;
+  /** Local midnight of the day the grid shows. */
+  dayStart: number;
+  /** Pointer height in the grid, in pixels (follows a scroll during the drag). */
+  yOf: (e: React.PointerEvent) => number;
+  /** A block passed the click threshold. False refuses the drag (the caller says why). */
+  onStart: (key: string) => boolean;
+  onDrop: (m: Moving) => void;
+}
+
+/**
+ * Dragging a block on the day grid. A press that barely moves stays a click (it opens the
+ * event's card); past MIN_DRAG_PX it is a drag, and the click that follows is swallowed
+ * (`wasDrag`). Escape puts the block back.
+ */
+export function useCalendarDrag({ k, dayStart, yOf, onStart, onDrop }: Options) {
+  const [moving, setMoving] = useState<Moving | null>(null);
+  const press = useRef<{ id: number; y0: number; source: Source; started: boolean } | null>(null);
+  const dragged = useRef(false);
+
+  const dragging = moving?.phase === "drag";
+  useEffect(() => {
+    if (!dragging) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      press.current = null;
+      setMoving(null);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [dragging]);
+
+  function preview(e: React.PointerEvent, p: NonNullable<typeof press.current>): Moving {
+    return { ...p.source, to: movedSpan(p.source.from, yOf(e) - p.y0, k, dayStart), phase: "drag" };
+  }
+
+  function cancel() {
+    press.current = null;
+    setMoving((m) => (m?.phase === "drag" ? null : m));
+  }
+
+  /** Pointer handlers for one block. `source` is null for a block that isn't there to drag. */
+  const bind = (source: Source | null) => ({
+    onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      dragged.current = false;
+      if (!source || moving || e.button !== 0 || e.ctrlKey) return;
+      press.current = { id: e.pointerId, y0: yOf(e), source, started: false };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    },
+    onPointerMove: (e: React.PointerEvent<HTMLElement>) => {
+      const p = press.current;
+      if (!p || p.id !== e.pointerId) return;
+      if (!p.started) {
+        if (Math.abs(yOf(e) - p.y0) < MIN_DRAG_PX) return;
+        dragged.current = true;
+        if (!onStart(p.source.key)) {
+          press.current = null;
+          return;
+        }
+        p.started = true;
+      }
+      setMoving(preview(e, p));
+    },
+    onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+      const p = press.current;
+      if (!p || p.id !== e.pointerId) return;
+      press.current = null;
+      if (p.started) onDrop(preview(e, p));
+    },
+    onPointerCancel: cancel,
+    onLostPointerCapture: cancel,
+  });
+
+  return {
+    moving,
+    setMoving,
+    bind,
+    /** True once for the click that ends a drag, so it doesn't also open the card. */
+    wasDrag: () => {
+      const d = dragged.current;
+      dragged.current = false;
+      return d;
+    },
+  };
+}

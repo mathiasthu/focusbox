@@ -22,8 +22,8 @@ export interface TodayStatus {
   /** The connected account, when known. */
   googleEmail: string | null;
   /**
-   * Google editing is granted (the calendar.events scope): events can be created and
-   * deleted. False until the user reconnects after the upgrade from read-only. Optional so
+   * Google editing is granted (the calendar.events scope): events can be created, moved
+   * and deleted. False until the user reconnects after the upgrade from read-only. Optional so
    * older fixtures still type-check; a missing value means "no".
    */
   canEdit?: boolean;
@@ -89,6 +89,8 @@ export interface TodayBridge {
   googleDisconnect(): Promise<void>;
   /** Returns the new event's id. Times are RFC 3339 with an offset. */
   calendarCreate(calendarId: string, title: string, start: string, end: string, timeZone: string): Promise<string>;
+  /** Changes only the times. For a repeating event only that occurrence moves; guests are emailed. */
+  calendarMove(calendarId: string, eventId: string, start: string, end: string, timeZone: string): Promise<void>;
   /** For a repeating event, `eventId` is the occurrence's id: only that one is deleted. */
   calendarDelete(calendarId: string, eventId: string): Promise<void>;
   calendarWritable(): Promise<WritableCalendar[]>;
@@ -119,6 +121,8 @@ const real: TodayBridge = {
   googleDisconnect: () => invoke("google_disconnect"),
   calendarCreate: (calendarId, title, start, end, timeZone) =>
     invoke<string>("calendar_create_event", { calendarId, title, start, end, timeZone }),
+  calendarMove: (calendarId, eventId, start, end, timeZone) =>
+    invoke("calendar_move_event", { calendarId, eventId, start, end, timeZone }),
   calendarDelete: (calendarId, eventId) => invoke("calendar_delete_event", { calendarId, eventId }),
   calendarWritable: () => invoke<WritableCalendar[]>("calendar_list_writable"),
   calendarOpen: (link) => invoke("calendar_open_event", { link }),
@@ -159,7 +163,7 @@ export function errorText(e: unknown, service = "the service"): string {
   if (code === "reconnect") return "Google signed Focusbox out. Reconnect to see your calendar";
   if (code === "no_client") return GOOGLE_UNAVAILABLE;
   if (code === "not_connected") return "Google Calendar isn't connected";
-  if (code === "no_edit_scope") return "To delete or add events, reconnect Google";
+  if (code === "no_edit_scope") return "To add, move or delete events, reconnect Google";
   if (code === "forbidden") return "Google didn't allow that. Reconnect Google, or check the calendar can be edited";
   if (code === "not_found") return "Google Calendar couldn't find that calendar";
   if (code.startsWith("bad_request")) return "That request didn't work";

@@ -59,9 +59,10 @@ const MOCK_CALENDARS: Record<number, { id: string; name: string; canEdit: boolea
 };
 function ev(e: CalEvent): CalEvent {
   const c = MOCK_CALENDARS[e.calendar];
-  return { calendarId: c.id, calendarName: c.name, canEdit: c.canEdit, ...e };
+  return { calendarId: c.id, calendarName: c.name, canEdit: c.canEdit, canMove: true, ...e, ...moved.get(`${c.id}\u0000${e.id}`) };
 }
-// Created and deleted in memory, so the preview shows the whole flow.
+// Created, moved and deleted in memory, so the preview shows the whole flow.
+const moved = new Map<string, { start: string; end: string }>();
 let created: CalEvent[] = [];
 const deleted = new Set<string>();
 const events = (): CalEvent[] =>
@@ -82,11 +83,16 @@ const events = (): CalEvent[] =>
       description:
         "<p>Bring the <b>insurance card</b>.</p><ul><li>Ask about the crown</li><li>Book the next visit</li></ul>Details: <a href=\"https://example.com\">clinic page</a> &amp; <script>alert(1)</script>",
     }),
+    // Moving it asks first (guests get an email).
+    ev({ id: "g1", title: "Call with Sam", start: at(16, 0), end: at(16, 30), allDay: false, calendar: 1, guests: 2 }),
+    // Someone else's invitation: can't be dragged.
+    ev({ id: "i1", title: "Team review", start: at(17, 0), end: at(17, 30), allDay: false, calendar: 1, canMove: false }),
+    ev({ id: "d1", title: "Local holiday", start: day(0), end: day(1), allDay: true, calendar: 3 }),
     ev({ id: "e6", title: "Dinner", start: at(18, 0), end: at(19, 0), allDay: false, busy: false, calendar: 2 }),
     ev({ id: "e7", title: "Focus block", start: at(19, 0), end: at(20, 0), allDay: false, calendar: 0 }),
     ev({ id: "e8", title: "Free", start: at(20, 0), end: at(22, 0), allDay: false, busy: false, calendar: 3 }),
     // A calendar the user can only read: no Delete on its card.
-    ev({ id: "h1", title: "Local holiday", start: at(11, 30), end: at(12, 0), allDay: false, calendar: 3, description: "Offices are closed." }),
+    ev({ id: "h1", title: "Office closed for lunch", start: at(11, 30), end: at(12, 0), allDay: false, calendar: 3, description: "Offices are closed." }),
     ...created,
   ].filter((e) => !deleted.has(`${e.calendarId}\u0000${e.id}`));
 
@@ -308,8 +314,18 @@ export const mockBridge: TodayBridge = {
     const id = `new${created.length + 1}`;
     const cal = Object.values(MOCK_CALENDARS).find((c) => c.id === calendarId) ?? MOCK_CALENDARS[0];
     const calendar = Number(Object.keys(MOCK_CALENDARS).find((k) => MOCK_CALENDARS[Number(k)] === cal));
-    created = [...created, { id, title, start: new Date(start).toISOString(), end: new Date(end).toISOString(), allDay: false, calendar, calendarId: cal.id, calendarName: cal.name, canEdit: true }];
+    created = [...created, { id, title, start: new Date(start).toISOString(), end: new Date(end).toISOString(), allDay: false, calendar, calendarId: cal.id, calendarName: cal.name, canEdit: true, canMove: true }];
     return id;
+  },
+  calendarMove: async (calendarId, eventId, start, end) => {
+    await wait(400);
+    if (!status.canEdit) throw "no_edit_scope";
+    // ?failMove=1: Google refuses, so the block goes back.
+    if (params.get("failMove")) throw "forbidden";
+    const times = { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+    const mine = created.find((e) => e.id === eventId && e.calendarId === calendarId);
+    if (mine) created = created.map((e) => (e === mine ? { ...e, ...times } : e));
+    else moved.set(`${calendarId}\u0000${eventId}`, times);
   },
   calendarDelete: async (calendarId, eventId) => {
     await wait(400);

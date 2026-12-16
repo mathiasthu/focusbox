@@ -1041,6 +1041,9 @@ pub struct EventOut {
     /// cancellation. Zero for rooms, and for an invitation from someone else (deleting that
     /// only removes it from this calendar).
     pub guests: usize,
+    /// The event's time is the user's to change (see `can_move`); the calendar must be
+    /// editable too (`can_edit`).
+    pub can_move: bool,
 }
 
 /// Longest description kept, so a huge invite can't bloat every refresh.
@@ -1059,6 +1062,15 @@ fn count_guests(e: &Value) -> usize {
             })
             .count()
     })
+}
+
+/// Whether the event's time is the user's to change: not someone else's invitation (Google
+/// leaves `organizer.self` out unless it is true, and leaves `organizer` out of some plain
+/// events), not locked, and not a kind whose times Google sets itself.
+pub fn can_move(e: &Value) -> bool {
+    let theirs = e.get("organizer").is_some_and(|o| o.get("self").and_then(Value::as_bool) != Some(true));
+    let fixed = matches!(e.get("eventType").and_then(Value::as_str), Some("fromGmail" | "birthday" | "workingLocation"));
+    !theirs && !fixed && e.get("locked").and_then(Value::as_bool) != Some(true)
 }
 
 fn capped(v: Option<&str>, max: usize) -> String {
@@ -1108,6 +1120,7 @@ pub fn parse_events(items: &[Value], calendar: usize) -> Vec<EventOut> {
                 location: capped(e.get("location").and_then(Value::as_str), MAX_LOCATION_CHARS),
                 description: capped(e.get("description").and_then(Value::as_str), MAX_DESCRIPTION_CHARS),
                 guests: count_guests(e),
+                can_move: can_move(e),
             })
         })
         .collect()
