@@ -13,6 +13,9 @@
   --prio-1: #d1453b;
   --prio-2: #eb8909;
   --prio-3: #246fe0;
+  /* Errors, and buttons that delete: 5.4:1 on --bg. */
+  --danger: #b3261e;
+  --on-danger: #ffffff;
 
   /* Warm paper, light */
   --bg: #efe9dd;
@@ -45,6 +48,8 @@
   --prio-1: #ff7066;
   --prio-2: #ff9a14;
   --prio-3: #5297ff;
+  --danger: #f09a8c;
+  --on-danger: #1a120c;
   --bg: #1a1714;
   --bg-2: #161311;
   --paper: #221e1a;
@@ -875,11 +880,11 @@ body.col-resizing * {
   color: var(--ink-faint);
 }
 .account__status--error {
-  color: #c0492b;
+  color: var(--danger);
 }
 .account__error {
   font-size: 12px;
-  color: #c0492b;
+  color: var(--danger);
 }
 .account__recovery {
   display: block;
@@ -957,11 +962,11 @@ body.col-resizing * {
 }
 .account__btn--danger {
   align-self: flex-start;
-  color: #b3261e;
-  border-color: rgba(179, 38, 30, 0.4);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
 }
 .account__btn--danger:hover:not(:disabled) {
-  background: rgba(179, 38, 30, 0.08);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 .account__danger {
   display: flex;
@@ -2882,7 +2887,7 @@ p.nudge__heading {
 .nudge__error {
   margin: 0;
   font-size: 13px;
-  color: #c0492b;
+  color: var(--danger);
 }
 
 /* ---------- Park confirmation toast (its own small window, toast.rs) ---------- */
@@ -3458,7 +3463,7 @@ p.nudge__heading {
   line-height: 1.4;
 }
 .today-cal__note--error {
-  border-color: #c0492b;
+  border-color: var(--danger);
 }
 .today-cal__note-row {
   display: flex;
@@ -3531,7 +3536,7 @@ p.nudge__heading {
   cursor: pointer;
 }
 .cal-card__delete {
-  color: #b3261e;
+  color: var(--danger);
 }
 .cal-card__reconnect,
 .cal-card__confirm {
@@ -3557,23 +3562,16 @@ p.nudge__heading {
   font-size: 13px;
 }
 .cal-card__btn--danger {
-  color: #b3261e;
-  border-color: rgba(179, 38, 30, 0.4);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
 }
 .cal-card__btn--danger:hover:not(:disabled) {
-  background: rgba(179, 38, 30, 0.08);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 .cal-card__error {
   margin: 8px 0 0;
   font-size: 12px;
-  color: #c0492b;
-}
-:root[data-theme="dark"] .cal-card__delete,
-:root[data-theme="dark"] .cal-card__btn--danger {
-  color: #f09a8c;
-}
-:root[data-theme="dark"] .cal-card__error {
-  color: #f09a8c;
+  color: var(--danger);
 }
 
 .today-cal__empty {
@@ -3704,10 +3702,7 @@ p.nudge__heading {
   color: var(--ink-faint);
 }
 .upnext__note--error {
-  color: #c0492b;
-}
-:root[data-theme="dark"] .upnext__note--error {
-  color: #ee8a6c;
+  color: var(--danger);
 }
 .upnext__hint {
   margin: 0;
@@ -4073,10 +4068,7 @@ p.nudge__heading {
   color: var(--ink-faint);
 }
 .ask__error {
-  color: #c0492b;
-}
-:root[data-theme="dark"] .ask__error {
-  color: #ee8a6c;
+  color: var(--danger);
 }
 .ask__card {
   display: flex;
@@ -4800,11 +4792,11 @@ p.nudge__heading {
   outline-offset: 2px;
 }
 .tasks-edit__btn--danger {
-  background: var(--prio-1);
-  color: #fff;
+  background: var(--danger);
+  color: var(--on-danger);
 }
 .tasks-edit__btn--danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--prio-1) 85%, black);
+  background: color-mix(in srgb, var(--danger) 85%, black);
 }
 /* The whole task row opens the editor. */
 .tasks-row {
