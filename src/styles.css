@@ -850,7 +850,6 @@ body.col-resizing * {
   background: var(--bg-2);
   border: 1px solid var(--line);
   border-radius: 999px;
-  padding: 7px 16px;
   cursor: pointer;
   transition: color 0.15s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s, transform 0.15s;
 }
@@ -1214,6 +1213,24 @@ body.col-resizing * {
   opacity: 0.45;
   cursor: not-allowed;
   box-shadow: none;
+}
+/* Two button sizes: .btn and .upnext__btn for the main action of a screen, and this one for
+   everything inside a card, a list, a message or Settings. (The nudge window has its own,
+   larger ones: it is read from a distance.) */
+.btn--sm,
+.account__btn,
+.start-prompt__btn,
+.today-cal__note-btn,
+.cal-card__btn,
+.tasks-edit__btn,
+.update-toast__btn,
+.update-toast__later,
+.upnext__btn--small {
+  min-height: 32px;
+  padding: 4px 15px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
 }
 .btn--ghost {
   border-color: transparent;
@@ -2399,9 +2416,6 @@ body.col-resizing * {
 }
 .update-toast__btn {
   font-family: var(--font-ui);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 7px 14px;
   border-radius: 999px;
   border: none;
   background: var(--accent);
@@ -2418,9 +2432,6 @@ body.col-resizing * {
 }
 .update-toast__later {
   font-family: var(--font-ui);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 7px 12px;
   border: none;
   border-radius: 999px;
   background: transparent;
@@ -2480,10 +2491,6 @@ body.col-resizing * {
 .start-prompt__actions {
   display: flex;
   gap: 8px;
-}
-.start-prompt__btn {
-  font-size: 13px;
-  padding: 6px 14px;
 }
 .start-prompt__btn:focus-visible {
   outline: 2px solid var(--accent);
@@ -3469,10 +3476,6 @@ p.nudge__heading {
   display: flex;
   gap: 6px;
 }
-.today-cal__note-btn {
-  padding: 5px 14px;
-  font-size: 12.5px;
-}
 .today-cal__note-sub {
   color: var(--ink-faint);
 }
@@ -3556,10 +3559,6 @@ p.nudge__heading {
   margin: 0;
   font-size: 12px;
   color: var(--ink-soft);
-}
-.cal-card__btn {
-  padding: 6px 16px;
-  font-size: 13px;
 }
 .cal-card__btn--danger {
   color: var(--danger);
@@ -3824,8 +3823,9 @@ p.nudge__heading {
   margin-top: 10px;
 }
 .upnext__btn--small {
-  height: 32px;
-  padding: 0 15px;
+  height: auto;
+  min-height: 32px;
+  padding: 4px 15px;
   font-size: 13px;
 }
 /* Secondary actions read as text, so Start is the one thing that stands out. */
@@ -4768,14 +4768,10 @@ p.nudge__heading {
   color: var(--prio-1);
 }
 .tasks-edit__btn {
-  height: 30px;
-  padding: 0 16px;
   border: none;
   border-radius: 999px;
   background: var(--accent);
   font-family: var(--font-ui);
-  font-size: 13px;
-  font-weight: 600;
   color: var(--on-accent);
   cursor: pointer;
   transition: background-color 0.15s;
