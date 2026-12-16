@@ -3778,8 +3778,14 @@ p.nudge__heading {
   max-height: 260px;
   overflow-y: auto;
 }
+/* The check sits beside the row's own button, at the spot it has in the other rows. */
 .upnext__item-wrap {
-  display: block;
+  display: flex;
+  align-items: flex-start;
+  padding-left: 10px;
+}
+.upnext__item-wrap > .tasks-row__check {
+  margin-top: 10px;
 }
 .upnext__item {
   display: flex;
@@ -3789,7 +3795,9 @@ p.nudge__heading {
   border-radius: var(--radius-lg);
 }
 .upnext__item--btn {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  margin-left: 2px;
   border: none;
   background: none;
   font: inherit;
@@ -3930,7 +3938,7 @@ p.nudge__heading {
   border-radius: 50%;
   border: 1.5px solid var(--ink-faint);
 }
-.upnext__item--current .prio-ring {
+.upnext__item--current .tasks-row__check {
   margin-top: 4px;
 }
 .prio-ring--p1 {

@@ -11,9 +11,19 @@ interface Props {
   onOpenSettings: () => void;
 }
 
-/** Round mark in the task's Todoist priority colour, as in the Tasks tab. */
-function PrioRing({ task }: { task: RankedTask }) {
-  return <span className={`prio-ring prio-ring--p${uiPriority(task.task.priority)}`} aria-hidden="true" />;
+/** The Tasks tab's round check, in the task's priority colour. A tick is the same as Done: the
+ *  row goes, and Todoist hears about it once the undo time is over. */
+function Tick({ task, onTick }: { task: RankedTask; onTick: (t: RankedTask) => void }) {
+  return (
+    <input
+      type="checkbox"
+      className={`tasks-row__check tasks-row__check--p${uiPriority(task.task.priority)}`}
+      checked={false}
+      aria-label={`Complete ${task.title}`}
+      title="Mark as done"
+      onChange={() => onTick(task)}
+    />
+  );
 }
 
 /** A ranking reason without what the row already shows: the priority (the ring's colour) and
@@ -124,6 +134,10 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
   }
 
   const rest = three.rest;
+  const tick = (t: RankedTask) => {
+    setSwapOpen(null); // the rows move up, so an open swap list would sit under another task
+    today.done(t);
+  };
 
   if (three.state === "finished") {
     return (
@@ -180,7 +194,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
         <ol className="upnext__items">
           {three.three.map((t, i) => (
             <li key={t.task.id} className="upnext__item">
-              <PrioRing task={t} />
+              <Tick task={t} onTick={tick} />
               <div className="upnext__item-main">
                 <span className="upnext__item-title">{t.title}</span>
                 {cleanReason(t.reason) && <span className="upnext__item-meta">{cleanReason(t.reason)}</span>}
@@ -188,6 +202,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
                   <div id={`upnext-swap-${i}`} className="upnext__swap">
                     <RestList
                       rest={rest}
+                      onTick={tick}
                       onPick={(r) => {
                         focusSwap.current = i;
                         setSwapOpen(null);
@@ -251,7 +266,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
       </div>
       <ol className="upnext__items">
         <li className="upnext__item upnext__item--current">
-          <PrioRing task={item} />
+          <Tick task={item} onTick={tick} />
           <div className="upnext__item-main">
             <h2 className="upnext__item-title upnext__item-title--current" ref={titleRef} tabIndex={-1}>
               {item.title}
@@ -296,13 +311,13 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
         </li>
         {(locked ? [] : others).map((t) => (
           <li key={t.task.id} className="upnext__item-wrap">
+            <Tick task={t} onTick={tick} />
             <button
               type="button"
               className="upnext__item upnext__item--btn"
               title={`Work on ${t.title} now`}
               onClick={() => pickRest(t)}
             >
-              <PrioRing task={t} />
               <span className="upnext__item-main">
                 <span className="upnext__item-title">{t.title}</span>
                 {rowMeta(t) && <span className="upnext__item-meta">{rowMeta(t)}</span>}
@@ -327,7 +342,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
       )}
       {open && !locked && rest.length > 0 && (
         <div id="upnext-rest" className="upnext__more-list">
-          <RestList rest={rest} onPick={pickRest} />
+          <RestList rest={rest} onTick={tick} onPick={pickRest} />
           {hiddenHint}
         </div>
       )}
@@ -337,21 +352,23 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
 
 function RestList({
   rest,
+  onTick,
   onPick,
 }: {
   rest: RankedTask[];
+  onTick: (t: RankedTask) => void;
   onPick: (r: RankedTask) => void;
 }) {
   return (
     <ul className="upnext__items upnext__items--rest">
       {rest.map((r) => (
         <li key={r.task.id} className="upnext__item-wrap">
+          <Tick task={r} onTick={onTick} />
           <button
             type="button"
             className="upnext__item upnext__item--btn"
             onClick={() => onPick(r)}
           >
-            <PrioRing task={r} />
             <span className="upnext__item-main">
               <span className="upnext__item-title">{r.title}</span>
               {cleanReason(r.reason) && <span className="upnext__item-meta">{cleanReason(r.reason)}</span>}
