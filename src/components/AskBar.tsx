@@ -75,6 +75,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings }: Props)
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault(); // used up here, so the left column's drawer stays open
         setOpen(false);
         inputRef.current?.blur();
       }

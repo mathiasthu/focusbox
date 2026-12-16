@@ -2,7 +2,7 @@
 // event by a drag, Google's
 // description HTML to plain text, which events can be deleted, and the device-local choice
 // of the calendar new events go into. The Google calls live in calendar_edit.rs.
-import { DAY_END_HOUR, DAY_START_HOUR, HOUR_PX, MIN_SLOT_MINUTES, type CalEvent } from "./todayCalendar";
+import { DAY_END_HOUR, DAY_START_HOUR, HOUR_PX, MIN_SLOT_MINUTES, dayStartMs, type CalEvent } from "./todayCalendar";
 
 /** A drawn block snaps to quarter hours. */
 export const SNAP_MINUTES = 15;
@@ -63,19 +63,22 @@ export interface TimeSpan {
 
 /**
  * Where an event lands after its block is dragged `dy` pixels: the start snaps to a quarter
- * hour, the length never changes, and it stays inside 8 AM to 10 PM. The sums use the real
+ * hour, the length never changes, and it stays inside 8 AM to 10 PM. Less than half a quarter
+ * hour of travel is no move at all, so a shaky click can't shift an event that starts at 9:10. The sums use the real
  * times, not the drawn block, which is clipped at the grid's edges. An event that already
  * reaches past an edge (dinner to 11 PM) may stay as far out as it was, never further.
  */
-export function movedSpan(span: TimeSpan, dy: number, k: number, dayStart: number): TimeSpan {
-  if (!(k > 0)) return span;
+export function movedSpan(span: TimeSpan, dy: number, k: number): TimeSpan {
+  const travel = (dy / (HOUR_PX * k)) * 60;
+  if (!(k > 0) || Math.abs(travel) < SNAP_MINUTES / 2) return span;
   const s = new Date(span.start);
   const from = s.getHours() * 60 + s.getMinutes();
   const length = (span.end - span.start) / 60_000;
   const lowest = Math.min(FIRST_MIN, from);
   const highest = Math.max(FIRST_MIN, LAST_MIN - length, from);
-  const snapped = Math.round((from + (dy / (HOUR_PX * k)) * 60) / SNAP_MINUTES) * SNAP_MINUTES;
-  const start = minutesToMs(dayStart, Math.min(highest, Math.max(lowest, snapped)));
+  const snapped = Math.round((from + travel) / SNAP_MINUTES) * SNAP_MINUTES;
+  // Always the event's own day, even when midnight passes during the drag.
+  const start = minutesToMs(dayStartMs(span.start), Math.min(highest, Math.max(lowest, snapped)));
   return { start, end: start + (span.end - span.start) };
 }
 

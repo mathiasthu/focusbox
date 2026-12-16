@@ -107,7 +107,6 @@ export default function CalendarEditLayer({
 
   const { moving, setMoving, bind, wasDrag } = useCalendarDrag({
     k,
-    dayStart: day,
     yOf,
     onStart: (key) => {
       if (saving.current) return false;
@@ -136,12 +135,18 @@ export default function CalendarEditLayer({
       return false;
     },
     onDrop: (m) => {
+      // Back where it was is a change of mind, for the suggested block too.
+      if (m.to.start === m.from.start) {
+        setMoving(null);
+        return;
+      }
       if (m.key === SUGGESTION) {
         void place(m);
         return;
       }
       const ev = byKey.get(m.key);
-      if (!ev || m.to.start === m.from.start) {
+      // Checked again: a refresh or midnight may have passed during the drag.
+      if (!ev || moveBlocker(ev, accountCanEdit, day) !== null) {
         setMoving(null);
         return;
       }
@@ -181,6 +186,7 @@ export default function CalendarEditLayer({
 
   async function move(m: Moving) {
     const ev = byKey.get(m.key);
+    if (!ev) setMoving(null); // it went away while the question was open
     if (!ev || saving.current) return;
     saving.current = true;
     setMoving({ ...m, phase: "saving" });
@@ -267,6 +273,7 @@ export default function CalendarEditLayer({
     if (!note && !asking) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      e.preventDefault(); // this Escape is used up: the narrow-window drawer stays open
       setNote(null);
       if (asking) setMoving(null);
     };
@@ -409,7 +416,7 @@ export default function CalendarEditLayer({
       <ul className="today-cal__events" aria-label="Today's events">
         {visible.map((p) => (
           <li
-            key={eventKey(p) + p.top}
+            key={eventKey(p)}
             className={`today-cal__event today-tint-${p.tint}${p.height * k < 30 ? " today-cal__event--short" : ""}${
               moving?.key === eventKey(p) ? " today-cal__event--moving" : ""
             }`}

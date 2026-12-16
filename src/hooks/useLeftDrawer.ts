@@ -31,11 +31,12 @@ export function useLeftDrawer(enabled: boolean): { open: boolean; toggle: () => 
     const media = window.matchMedia(WIDE);
     const onMedia = () => media.matches && setOpen(false);
     document.addEventListener("pointerdown", onDown);
-    document.addEventListener("keydown", onKey);
+    // On window, after the calendar's and the Ask panel's own Escape.
+    window.addEventListener("keydown", onKey);
     media.addEventListener("change", onMedia);
     return () => {
       document.removeEventListener("pointerdown", onDown);
-      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey);
       media.removeEventListener("change", onMedia);
     };
   }, [open]);

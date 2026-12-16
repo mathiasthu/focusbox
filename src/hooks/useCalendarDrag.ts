@@ -22,8 +22,6 @@ type Source = Pick<Moving, "key" | "title" | "tint" | "from">;
 
 interface Options {
   k: number;
-  /** Local midnight of the day the grid shows. */
-  dayStart: number;
   /** Pointer height in the grid, in pixels (follows a scroll during the drag). */
   yOf: (e: React.PointerEvent) => number;
   /** A block passed the click threshold. False refuses the drag (the caller says why). */
@@ -36,7 +34,7 @@ interface Options {
  * event's card); past MIN_DRAG_PX it is a drag, and the click that follows is swallowed
  * (`wasDrag`). Escape puts the block back.
  */
-export function useCalendarDrag({ k, dayStart, yOf, onStart, onDrop }: Options) {
+export function useCalendarDrag({ k, yOf, onStart, onDrop }: Options) {
   const [moving, setMoving] = useState<Moving | null>(null);
   const press = useRef<{ id: number; y0: number; source: Source; started: boolean } | null>(null);
   const dragged = useRef(false);
@@ -51,12 +49,25 @@ export function useCalendarDrag({ k, dayStart, yOf, onStart, onDrop }: Options) 
       press.current = null;
       setMoving(null);
     };
+    // The block can leave the page mid-drag (a refresh dropped it), and then its own
+    // handlers never hear the release: a press still open by now ends without a change.
+    const onEnd = () => {
+      if (!press.current) return;
+      press.current = null;
+      setMoving((m) => (m?.phase === "drag" ? null : m));
+    };
     document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
+    document.addEventListener("pointerup", onEnd);
+    document.addEventListener("pointercancel", onEnd);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerup", onEnd);
+      document.removeEventListener("pointercancel", onEnd);
+    };
   }, [dragging]);
 
   function preview(e: React.PointerEvent, p: NonNullable<typeof press.current>): Moving {
-    return { ...p.source, to: movedSpan(p.source.from, yOf(e) - p.y0, k, dayStart), phase: "drag" };
+    return { ...p.source, to: movedSpan(p.source.from, yOf(e) - p.y0, k), phase: "drag" };
   }
 
   function cancel() {
@@ -87,6 +98,8 @@ export function useCalendarDrag({ k, dayStart, yOf, onStart, onDrop }: Options) 
       setMoving(preview(e, p));
     },
     onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
+      // The click of this release comes right after; only that one is swallowed.
+      setTimeout(() => (dragged.current = false), 0);
       const p = press.current;
       if (!p || p.id !== e.pointerId) return;
       press.current = null;

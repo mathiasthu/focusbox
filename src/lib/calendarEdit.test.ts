@@ -40,31 +40,37 @@ describe("pointerToMinutes", () => {
 });
 
 describe("movedSpan", () => {
-  const DAY = new Date(2026, 11, 16).getTime();
   const at = (h: number, m = 0, d = 16) => new Date(2026, 11, d, h, m).getTime();
   const hm = (s: { start: number; end: number }) => [s.start, s.end].map((t) => new Date(t).toTimeString().slice(0, 5));
   it("moves by the dragged distance, snaps the start and keeps the length", () => {
-    expect(hm(movedSpan({ start: at(9), end: at(10, 30) }, HOUR_PX * 2, 1, DAY))).toEqual(["11:00", "12:30"]);
-    expect(hm(movedSpan({ start: at(9), end: at(10, 30) }, HOUR_PX * 2 * 1.4, 1.4, DAY))).toEqual(["11:00", "12:30"]);
-    expect(hm(movedSpan({ start: at(14), end: at(14, 25) }, -HOUR_PX * 0.2, 1, DAY))).toEqual(["13:45", "14:10"]);
+    expect(hm(movedSpan({ start: at(9), end: at(10, 30) }, HOUR_PX * 2, 1))).toEqual(["11:00", "12:30"]);
+    expect(hm(movedSpan({ start: at(9), end: at(10, 30) }, HOUR_PX * 2 * 1.4, 1.4))).toEqual(["11:00", "12:30"]);
+    expect(hm(movedSpan({ start: at(14), end: at(14, 25) }, -HOUR_PX * 0.2, 1))).toEqual(["13:45", "14:10"]);
   });
   it("stays put for less than half a snap", () => {
-    expect(hm(movedSpan({ start: at(9), end: at(10) }, HOUR_PX * 0.1, 1, DAY))).toEqual(["09:00", "10:00"]);
+    expect(hm(movedSpan({ start: at(9), end: at(10) }, HOUR_PX * 0.1, 1))).toEqual(["09:00", "10:00"]);
+  });
+  it("never shifts an off-grid event by a wiggle", () => {
+    const s = { start: at(9, 10), end: at(9, 40) };
+    for (const dy of [0, 4, -5]) expect(movedSpan(s, dy, 1)).toEqual(s);
+  });
+  it("stays on the event's own day", () => {
+    expect(movedSpan({ start: at(20, 0, 15), end: at(21, 0, 15) }, HOUR_PX, 1)).toEqual({ start: at(21, 0, 15), end: at(22, 0, 15) });
   });
   it("puts an off-grid start on a quarter hour", () => {
-    expect(hm(movedSpan({ start: at(9, 10), end: at(9, 40) }, HOUR_PX, 1, DAY))).toEqual(["10:15", "10:45"]);
+    expect(hm(movedSpan({ start: at(9, 10), end: at(9, 40) }, HOUR_PX, 1))).toEqual(["10:15", "10:45"]);
   });
   it("stays inside 8 AM to 10 PM", () => {
-    expect(hm(movedSpan({ start: at(9), end: at(10) }, -5000, 1, DAY))).toEqual(["08:00", "09:00"]);
-    expect(hm(movedSpan({ start: at(9), end: at(10) }, 5000, 1, DAY))).toEqual(["21:00", "22:00"]);
+    expect(hm(movedSpan({ start: at(9), end: at(10) }, -5000, 1))).toEqual(["08:00", "09:00"]);
+    expect(hm(movedSpan({ start: at(9), end: at(10) }, 5000, 1))).toEqual(["21:00", "22:00"]);
   });
   it("works from the real times of an event that reaches past the grid", () => {
     // Dinner to 11 PM: drawn clipped at 10 PM. Down: no further out. Up: the real hour moves.
-    expect(hm(movedSpan({ start: at(20), end: at(23) }, 300, 1, DAY))).toEqual(["20:00", "23:00"]);
-    expect(hm(movedSpan({ start: at(20), end: at(23) }, -HOUR_PX, 1, DAY))).toEqual(["19:00", "22:00"]);
-    expect(hm(movedSpan({ start: at(7), end: at(9) }, HOUR_PX, 1, DAY))).toEqual(["08:00", "10:00"]);
+    expect(hm(movedSpan({ start: at(20), end: at(23) }, 300, 1))).toEqual(["20:00", "23:00"]);
+    expect(hm(movedSpan({ start: at(20), end: at(23) }, -HOUR_PX, 1))).toEqual(["19:00", "22:00"]);
+    expect(hm(movedSpan({ start: at(7), end: at(9) }, HOUR_PX, 1))).toEqual(["08:00", "10:00"]);
     // Overnight: the end stays on the next day.
-    expect(movedSpan({ start: at(21), end: at(6, 0, 17) }, -HOUR_PX, 1, DAY)).toEqual({ start: at(20), end: at(5, 0, 17) });
+    expect(movedSpan({ start: at(21), end: at(6, 0, 17) }, -HOUR_PX, 1)).toEqual({ start: at(20), end: at(5, 0, 17) });
   });
 });
 
