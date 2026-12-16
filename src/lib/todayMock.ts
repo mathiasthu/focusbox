@@ -233,7 +233,7 @@ export const mockBridge: TodayBridge = {
       stopReason: "end_turn",
       text: JSON.stringify({ title: "", body: "", taskId: "", minutes: 0, steps: [], ...o }),
     });
-    if (/notes/i.test(asked)) {
+    if (/notes|sneaky/i.test(asked)) {
       const lines = ["Balance funds", "Draft the newsletter", "Pay the invoice"];
       return reply({ kind: "notes", steps: lines.map((text) => ({ text, minutes: 0 })) });
     }

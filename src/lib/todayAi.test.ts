@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   askHistory,
+  asksForNotes,
   askUserPrompt,
   extractJson,
   parseAnswer,
@@ -187,6 +188,13 @@ describe("prompts", () => {
     expect(
       askUserPrompt("What now?", "14:05", [up], [{ start: "12:00", end: "18:00", title: "Work / Focus", kind: "work block" }]),
     ).toContain("12:00-18:00 Work / Focus [work block]");
+  });
+});
+
+describe("asksForNotes", () => {
+  it("only when the message itself says so", () => {
+    for (const q of ["Put that and the two other tasks in my notes", "add it to my Notes", "note: call Sam", "write that down"]) expect(asksForNotes(q)).toBe(true);
+    for (const q of ["What now?", "does that match with calander?", "Something else, not that", "what's notable today", ""]) expect(asksForNotes(q)).toBe(false);
   });
 });
 

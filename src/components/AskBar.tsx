@@ -6,6 +6,7 @@ import {
   QUICK_PROMPTS,
   askSystemPrompt,
   askUserPrompt,
+  asksForNotes,
   parseAnswer,
   quickQuestion,
   stillEligible,
@@ -30,7 +31,7 @@ interface Props {
 
 /** What happened to the lines Ask put in the notes. */
 interface NotesWrite {
-  state: "added" | "undone" | "changed" | "failed";
+  state: "offered" | "added" | "undone" | "changed" | "failed";
   undo: (() => boolean) | null;
 }
 
@@ -52,7 +53,7 @@ const MAX_TURNS = 30;
 // column under the timer, which turns into one slim row meanwhile. That is all CSS
 // (.app__focus:has(.ask--open)), so nothing that happens elsewhere can resize the chat.
 // AI only suggests. Two writes: "Add as subtasks", when tapped, and lines in the notes,
-// when the question asks for that (with an undo).
+// with an undo: straight away when the typed question asks for that, else when tapped.
 export default function AskBar({ today, model, onStart, onOpenSettings, onAddNotes }: Props) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -128,12 +129,24 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
     inputRef.current?.focus();
   }
 
+  function writeNotes(answer: AskAnswer): NotesWrite {
+    const undo = onAddNotes(answer.steps.map((s) => s.text));
+    return { state: undo ? "added" : "failed", undo };
+  }
+
+  function addNotes(turn: Turn) {
+    if (!turn.answer) return;
+    const notes = writeNotes(turn.answer);
+    setTurns((ts) => ts.map((t) => (t.id === turn.id ? { ...t, notes } : t)));
+  }
+
   function undoNotes(turn: Turn) {
     const state = turn.notes?.undo?.() ? "undone" : "changed";
     setTurns((ts) => ts.map((t) => (t.id === turn.id ? { ...t, notes: { state, undo: null } } : t)));
   }
 
-  async function ask(question: string, parent: Turn["parent"] = null) {
+  /** `typed`: the user's own words. Quick questions carry task titles, so they don't count. */
+  async function ask(question: string, parent: Turn["parent"] = null, typed = false) {
     const q = question.trim();
     if (!q || busy) return;
     openChat();
@@ -174,8 +187,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
       }
       let notes: NotesWrite | null = null;
       if (answer?.kind === "notes") {
-        const undo = onAddNotes(answer.steps.map((s) => s.text));
-        notes = { state: undo ? "added" : "failed", undo };
+        notes = typed && asksForNotes(q) ? writeNotes(answer) : { state: "offered", undo: null };
       }
       update({ busy: false, answer, notes, error: answer ? null : "Claude sent an empty answer. Try asking again." });
     } catch (e) {
@@ -229,6 +241,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
                     parent={t.parent}
                     onStart={onStart}
                     notes={t.notes}
+                    onAddNotes={() => addNotes(t)}
                     onUndoNotes={() => undoNotes(t)}
                     onSomethingElse={() => void ask(`Something else, not "${t.answer?.title}".`)}
                   />
@@ -262,7 +275,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
         className="ask__bar"
         onSubmit={(e) => {
           e.preventDefault();
-          if (hasKey) void ask(draft);
+          if (hasKey) void ask(draft, null, true);
           else openChat();
         }}
       >
@@ -291,6 +304,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
 }
 
 const NOTES_LABEL: Record<NotesWrite["state"], string> = {
+  offered: "For your notes",
   added: "Added to your notes",
   undone: "Removed from your notes",
   changed: "Still in your notes",
@@ -303,6 +317,7 @@ function AnswerCard({
   parent,
   notes,
   onStart,
+  onAddNotes,
   onUndoNotes,
   onSomethingElse,
 }: {
@@ -311,6 +326,7 @@ function AnswerCard({
   parent: Turn["parent"];
   notes: NotesWrite | null;
   onStart: (minutes: number | null, taskId: string) => void;
+  onAddNotes: () => void;
   onUndoNotes: () => void;
   onSomethingElse: () => void;
 }) {
@@ -365,6 +381,13 @@ function AnswerCard({
         </ul>
         {notes?.state === "changed" && (
           <p className="ask__card-body">You changed that list since, so it was left alone. Remove it in the notes.</p>
+        )}
+        {notes?.state === "offered" && (
+          <div className="upnext__actions">
+            <button type="button" className="upnext__btn upnext__btn--dark" onClick={onAddNotes}>
+              Add to notes
+            </button>
+          </div>
         )}
         {notes?.state === "added" && (
           <div className="upnext__actions">

@@ -298,6 +298,14 @@ export function askSystemPrompt(): string {
   ].join("\n");
 }
 
+/**
+ * Does the user's own message ask for something in the notes? The model's word isn't enough to
+ * write there: task titles and event names reach it too, and could talk it into it.
+ */
+export function asksForNotes(typed: string): boolean {
+  return /\b(notes?|notepad|notat(er|et|ene)?|write (it|that|this|them|those|these) down|jot)\b/i.test(typed);
+}
+
 const HISTORY_TURNS = 8;
 
 /** The chat so far as prompt lines, so a follow-up ("does that fit?") has something to refer to. */
