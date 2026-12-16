@@ -228,6 +228,25 @@ export const mockBridge: TodayBridge = {
         }),
       };
     }
+    const asked = /Question: (.*)/.exec(user)?.[1] ?? "";
+    const reply = (o: object) => ({
+      stopReason: "end_turn",
+      text: JSON.stringify({ title: "", body: "", taskId: "", minutes: 0, steps: [], ...o }),
+    });
+    if (/notes/i.test(asked)) {
+      const lines = ["Balance funds", "Draft the newsletter", "Pay the invoice"];
+      return reply({ kind: "notes", steps: lines.map((text) => ({ text, minutes: 0 })) });
+    }
+    if (/match/i.test(asked)) {
+      // First only a heading, like Haiku once did; the second try has the answer.
+      if (!user.includes("no answer in it")) return reply({ kind: "text", title: "Does this match your calendar?" });
+      const memory = user.includes("The chat so far");
+      return reply({ kind: "text", title: "Yes, it fits", body: memory ? "The plan above ends before your next event." : "(no chat history came along)" });
+    }
+    if (/plan/i.test(asked)) {
+      const steps = ["20:00 Balance funds", "20:30 Draft the newsletter", "21:30 Pay the invoice"];
+      return reply({ kind: "plan", title: "Today's plan", steps: steps.map((text) => ({ text, minutes: 30 })) });
+    }
     return {
       stopReason: "end_turn",
       text: JSON.stringify({

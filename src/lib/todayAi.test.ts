@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  askHistory,
   askUserPrompt,
   extractJson,
   parseAnswer,
@@ -189,6 +190,28 @@ describe("prompts", () => {
   });
 });
 
+describe("askHistory", () => {
+  const plan = { kind: "plan" as const, title: "Today's plan", body: "", taskId: "", minutes: 0, steps: [{ text: "20:00 Balance | funds", minutes: 30 }, { text: "Gym", minutes: 0 }] };
+
+  it("writes earlier questions and answers out, so a follow-up has something to point at", () => {
+    expect(askHistory([{ question: "Plan\ntonight", answer: plan }, { question: "And?", answer: null }])).toEqual([
+      "User: Plan tonight",
+      "You [plan]: Today's plan 1) 20:00 Balance funds (30 min) 2) Gym",
+      "User: And?",
+      "You: (no answer)",
+    ]);
+  });
+
+  it("goes into the prompt before the question, newest 8 only, and not at all for a first question", () => {
+    const past = Array.from({ length: 10 }, (_, i) => ({ question: `q${i}`, answer: null }));
+    const p = askUserPrompt("does that match?", "14:05", [], [], past);
+    expect(p).not.toContain("User: q1\n");
+    expect(p.indexOf("User: q2")).toBeGreaterThan(0);
+    expect(p.indexOf("User: q9")).toBeLessThan(p.indexOf("Question: does that match?"));
+    expect(askUserPrompt("What now?", "14:05", [], [])).not.toContain("The chat so far");
+  });
+});
+
 describe("parseAnswer", () => {
   const known = new Set(["a", "c"]);
 
@@ -223,6 +246,21 @@ describe("parseAnswer", () => {
 
   it("bad JSON becomes a plain text answer", () => {
     expect(parseAnswer("Take a 5 minute walk first.", known)).toMatchObject({ kind: "text", body: "Take a 5 minute walk first." });
+  });
+
+  it("only a heading becomes the answer, marked as worth asking again", () => {
+    const a = parseAnswer('{"kind":"text","title":"Does this match your calendar?","body":"","taskId":"","minutes":0,"steps":[]}', known)!;
+    expect(a).toMatchObject({ kind: "text", title: "", body: "Does this match your calendar?", thin: true });
+    expect(parseAnswer('{"kind":"plan","title":"Today\'s plan","body":"","steps":[]}', known)!.thin).toBe(true);
+    expect(parseAnswer('{"kind":"text","title":"Yes","body":"It fits.","steps":[]}', known)!.thin).toBeUndefined();
+  });
+
+  it("reads lines for the notes, more of them than plan steps", () => {
+    const steps = Array.from({ length: 25 }, (_, i) => ({ text: `Line ${i}`, minutes: 0 }));
+    expect(parseAnswer(JSON.stringify({ kind: "notes", title: "", body: "", steps }), known)).toMatchObject({ kind: "notes" });
+    expect(parseAnswer(JSON.stringify({ kind: "notes", title: "", body: "", steps }), known)!.steps).toHaveLength(20);
+    expect(parseAnswer(JSON.stringify({ kind: "plan", title: "", body: "", steps }), known)!.steps).toHaveLength(8);
+    expect(parseAnswer('{"kind":"notes","title":"","body":"Nothing to add.","steps":[]}', known)!.kind).toBe("text");
   });
 
   it("steps without steps become text; empty is null", () => {
