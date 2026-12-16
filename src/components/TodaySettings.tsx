@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
-import type { TodayModel } from "../lib/todaySettings";
+import type { NotesMode, TodayModel } from "../lib/todaySettings";
 import CalendarTargetSetting from "./CalendarTargetSetting";
 
 interface Props {
@@ -11,6 +11,10 @@ interface Props {
   /** Topic labels over the Tasks tab (Claude Haiku). */
   topicsOn: boolean;
   onTopicsChange: (on: boolean) => void;
+  notesMode: NotesMode;
+  onNotesModeChange: (m: NotesMode) => void;
+  askOn: boolean;
+  onAskChange: (on: boolean) => void;
   /** A key or connection changed: the Today view should fetch again. */
   onConnectionsChanged: (kind: "todoist" | "claude" | "google") => void;
 }
@@ -237,7 +241,18 @@ function CalendarTarget() {
 
 // Settings → "Today": the switch and the model. It is Off by default (like the habit
 // tracker); with it Off nothing below the switch renders.
-export default function TodaySettings({ enabled, onEnabledChange, model, onModelChange, topicsOn, onTopicsChange }: Props) {
+export default function TodaySettings({
+  enabled,
+  onEnabledChange,
+  model,
+  onModelChange,
+  topicsOn,
+  onTopicsChange,
+  notesMode,
+  onNotesModeChange,
+  askOn,
+  onAskChange,
+}: Props) {
   return (
     <>
       <div className="setting setting--col">
@@ -254,11 +269,45 @@ export default function TodaySettings({ enabled, onEnabledChange, model, onModel
           />
         </div>
         <span className="setting__hint">
-          Up next from Todoist above the timer, today's calendar on the left, and Ask Focusbox.
+          Three suggested tasks from Todoist under the timer, today's calendar on the left, and Ask Focusbox.
         </span>
       </div>
       {enabled && (
         <>
+          <div className="setting setting--col">
+            <div className="setting__row">
+              <span className="setting__label">"Looks right" adds to notes</span>
+              <Segmented
+                label="What Looks right adds to the notes"
+                value={notesMode}
+                options={[
+                  { value: "steps", label: "Tasks + steps" },
+                  { value: "tasks", label: "Tasks" },
+                  { value: "off", label: "Nothing" },
+                ]}
+                onChange={onNotesModeChange}
+              />
+            </div>
+            <span className="setting__hint">
+              Steps are written by Claude and also become subtasks in Todoist. With the other two, nothing is added
+              to Todoist.
+            </span>
+          </div>
+          <div className="setting setting--col">
+            <div className="setting__row">
+              <span className="setting__label">Ask Focusbox</span>
+              <Segmented
+                label="Ask Focusbox"
+                value={askOn ? "on" : "off"}
+                options={[
+                  { value: "on", label: "On" },
+                  { value: "off", label: "Off" },
+                ]}
+                onChange={(v) => onAskChange(v === "on")}
+              />
+            </div>
+            <span className="setting__hint">The chat bar under the timer. Off hides it completely.</span>
+          </div>
           <div className="setting">
             <span className="setting__label">Claude model</span>
             <Segmented
@@ -272,7 +321,7 @@ export default function TodaySettings({ enabled, onEnabledChange, model, onModel
             />
           </div>
           <p className="setting__hint today-settings__order">
-            Ranking order: deadline or money at risk, someone waiting, priority, makes money, longest overdue.
+            How tasks are suggested: deadline or money at risk, someone waiting, priority, makes money, longest overdue.
           </p>
           <div className="setting setting--col">
             <div className="setting__row">
@@ -370,7 +419,7 @@ export function ConnectionsSettings({
           await b.claudeClearKey();
           changed("claude");
         }}
-        hint="Stored in the macOS Keychain, never synced. Without a key, Up next uses a plain sort."
+        hint="Stored in the macOS Keychain, never synced. Without a key, Today's 3 uses a plain sort."
       />
       <GoogleRow status={status} onChanged={changed} />
     </div>

@@ -53,6 +53,8 @@ export interface Placed {
   tint: number;
   /** "9:00–10:30" */
   time: string;
+  /** Other people on it: moving or deleting emails them. */
+  guests?: number;
 }
 
 export const TINTS = 4;
@@ -149,6 +151,7 @@ export function layoutEvents(events: CalEvent[], now: number): Placed[] {
       placed.push({
         id: item.e.id,
         calendarId: item.e.calendarId,
+        ...(item.e.guests ? { guests: item.e.guests } : {}),
         title: item.e.title,
         top,
         height: Math.max(MIN_BLOCK_PX, minToPx(item.b - item.a)),

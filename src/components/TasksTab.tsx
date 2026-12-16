@@ -1,3 +1,4 @@
+import { playLeave } from "../lib/leave";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, getBridge, newRequestId, type TodayBridge } from "../lib/todayBridge";
 import {
@@ -178,10 +179,11 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
     [],
   );
 
-  const complete = (t: ListTask) => {
+  const complete = (t: ListTask, row: HTMLElement | null) => {
     const rid = newRequestId();
     run(t.id, async (b) => {
       await b.closeTask(t.id, rid);
+      await playLeave(row);
       setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== t.id) });
     });
   };
@@ -278,7 +280,7 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
             projects={data.projects}
             showProject={showProject}
             state={rows[t.id]}
-            onComplete={() => complete(t)}
+            onComplete={(row) => complete(t, row)}
             onOpen={() => setEditing(t.id)}
           />
         )}
@@ -369,14 +371,13 @@ function TaskRow({
   projects: ProjectRef[];
   showProject: boolean;
   state: RowState | undefined;
-  onComplete: () => void;
+  onComplete: (row: HTMLElement | null) => void;
   onOpen: () => void;
 }) {
   const pending = state?.kind === "pending";
   const p = uiPriority(task.priority);
-  // The priority shows as the colour of the check circle, the way Todoist does it, so it
-  // is left out of the small text under the title.
-  const meta = rowMeta(task, group, projects, showProject).filter((m) => m !== `P${p}`);
+  // The priority is in the circle's colour and in words: not everyone can tell red from orange.
+  const meta = rowMeta(task, group, projects, showProject);
   return (
     // A click anywhere on the row opens the task, not just on its title; the check circle and
     // the Retry link keep their own clicks. (The title stays a button for the keyboard.)
@@ -394,7 +395,7 @@ function TaskRow({
         disabled={pending}
         aria-label={p === 4 ? `Complete ${task.content}` : `Complete ${task.content}, priority ${p}`}
         title={p === 4 ? undefined : `Priority ${p}`}
-        onChange={onComplete}
+        onChange={(e) => onComplete(e.currentTarget.closest<HTMLElement>(".tasks-row"))}
       />
       <div className="tasks-row__main">
         <button type="button" className="tasks-row__title" disabled={pending}>

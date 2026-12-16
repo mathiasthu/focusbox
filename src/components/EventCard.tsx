@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getBridge, errorText } from "../lib/todayBridge";
-import { deleteConfirmText, eventActions, htmlToText, isHttpUrl } from "../lib/calendarEdit";
+import { deleteConfirmText, eventActions, guestsLabel, htmlToText, isHttpUrl } from "../lib/calendarEdit";
 import { timeRange, type CalEvent } from "../lib/todayCalendar";
 
 export const RECONNECT_TEXT = "To add, move or delete events, reconnect Google";
@@ -117,6 +117,9 @@ export default function EventCard({ event, anchor, accountCanEdit, onClose, onDe
     >
       <h3 className="cal-card__title">{event.title}</h3>
       {when && <p className="cal-card__when">{when}</p>}
+      {guestsLabel(event.guests) && (
+        <p className="cal-card__meta">{guestsLabel(event.guests)}. They get an email if you move or delete this.</p>
+      )}
       {event.calendarName && <p className="cal-card__meta">{event.calendarName}</p>}
       {event.location && <p className="cal-card__meta cal-card__location">{event.location}</p>}
       {notes && <p className="cal-card__notes">{notes}</p>}

@@ -6,6 +6,7 @@ import {
   dragRange,
   eventKey,
   eventTitle,
+  guestsLabel,
   getCalendarTarget,
   minutesToMs,
   minutesToPx,
@@ -433,11 +434,19 @@ export default function CalendarEditLayer({
               data-cal-event=""
               aria-haspopup="dialog"
               aria-expanded={open?.key === eventKey(p)}
-              title={`${p.title} · ${p.time}`}
+              title={[p.title, p.time, guestsLabel(p.guests)].filter(Boolean).join(" · ")}
               onClick={(e) => toggleCard(p, e.currentTarget)}
               {...bind(sourceOf(p))}
             >
-              <span className="today-cal__event-title">{p.title}</span>
+              <span className="today-cal__event-title">
+                {guestsLabel(p.guests) && (
+                  <svg className="today-cal__guests" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" role="img" aria-label={guestsLabel(p.guests)}>
+                    <circle cx="9" cy="8" r="3.5" />
+                    <path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.6c1.9.9 3 2.8 3 5.4" />
+                  </svg>
+                )}
+                {p.title}
+              </span>
               {p.height * k >= 40 && <span className="today-cal__event-time">{p.time}</span>}
             </button>
           </li>

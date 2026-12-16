@@ -39,6 +39,7 @@ function Btn({
   active,
   onClick,
   label,
+  text,
   children,
   disabled,
   draggable,
@@ -48,6 +49,8 @@ function Btn({
   active?: boolean;
   onClick: () => void;
   label: string;
+  /** Shown beside the icon (in the dropdowns). */
+  text?: string;
   children: ReactNode;
   disabled?: boolean;
   draggable?: boolean;
@@ -57,7 +60,7 @@ function Btn({
   return (
     <button
       type="button"
-      className={`tool${active ? " tool--active" : ""}`}
+      className={`tool${active ? " tool--active" : ""}${text ? " tool--text" : ""}`}
       aria-label={label}
       aria-pressed={active}
       title={label}
@@ -74,6 +77,7 @@ function Btn({
       onClick={onClick}
     >
       {children}
+      {text && <span className="tool__label">{text}</span>}
     </button>
   );
 }
@@ -371,6 +375,7 @@ function Toolbar({
               <Btn
                 key={item.id}
                 label={`${item.label} (drag out to pin)`}
+                text={item.label}
                 active={item.isActive(active)}
                 draggable
                 onDragStart={(e) => {

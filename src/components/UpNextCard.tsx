@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { TodayState } from "../hooks/useToday";
 import type { RankedTask } from "../lib/todayRank";
 import { uiPriority } from "../lib/todoistTasks";
+import { notesModeHint, type NotesMode } from "../lib/todaySettings";
+import { playLeave, TICK_HOLD_MS } from "../lib/leave";
 
 interface Props {
   today: TodayState;
@@ -9,26 +11,54 @@ interface Props {
   timerRunning: boolean;
   /** Lines left in the user's own list in the notes: above 0 the suggestions fold into one line. */
   notesLeft: number;
+  /** What "Looks right" also writes, so the card can say so. */
+  notesMode: NotesMode;
   onStart: (minutes: number | null, taskId: string) => void;
   onOpenSettings: () => void;
 }
 
 /** The Tasks tab's round check, in the task's priority colour. A tick is the same as Done: the
- *  row goes, and Todoist hears about it once the undo time is over. */
+ *  check shows for a moment, the row folds away, and Todoist hears about it once the undo time
+ *  is over. */
 function Tick({ task, onTick }: { task: RankedTask; onTick: (t: RankedTask) => void }) {
+  const [ticked, setTicked] = useState(false);
+  // Set while the row is on its way out. If the card goes first (the timer started, the view
+  // closed), the tick still counts.
+  const waiting = useRef<(() => void) | null>(null);
+  useEffect(() => () => waiting.current?.(), []);
+  const start = (row: HTMLElement | null) => {
+    if (waiting.current) return;
+    const finish = () => {
+      if (!waiting.current) return;
+      waiting.current = null;
+      onTick(task);
+    };
+    waiting.current = finish;
+    setTicked(true);
+    setTimeout(() => void playLeave(waiting.current ? row : null).then(finish), TICK_HOLD_MS);
+  };
   return (
     <input
       type="checkbox"
       className={`tasks-row__check tasks-row__check--p${uiPriority(task.task.priority)}`}
-      checked={false}
-      aria-label={`Complete ${task.title}`}
+      checked={ticked}
+      aria-label={`Complete ${task.title}, ${PRIO_WORDS[uiPriority(task.task.priority)]}`}
       title="Mark as done"
-      onChange={() => onTick(task)}
+      onChange={(e) => start(e.currentTarget.closest("li"))}
     />
   );
 }
 
-/** A ranking reason without what the row already shows: the priority (the ring's colour) and
+const PRIO_WORDS: Record<number, string> = { 1: "priority 1", 2: "priority 2", 3: "priority 3", 4: "no priority" };
+
+/** The line under a title: priority in words (colour alone doesn't reach everyone), then why
+ *  the task is here, or its project and time when there is no reason. */
+function rowLine(t: RankedTask): string {
+  const p = uiPriority(t.task.priority);
+  return [p < 4 ? `P${p}` : "", cleanReason(t.reason) || rowMeta(t)].filter(Boolean).join(" · ");
+}
+
+/** A ranking reason without what the row already shows: the priority (rowLine puts it first) and
  *  "Due today" (every task on this card is due today or overdue). */
 export function cleanReason(reason: string): string {
   return reason
@@ -47,7 +77,7 @@ function rowMeta(t: RankedTask): string {
 // Done / Not today. Start runs the timer on it. Done closes it in Todoist after a 5 s undo
 // window. Not today only moves it down here and never changes Todoist. Rows swap or reorder the
 // pick (local only). A failed load shows a Retry button and also retries by itself (useToday).
-export default function UpNextCard({ today, timerRunning, notesLeft, onStart, onOpenSettings }: Props) {
+export default function UpNextCard({ today, timerRunning, notesLeft, notesMode, onStart, onOpenSettings }: Props) {
   const [open, setOpen] = useState(false);
   // "Show suggestions" while the notes hold today's plan.
   const [shown, setShown] = useState(false);
@@ -140,6 +170,7 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
 
   const rest = three.rest;
   const tick = (t: RankedTask) => {
+    if (three.state === "active" && three.three.length === 1 && three.three[0].task.id === t.task.id) focusPickMore.current = true;
     setSwapOpen(null); // the rows move up, so an open swap list would sit under another task
     today.done(t);
   };
@@ -148,7 +179,10 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
     return (
       <section className="upnext" aria-label="Up next">
         <div className="upnext__top">
-          <span className="upnext__label">Today's 3 done</span>
+          <span className="upnext__label upnext__all-done">
+            <span className="upnext__all-done-mark" aria-hidden="true" />
+            Today's 3 done
+          </span>
         </div>
         {rest.length > 0 ? (
           <>
@@ -191,7 +225,7 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
 
   if (three.state === "proposal" && notesLeft > 0 && !shown) {
     return (
-      <section className="upnext upnext--folded" aria-label="Up next">
+      <section key="folded" className="upnext upnext--folded" aria-label="Up next">
         <span className="upnext__hint">Today's plan is in your notes · {notesLeft} left</span>
         <button type="button" className="upnext__quiet" onClick={() => setShown(true)}>
           Show suggestions
@@ -210,7 +244,7 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
               Hide
             </button>
           ) : (
-            <span className="upnext__count">Suggested</span>
+            <span className="upnext__count">Suggested from Todoist</span>
           )}
         </div>
         <ol className="upnext__items">
@@ -219,7 +253,7 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
               <Tick task={t} onTick={tick} />
               <div className="upnext__item-main">
                 <span className="upnext__item-title">{t.title}</span>
-                {cleanReason(t.reason) && <span className="upnext__item-meta">{cleanReason(t.reason)}</span>}
+                {rowLine(t) && <span className="upnext__item-meta">{rowLine(t)}</span>}
                 {swapOpen === i && (
                   <div id={`upnext-swap-${i}`} className="upnext__swap">
                     <RestList
@@ -238,7 +272,8 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
               {rest.length > 0 && (
                 <button
                   type="button"
-                  className="upnext__quiet upnext__swap-btn"
+                  className="upnext__btn upnext__btn--small upnext__swap-btn"
+                  title="Pick another task for this spot"
                   ref={(el) => {
                     swapRefs.current[i] = el;
                   }}
@@ -267,6 +302,9 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
             Looks right
           </button>
         </div>
+        {notesModeHint(notesMode, today.status?.claude === true) && (
+          <p className="upnext__hint upnext__writes">{notesModeHint(notesMode, today.status?.claude === true)}</p>
+        )}
         {note}
       </section>
     );
@@ -287,13 +325,14 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
         <span className="upnext__count">{active ? "On the timer" : `${three.total} left`}</span>
       </div>
       <ol className="upnext__items">
-        <li className="upnext__item upnext__item--current">
+        <li key={item.task.id} className="upnext__item upnext__item--current">
           <Tick task={item} onTick={tick} />
           <div className="upnext__item-main">
             <h2 className="upnext__item-title upnext__item-title--current" ref={titleRef} tabIndex={-1}>
               {item.title}
             </h2>
-            <span className="upnext__item-meta">{item.firstStep ? `First step: ${item.firstStep}` : cleanReason(item.reason)}</span>
+            <span className="upnext__item-meta">{rowLine(item)}</span>
+            {item.firstStep && <span className="upnext__item-meta">First step: {item.firstStep}</span>}
             <div className="upnext__item-actions">
               {!active && (
                 <button
@@ -304,23 +343,23 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
                     onStart(item.task.minutes, item.task.id);
                   }}
                 >
-                  Start task
+                  Start this task
                 </button>
               )}
               <button
                 type="button"
-                className="upnext__quiet"
-                onClick={() => {
-                  focusPickMore.current = others.length === 0;
-                  today.done(item);
-                }}
+                className="upnext__btn upnext__btn--small"
+                title="Marks it done in Todoist"
+                // The same as ticking its circle, so it gets the same check and fold.
+                onClick={(e) => e.currentTarget.closest("li")?.querySelector<HTMLInputElement>("input")?.click()}
                 disabled={!!today.pendingDone}
               >
                 Done
               </button>
               <button
                 type="button"
-                className="upnext__quiet"
+                className="upnext__btn upnext__btn--small"
+                title="Leaves it out of today's suggestions. Nothing changes in Todoist."
                 onClick={() => {
                   focusPickMore.current = others.length === 0;
                   today.notToday(item);
@@ -342,7 +381,7 @@ export default function UpNextCard({ today, timerRunning, notesLeft, onStart, on
             >
               <span className="upnext__item-main">
                 <span className="upnext__item-title">{t.title}</span>
-                {rowMeta(t) && <span className="upnext__item-meta">{rowMeta(t)}</span>}
+                {rowLine(t) && <span className="upnext__item-meta">{rowLine(t)}</span>}
               </span>
             </button>
           </li>
@@ -393,7 +432,7 @@ function RestList({
           >
             <span className="upnext__item-main">
               <span className="upnext__item-title">{r.title}</span>
-              {cleanReason(r.reason) && <span className="upnext__item-meta">{cleanReason(r.reason)}</span>}
+              {rowLine(r) && <span className="upnext__item-meta">{rowLine(r)}</span>}
             </span>
           </button>
         </li>

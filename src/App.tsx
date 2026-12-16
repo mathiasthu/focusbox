@@ -35,11 +35,16 @@ import {
   getLeftTab,
   getTodayEnabled,
   getTodayModel,
+  getNotesMode,
+  getAskOn,
+  storeNotesMode,
+  storeAskOn,
   storeLeftTab,
   storeTodayEnabled,
   storeTodayModel,
   todayAvailable,
   type LeftTab,
+  type NotesMode,
   type TodayModel,
 } from "./lib/todaySettings";
 import MobileNotesChecklist from "./components/MobileNotesChecklist";
@@ -183,6 +188,8 @@ export default function App() {
   // synced. Secrets stay in the Keychain behind today.rs; see lib/todaySettings.ts.
   const [todayEnabled, setTodayEnabled] = useState<boolean>(getTodayEnabled);
   const [todayModel, setTodayModel] = useState<TodayModel>(getTodayModel);
+  const [notesMode, setNotesMode] = useState<NotesMode>(getNotesMode);
+  const [askOn, setAskOn] = useState<boolean>(getAskOn);
   // Topic labels in the Tasks tab (Haiku). Device-local and off by default, like the model choice.
   const [taskTopics, setTaskTopics] = useState<boolean>(getTaskTopicsOn);
   const changeTaskTopics = (on: boolean) => {
@@ -397,6 +404,10 @@ export default function App() {
   useEffect(() => {
     storeTodayModel(todayModel);
   }, [todayModel]);
+  useEffect(() => {
+    storeNotesMode(notesMode);
+    storeAskOn(askOn);
+  }, [notesMode, askOn]);
   useEffect(() => {
     storeLeftTab(leftTab);
   }, [leftTab]);
@@ -768,6 +779,7 @@ export default function App() {
   // jump to a task's line when its timer starts.
   const notesThree = useNotesThree({
     enabled: todayOn,
+    mode: notesMode,
     editorRef,
     status: todayView.status,
     tasks: todayView.tasks,
@@ -1102,7 +1114,12 @@ export default function App() {
           </svg>
         </button>
         {todayOn && (
-          <button type="button" className="habits-pill today-pill" aria-expanded={leftDrawer.open} onClick={leftDrawer.toggle}>
+          <button type="button" className="habits-pill today-pill" aria-expanded={leftDrawer.open}
+            onClick={() => {
+              if (!leftDrawer.open) setLeftTab("today"); // it says Today, so that's what opens
+              leftDrawer.toggle();
+            }}
+          >
             Today
           </button>
         )}
@@ -1121,6 +1138,7 @@ export default function App() {
           onFinish={handleTimerFinish}
           controlRef={timerRef}
           startLabel={todayOn ? "Start timer" : "Start"}
+          startTitle={todayOn ? "Starts the timer without picking a task" : undefined}
         />
         {startPromptVisible && (
           <StartTimerPrompt
@@ -1163,11 +1181,12 @@ export default function App() {
             today={todayView}
             timerRunning={guardTimer === "running"}
             notesLeft={notesPlan.left}
+            notesMode={notesMode}
             onStart={startTodayTask}
             onOpenSettings={() => openSettings("connections")}
           />
         )}
-        {todayOn && (
+        {todayOn && askOn && (
           <AskBar
             today={todayView}
             model={todayModel}
@@ -1250,6 +1269,10 @@ export default function App() {
                   onModelChange: setTodayModel,
                   topicsOn: taskTopics,
                   onTopicsChange: changeTaskTopics,
+                  notesMode,
+                  onNotesModeChange: setNotesMode,
+                  askOn,
+                  onAskChange: setAskOn,
                   onConnectionsChanged: (kind) => {
                     if (!todayOn) return;
                     // A Google change only needs the calendar; a Todoist or Claude key

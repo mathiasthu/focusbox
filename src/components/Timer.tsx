@@ -68,9 +68,11 @@ interface Props {
   // Text on the Start button. With the Today view on it reads "Start timer", so it can't
   // be mistaken for the Up next card's "Start task".
   startLabel?: string;
+  /** Tooltip on that button. */
+  startTitle?: string;
 }
 
-export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, controlRef, startLabel = "Start" }: Props) {
+export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, controlRef, startLabel = "Start", startTitle }: Props) {
   const [durationSec, setDurationSec] = useState(30 * 60);
   // Remaining time in milliseconds — drives both the readout and the ring.
   const [remainingMs, setRemainingMs] = useState(30 * 60 * 1000);
@@ -319,7 +321,7 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
           </button>
         )}
         {!running && !finished && (
-          <button className="btn btn--primary" onClick={start} disabled={remainingMs <= 0}>
+          <button className="btn btn--primary" onClick={start} disabled={remainingMs <= 0} title={startTitle}>
             {status === "paused" ? "Resume" : startLabel}
           </button>
         )}

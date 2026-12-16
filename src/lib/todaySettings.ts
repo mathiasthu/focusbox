@@ -22,6 +22,8 @@ export const MODEL_IDS: Record<TodayModel, string> = {
 const K_ENABLED = "focusbox-today-enabled";
 const K_MODEL = "focusbox-today-model";
 const K_TAB = "focusbox-today-tab";
+const K_NOTES = "focusbox-today-notes";
+const K_ASK = "focusbox-today-ask";
 
 function read(key: string): string | null {
   try {
@@ -55,6 +57,34 @@ export function getTodayModel(): TodayModel {
 }
 export function storeTodayModel(m: TodayModel): void {
   write(K_MODEL, m);
+}
+
+/** What "Looks right" writes: the three in the notes plus steps (also Todoist subtasks), only
+ *  the three, or nothing. */
+export type NotesMode = "steps" | "tasks" | "off";
+
+export function getNotesMode(): NotesMode {
+  const v = read(K_NOTES);
+  return v === "tasks" || v === "off" ? v : "steps";
+}
+export function storeNotesMode(m: NotesMode): void {
+  write(K_NOTES, m);
+}
+
+/** What the card says about it, next to "Looks right". Steps need the Claude key. */
+export function notesModeHint(mode: NotesMode, claude: boolean): string {
+  if (mode === "off") return "";
+  return mode === "steps" && claude
+    ? "Also goes in your notes, with small steps as Todoist subtasks."
+    : "Also goes in your notes.";
+}
+
+/** The Ask bar, on by default with the Today view. */
+export function getAskOn(): boolean {
+  return read(K_ASK) !== "0";
+}
+export function storeAskOn(on: boolean): void {
+  write(K_ASK, on ? "1" : "0");
 }
 
 export function getLeftTab(): LeftTab {

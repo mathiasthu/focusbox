@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { Editor } from "@tiptap/react";
 import { getBridge, newRequestId, type TodayStatus } from "../lib/todayBridge";
-import { MODEL_IDS } from "../lib/todaySettings";
+import { MODEL_IDS, type NotesMode } from "../lib/todaySettings";
 import type { RankedTask, TodayTask } from "../lib/todayRank";
 import type { NotesDoc } from "../lib/store";
 import {
@@ -67,6 +67,8 @@ function makeQueue(): StepSyncQueue {
 
 interface Args {
   enabled: boolean;
+  /** Settings > Today > "Looks right" adds to notes. */
+  mode: NotesMode;
   editorRef: RefObject<Editor | null>;
   status: TodayStatus | null;
   /** The current Todoist tasks, to see which already have subtasks. */
@@ -91,9 +93,11 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export function useNotesThree({ enabled, editorRef, status, tasks, three }: Args) {
+export function useNotesThree({ enabled, mode, editorRef, status, tasks, three }: Args) {
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const statusRef = useRef(status);
   statusRef.current = status;
   const tasksRef = useRef(tasks);
@@ -195,7 +199,7 @@ export function useNotesThree({ enabled, editorRef, status, tasks, three }: Args
     const picked: ThreeTask[] = rows.map((r) => ({ id: r.task.id, title: r.title, steps: [] }));
     const todo = missingTasks(editor.getJSON(), heading, picked);
     if (!todo.length) return;
-    await stepsFor(todo, new Map(rows.map((r) => [r.task.id, r.task])));
+    if (modeRef.current === "steps") await stepsFor(todo, new Map(rows.map((r) => [r.task.id, r.task])));
     // Read the notes again: something (typing, sync from another device) may have changed
     // while Claude answered. Tasks that are now there are left alone.
     const ed = editorRef.current;
@@ -208,7 +212,7 @@ export function useNotesThree({ enabled, editorRef, status, tasks, three }: Args
 
   /** The three were just confirmed: put them in the notes. Safe to call twice. */
   const run = useCallback((rows: RankedTask[]) => {
-    if (!enabledRef.current || !rows.length) return;
+    if (!enabledRef.current || modeRef.current === "off" || !rows.length) return;
     chain.current = chain.current.then(() => doRun(rows)).catch((e) => console.error("Focusbox: Today's 3 in Notes failed", e));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

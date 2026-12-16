@@ -210,6 +210,11 @@ export function isRepeatingInstance(id: string): boolean {
   return /_\d{8}(T\d{6}Z?)?$/.test(id);
 }
 
+/** "2 guests", or "" for an event of the user's own. */
+export function guestsLabel(guests: number | undefined): string {
+  return guests && guests > 0 ? `${guests} ${guests === 1 ? "guest" : "guests"}` : "";
+}
+
 /** What the delete confirmation says. Deleting sends guests a cancellation email. */
 export function deleteConfirmText(id: string, guests: number | undefined): string {
   const base = isRepeatingInstance(id) ? "Delete this one only? The other days stay." : "Delete this event?";
