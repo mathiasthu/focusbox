@@ -390,7 +390,7 @@ body.col-resizing * {
   gap: 6px;
   padding: 7px 14px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
@@ -418,7 +418,7 @@ body.col-resizing * {
   width: 34px;
   height: 34px;
   border: none;
-  border-radius: 9px;
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--ink-faint);
   cursor: pointer;
@@ -462,7 +462,7 @@ body.col-resizing * {
   overscroll-behavior: contain;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow);
   padding: 22px 24px 18px;
   animation: pop-in 0.2s ease both;
@@ -559,7 +559,7 @@ body.col-resizing * {
   font-weight: 600;
   text-align: left;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.15s, color 0.15s;
@@ -651,7 +651,7 @@ body.col-resizing * {
   }
   .settings__tab {
     padding: 7px 14px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
   }
 }
 
@@ -729,7 +729,7 @@ body.col-resizing * {
 .segmented {
   display: inline-flex;
   padding: 3px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--bg-2);
   border: 1px solid var(--line);
 }
@@ -741,7 +741,7 @@ body.col-resizing * {
   font-weight: 600;
   color: var(--ink-soft);
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition: color 0.15s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s, transform 0.15s;
 }
@@ -780,7 +780,7 @@ body.col-resizing * {
   height: 24px;
   padding: 0;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--swatch);
   cursor: pointer;
   /* faint inset edge so pale swatches still read against the paper */
@@ -807,7 +807,7 @@ body.col-resizing * {
   font-size: var(--text-sm);
   font-weight: 600;
   padding: 6px 13px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   background: var(--paper);
   color: var(--ink-soft);
@@ -848,7 +848,7 @@ body.col-resizing * {
   color: var(--ink);
   background: var(--bg-2);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-lg);
   padding: 9px 11px;
 }
 .account__input:focus {
@@ -867,7 +867,7 @@ body.col-resizing * {
   color: var(--ink-soft);
   background: var(--bg-2);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition: color 0.15s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s, opacity 0.15s, transform 0.15s;
 }
@@ -913,7 +913,7 @@ body.col-resizing * {
   color: var(--ink);
   background: var(--accent-soft);
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-lg);
   padding: 10px 12px;
 }
 .account__billing {
@@ -963,7 +963,7 @@ body.col-resizing * {
   gap: 4px;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .account__conflict-meta {
   font-size: var(--text-xs);
@@ -1022,7 +1022,7 @@ body.col-resizing * {
   gap: 4px;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .account__stash-meta {
   font-size: var(--text-xs);
@@ -1161,7 +1161,7 @@ body.col-resizing * {
   align-items: baseline;
   gap: 3px;
   padding: 7px 13px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   background: var(--paper);
   color: var(--ink-soft);
@@ -1208,7 +1208,7 @@ body.col-resizing * {
   font-weight: 600;
   letter-spacing: 0.02em;
   padding: 9px 26px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line-strong);
   background: transparent;
   color: var(--ink);
@@ -1296,7 +1296,7 @@ body.col-resizing * {
   font-family: var(--font-ui);
   font-size: var(--text-md);
   padding: 10px 14px;
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--paper);
   color: var(--ink);
@@ -1327,7 +1327,7 @@ body.col-resizing * {
   align-items: stretch;
   gap: 0;
   margin-bottom: 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--task-fill);
   transition: background 0.15s, border-color 0.15s;
@@ -1419,13 +1419,13 @@ body.col-resizing * {
 .task__toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-  border-radius: 9px;
+  border-radius: var(--radius-lg);
 }
 .task__delete:focus-visible {
   opacity: 1;
   outline: 2px solid var(--accent);
   outline-offset: -1px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .tasks__empty {
@@ -1485,13 +1485,13 @@ body.col-resizing * {
 }
 .habits__bar {
   height: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--line);
   overflow: hidden;
 }
 .habits__bar-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
 }
 
@@ -1510,7 +1510,7 @@ body.col-resizing * {
   position: relative; /* anchors the absolutely placed "…" button */
   display: flex;
   align-items: stretch;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--task-fill);
   transition: background 0.15s, border-color 0.15s;
@@ -1663,7 +1663,7 @@ body.col-resizing * {
   box-sizing: border-box;
   width: 18px;
   height: 18px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--line);
   background: var(--paper);
 }
@@ -1709,7 +1709,7 @@ body.col-resizing * {
   height: 24px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--task-fill-hover);
   color: var(--ink-soft);
   cursor: pointer;
@@ -1732,7 +1732,7 @@ body.col-resizing * {
 .habit__toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-  border-radius: 9px;
+  border-radius: var(--radius-lg);
 }
 
 .habit__menu {
@@ -1746,7 +1746,7 @@ body.col-resizing * {
   padding: 4px;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
 .habit__menu-item {
@@ -1755,7 +1755,7 @@ body.col-resizing * {
   text-align: left;
   padding: 7px 10px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink);
   cursor: pointer;
@@ -1789,7 +1789,7 @@ body.col-resizing * {
   font-family: var(--font-ui);
   font-size: var(--text-md);
   padding: 10px 14px;
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--paper);
   color: var(--ink);
@@ -1816,7 +1816,7 @@ body.col-resizing * {
   gap: 6px;
   padding: 4px 10px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--paper);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
@@ -1880,7 +1880,7 @@ body.col-resizing * {
   overflow-y: auto;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
 .habits-popover__list {
@@ -1909,7 +1909,7 @@ body.col-resizing * {
   align-items: center;
   gap: 16px;
   padding: 10px 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--ink);
   color: var(--paper);
   box-shadow: var(--shadow);
@@ -1923,7 +1923,7 @@ body.col-resizing * {
 .undo-toast__btn {
   padding: 2px 4px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--toast-action);
   font-family: var(--font-ui);
@@ -2034,7 +2034,7 @@ body.col-resizing * {
   width: 24px;
   height: 24px;
   border: 1.5px solid var(--ink-soft);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   display: grid;
   place-items: center;
 }
@@ -2093,7 +2093,7 @@ body.col-resizing * {
   min-height: 46px;
   padding: 0 14px;
   border: 1px solid var(--line-strong);
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--bg);
   color: var(--ink);
   font: 16px var(--font-ui);
@@ -2106,7 +2106,7 @@ body.col-resizing * {
   min-height: 46px;
   padding: 0 17px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-md);
   background: var(--accent);
   color: var(--on-accent);
   font: 600 15px var(--font-ui);
@@ -2150,7 +2150,7 @@ body.col-resizing * {
   min-width: 32px;
   height: 32px;
   padding: 0 7px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: none;
   background: transparent;
   color: var(--ink-soft);
@@ -2203,7 +2203,7 @@ body.col-resizing * {
   display: flex;
   gap: 3px;
   padding: 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line);
   background: var(--paper);
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
@@ -2213,7 +2213,7 @@ body.col-resizing * {
 .toolbar--pin-target {
   outline: 1.5px dashed var(--accent);
   outline-offset: 2px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .tool[draggable="true"] {
   cursor: grab;
@@ -2301,7 +2301,7 @@ body.col-resizing * {
   font-size: 0.88em;
   background: var(--bg-2);
   padding: 2px 5px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
 }
 .notes__editor ul,
 .notes__editor ol {
@@ -2351,7 +2351,7 @@ body.col-resizing * {
   position: relative;
   width: 18px;
   height: 18px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1.6px solid var(--line-strong);
   background: var(--paper);
   cursor: pointer;
@@ -2385,7 +2385,7 @@ body.col-resizing * {
    bar, like macOS's own; a styled scrollbar would otherwise show all the time. */
 ::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 3px solid transparent;
   background-clip: content-box;
 }
@@ -2410,7 +2410,7 @@ body.col-resizing * {
   padding: 9px 11px 9px 18px;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
   z-index: 60;
   font-family: var(--font-ui);
@@ -2434,7 +2434,7 @@ body.col-resizing * {
 }
 .update-toast__btn {
   font-family: var(--font-ui);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: none;
   background: var(--accent);
   color: var(--on-accent);
@@ -2451,7 +2451,7 @@ body.col-resizing * {
 .update-toast__later {
   font-family: var(--font-ui);
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--ink-soft);
   cursor: pointer;
@@ -2465,7 +2465,7 @@ body.col-resizing * {
 /* --- focused notepad line --- */
 .notes__editor li[data-focused="true"] {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   box-shadow: inset 3px 0 0 var(--accent);
   padding: 0 10px 0 9px;
   margin-left: -4px;
@@ -2484,7 +2484,7 @@ body.col-resizing * {
 /* --- drop slot + focus card under the timer --- */
 .focus-slot {
   margin: 10px 0 4px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
 }
 
 /* "Start the timer for this task?": inline, under the timer (StartTimerPrompt.tsx). */
@@ -2496,7 +2496,7 @@ body.col-resizing * {
   gap: 8px 12px;
   margin: 10px 0 0;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--accent-soft);
   border: 1px solid var(--line);
   color: var(--ink);
@@ -2539,7 +2539,7 @@ body.col-resizing * {
   padding: 10px 14px;
   background: color-mix(in srgb, var(--accent) 16%, var(--bg));
   border-left: 4px solid var(--accent);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
 }
 .focus-card__body {
   flex: 1;
@@ -2574,7 +2574,7 @@ body.col-resizing * {
 .focus-card__actions { display: flex; gap: 4px; }
 .focus-card__btn {
   width: 24px; height: 24px;
-  border: 0; border-radius: 7px;
+  border: 0; border-radius: var(--radius-md);
   background: none; color: var(--ink);
   cursor: pointer; opacity: 0.7;
 }
@@ -2713,7 +2713,7 @@ body.col-resizing * {
   flex-direction: column;
   gap: 18px;
   padding: 32px 36px;
-  border-radius: 20px;
+  border-radius: var(--radius-xl);
   border: 1px solid var(--line);
   background: var(--paper);
   box-shadow: var(--shadow);
@@ -2738,7 +2738,7 @@ body.col-resizing * {
   align-items: center;
   gap: 4px;
   padding: 4px 6px 4px 11px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   background: var(--bg-2);
   color: var(--ink);
@@ -2759,7 +2759,7 @@ body.col-resizing * {
   font-size: var(--text-lg);
   line-height: 1;
   padding: 0 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
 }
 .guard-chip__x:hover {
@@ -2853,7 +2853,7 @@ p.nudge__heading {
   color: var(--ink);
   background: var(--paper);
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   padding: 10px 12px;
   resize: vertical;
 }
@@ -2871,7 +2871,7 @@ p.nudge__heading {
   font-size: var(--text-lg);
   font-weight: 600;
   padding: 11px 20px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--line-strong);
   background: var(--paper);
   color: var(--ink);
@@ -2937,7 +2937,7 @@ p.nudge__heading {
   align-items: center;
   gap: 12px;
   padding: 0 18px;
-  border-radius: 18px;
+  border-radius: var(--radius-xl);
   border: 1px solid var(--line);
   background: var(--paper);
   color: var(--ink);
@@ -2958,7 +2958,7 @@ p.nudge__heading {
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   color: var(--on-accent);
   font-size: var(--text-md);
@@ -3017,7 +3017,7 @@ p.nudge__heading {
   gap: 3px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .perm__head {
   display: flex;
@@ -3032,7 +3032,7 @@ p.nudge__heading {
 .perm__status {
   font-size: var(--text-xs);
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent-soft);
 }
 .perm__status--granted {
@@ -3145,7 +3145,7 @@ p.nudge__heading {
   display: inline-flex;
   gap: 2px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
   border: 1px solid var(--line);
 }
@@ -3153,7 +3153,7 @@ p.nudge__heading {
   height: 30px;
   padding: 0 12px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   font-family: var(--font-ui);
   font-size: var(--text-md);
@@ -3200,7 +3200,7 @@ p.nudge__heading {
 }
 .today-cal__chip {
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs);
 }
 .today-cal__error {
@@ -3253,7 +3253,7 @@ p.nudge__heading {
   gap: 1px;
   box-sizing: border-box;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   line-height: 1.3;
   overflow: hidden;
@@ -3283,7 +3283,7 @@ p.nudge__heading {
 .today-cal__event-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 .today-cal__event:has(.today-cal__event-btn:focus-visible),
 .today-cal__event:hover {
@@ -3313,7 +3313,7 @@ p.nudge__heading {
   box-sizing: border-box;
   padding: 3px 8px;
   border: 1.5px dashed var(--accent);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   /* A suggestion, not an event: dashed outline and a soft fill instead of solid clay.
      The column colour underneath keeps a "Free" event from showing through. */
   background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg);
@@ -3354,7 +3354,7 @@ p.nudge__heading {
   flex-direction: column;
   gap: 1px;
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   outline: 1.5px solid var(--accent);
   box-shadow: var(--shadow);
   font-size: var(--text-xs);
@@ -3403,7 +3403,7 @@ p.nudge__heading {
   left: -52px;
   top: -10px;
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--accent);
   color: var(--on-accent);
   font-size: var(--text-3xs);
@@ -3428,7 +3428,7 @@ p.nudge__heading {
   gap: 1px;
   padding: 3px 8px;
   border: 1.5px solid var(--accent);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--paper);
   color: var(--ink);
   font-size: var(--text-xs);
@@ -3480,7 +3480,7 @@ p.nudge__heading {
   gap: 6px;
   padding: 8px 10px;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--paper);
   box-shadow: var(--shadow);
   color: var(--ink);
@@ -3510,7 +3510,7 @@ p.nudge__heading {
   gap: 4px;
   padding: 14px 16px;
   border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--paper);
   box-shadow: var(--shadow);
   color: var(--ink);
@@ -3623,7 +3623,7 @@ p.nudge__heading {
   box-sizing: border-box;
   padding: 14px 18px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--paper);
 }
 .upnext--loading {
@@ -3677,7 +3677,7 @@ p.nudge__heading {
   height: 38px;
   padding: 0 16px;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   font-family: var(--font-ui);
   font-size: var(--text-md);
@@ -3774,7 +3774,7 @@ p.nudge__heading {
   align-items: flex-start;
   gap: 12px;
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
 }
 .upnext__item--btn {
   width: 100%;
@@ -3850,7 +3850,7 @@ p.nudge__heading {
 .upnext__quiet {
   padding: 6px 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: none;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
@@ -3965,7 +3965,7 @@ p.nudge__heading {
   gap: 8px;
   padding: 4px 4px 4px 16px;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--paper) 55%, var(--bg));
 }
 .ask--open .ask__bar {
@@ -4018,7 +4018,7 @@ p.nudge__heading {
   flex-direction: column;
   max-height: min(62vh, 560px);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-xl);
   background: var(--bg);
   box-shadow: var(--shadow);
   overflow: hidden;
@@ -4074,7 +4074,7 @@ p.nudge__heading {
   align-self: flex-end;
   max-width: 85%;
   padding: 9px 13px;
-  border-radius: 16px 16px 4px 16px;
+  border-radius: var(--radius-xl) var(--radius-xl) var(--radius-xs) var(--radius-xl);
   background: var(--ink);
   color: var(--paper);
   font-size: var(--text-md);
@@ -4094,7 +4094,7 @@ p.nudge__heading {
   gap: 8px;
   padding: 14px 16px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   background: var(--paper);
 }
 .ask__card-title {
@@ -4147,7 +4147,7 @@ p.nudge__heading {
   gap: 10px;
   padding: 10px 12px;
   border: 1px dashed var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--ink-soft);
@@ -4196,7 +4196,7 @@ p.nudge__heading {
   height: 32px;
   padding: 0 12px;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--paper);
   font-family: var(--font-ui);
   font-size: var(--text-sm);
@@ -4385,7 +4385,7 @@ p.nudge__heading {
   flex: none;
   padding: 4px 10px;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent-soft);
   font-family: var(--font-ui);
   font-size: var(--text-sm);
@@ -4423,7 +4423,7 @@ p.nudge__heading {
   gap: 2px;
   margin-top: 12px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--bg-2);
   border: 1px solid var(--line);
 }
@@ -4433,7 +4433,7 @@ p.nudge__heading {
   height: 28px;
   padding: 0 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: transparent;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
@@ -4542,7 +4542,7 @@ p.nudge__heading {
   gap: 12px;
   padding: 8px 6px;
   margin: 0 -6px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   transition: background-color 0.15s, opacity 0.15s;
 }
 .tasks-row:hover {
@@ -4613,7 +4613,7 @@ p.nudge__heading {
 .tasks-row__title:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 .tasks-row__meta span + span::before {
   content: " · "; /* the same mark as Today's 3 */
@@ -4644,7 +4644,7 @@ p.nudge__heading {
   margin: 2px -6px;
   padding: 10px 10px 8px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--task-fill-hover);
 }
 .tasks-edit__top {
@@ -4693,7 +4693,7 @@ p.nudge__heading {
   height: 28px;
   padding: 0 10px;
   border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   font-family: var(--font-ui);
   font-size: var(--text-sm);
@@ -4787,7 +4787,7 @@ p.nudge__heading {
 }
 .tasks-edit__btn {
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   font-family: var(--font-ui);
   color: var(--on-accent);
