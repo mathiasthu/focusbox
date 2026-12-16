@@ -7,6 +7,8 @@ interface Props {
   today: TodayState;
   /** The timer is running (not paused): with a task of this card on it, only that task shows. */
   timerRunning: boolean;
+  /** Lines left in the user's own list in the notes: above 0 the suggestions fold into one line. */
+  notesLeft: number;
   onStart: (minutes: number | null, taskId: string) => void;
   onOpenSettings: () => void;
 }
@@ -45,8 +47,10 @@ function rowMeta(t: RankedTask): string {
 // Done / Not today. Start runs the timer on it. Done closes it in Todoist after a 5 s undo
 // window. Not today only moves it down here and never changes Todoist. Rows swap or reorder the
 // pick (local only). A failed load shows a Retry button and also retries by itself (useToday).
-export default function UpNextCard({ today, timerRunning, onStart, onOpenSettings }: Props) {
+export default function UpNextCard({ today, timerRunning, notesLeft, onStart, onOpenSettings }: Props) {
   const [open, setOpen] = useState(false);
+  // "Show suggestions" while the notes hold today's plan.
+  const [shown, setShown] = useState(false);
   // Proposal: the row whose "swap" list is open.
   const [swapOpen, setSwapOpen] = useState<number | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -71,6 +75,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
   useEffect(() => {
     setOpen(false);
     setSwapOpen(null);
+    setShown(false);
   }, [three.state, today.today]);
   // Runs after every render, but only acts on a flag set by a click or key press on the card's own
   // controls (the handler sets it, the render that follows has the new controls), so focus never
@@ -184,12 +189,29 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
     );
   }
 
+  if (three.state === "proposal" && notesLeft > 0 && !shown) {
+    return (
+      <section className="upnext upnext--folded" aria-label="Up next">
+        <span className="upnext__hint">Today's plan is in your notes · {notesLeft} left</span>
+        <button type="button" className="upnext__quiet" onClick={() => setShown(true)}>
+          Show suggestions
+        </button>
+      </section>
+    );
+  }
+
   if (three.state === "proposal") {
     return (
       <section className="upnext upnext--list" aria-label="Up next">
         <div className="upnext__head">
           <h3 className="upnext__heading">Today's 3</h3>
-          <span className="upnext__count">Suggested</span>
+          {notesLeft > 0 ? (
+            <button type="button" className="upnext__quiet upnext__swap-btn" onClick={() => setShown(false)}>
+              Hide
+            </button>
+          ) : (
+            <span className="upnext__count">Suggested</span>
+          )}
         </div>
         <ol className="upnext__items">
           {three.three.map((t, i) => (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadLater } from "./lib/loadLater";
 import { applyZoom, getStoredZoom, storeZoom, zoomForKey, zoomSupported } from "./lib/zoom";
 import { isReloadKey, reloadApp } from "./lib/reload";
@@ -29,6 +29,7 @@ import AskBar from "./components/AskBar";
 import { useLeftDrawer } from "./hooks/useLeftDrawer";
 import { useToday } from "./hooks/useToday";
 import { useNotesThree } from "./hooks/useNotesThree";
+import { useNotesPlan } from "./hooks/useNotesPlan";
 import { getBridge } from "./lib/todayBridge";
 import {
   getLeftTab,
@@ -45,6 +46,7 @@ import MobileNotesChecklist from "./components/MobileNotesChecklist";
 import Notes, { LINE_DRAG_MIME } from "./components/Notes";
 import ColumnDividers, { useColumnLayout } from "./components/ColumnDividers";
 import FocusCard from "./components/FocusCard";
+import CrossedOffPrompt from "./components/CrossedOffPrompt";
 import type { SettingsSectionId } from "./lib/settingsSections";
 import UpdateBanner from "./components/UpdateBanner";
 import NewTaskGuard from "./components/NewTaskGuard";
@@ -771,6 +773,14 @@ export default function App() {
     tasks: todayView.tasks,
     three: todayView.three.three,
   });
+  // The user's own list in the notes: it wins over the suggestions, and a line crossed off there
+  // can be a task that is still open in Todoist.
+  const openTasks = useMemo(
+    () => (todayView.ranked ?? []).filter((r) => r.task.id !== todayView.pendingDone?.item.task.id),
+    [todayView.ranked, todayView.pendingDone],
+  );
+  const notesPlan = useNotesPlan({ ready: todayOn && loaded, doc: notesDoc, day: todayView.today, tasks: openTasks });
+  const crossedOff = notesPlan.ask;
   const todayTaskOnTimer = !!todayView.current && todayView.activeId === todayView.current.task.id;
   // What the guard watches: an unfinished Focus line wins, else the Today task the timer
   // runs on (nothing here changes the config pushed for a notes Focus line alone).
@@ -1118,6 +1128,16 @@ export default function App() {
             onDismiss={markPromptUsed}
           />
         )}
+        {crossedOff && (
+          <CrossedOffPrompt
+            title={crossedOff.task.title}
+            onDone={() => {
+              notesPlan.answered(crossedOff.key);
+              todayView.done(crossedOff.task);
+            }}
+            onDismiss={() => notesPlan.answered(crossedOff.key)}
+          />
+        )}
         <AutomationWarning enabled={guardOn} />
         {(lineDragging || focusTask) && (
           <div
@@ -1142,6 +1162,7 @@ export default function App() {
           <UpNextCard
             today={todayView}
             timerRunning={guardTimer === "running"}
+            notesLeft={notesPlan.left}
             onStart={startTodayTask}
             onOpenSettings={() => openSettings("connections")}
           />

@@ -3773,6 +3773,15 @@ p.nudge__heading {
   padding: 0;
   list-style: none;
 }
+/* The notes hold today's plan: one quiet line instead of the suggestions. */
+.upnext--folded {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-block: 8px;
+}
 /* Long lists scroll inside the card instead of pushing the timer away. */
 .upnext__items--rest {
   max-height: 260px;
@@ -3783,6 +3792,11 @@ p.nudge__heading {
   display: flex;
   align-items: flex-start;
   padding-left: 10px;
+  border-radius: var(--radius-lg);
+  transition: background-color 0.15s;
+}
+.upnext__item-wrap:has(> .upnext__item--btn:hover) {
+  background: var(--task-fill-hover);
 }
 .upnext__item-wrap > .tasks-row__check {
   margin-top: 10px;
@@ -3805,13 +3819,6 @@ p.nudge__heading {
   color: inherit;
   cursor: pointer;
   transition: background-color 0.15s;
-}
-.upnext__item--btn:hover:not(:disabled) {
-  background: var(--task-fill-hover);
-}
-.upnext__item--btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
 }
 .upnext__item--btn:focus-visible {
   outline: 2px solid var(--accent);
