@@ -5,13 +5,11 @@ import { uiPriority } from "../lib/todoistTasks";
 
 interface Props {
   today: TodayState;
-  /** The timer is running (not paused): the "then" and rest rows wait until it stops. */
+  /** The timer is running (not paused): with a task of this card on it, only that task shows. */
   timerRunning: boolean;
   onStart: (minutes: number | null, taskId: string) => void;
   onOpenSettings: () => void;
 }
-
-const LOCKED = "Pause or finish the current task first";
 
 /** Round mark in the task's Todoist priority colour, as in the Tasks tab. */
 function PrioRing({ task }: { task: RankedTask }) {
@@ -190,7 +188,6 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
                   <div id={`upnext-swap-${i}`} className="upnext__swap">
                     <RestList
                       rest={rest}
-                      disabled={false}
                       onPick={(r) => {
                         focusSwap.current = i;
                         setSwapOpen(null);
@@ -249,7 +246,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
   return (
     <section className={`upnext upnext--list${active ? " upnext--active" : ""}`} aria-label="Up next">
       <div className="upnext__head">
-        <h3 className="upnext__heading">Today's 3</h3>
+        <h3 className="upnext__heading">{locked ? "Working on" : "Today's 3"}</h3>
         <span className="upnext__count">{active ? "On the timer" : `${three.total} left`}</span>
       </div>
       <ol className="upnext__items">
@@ -297,13 +294,12 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
             </div>
           </div>
         </li>
-        {others.map((t) => (
+        {(locked ? [] : others).map((t) => (
           <li key={t.task.id} className="upnext__item-wrap">
             <button
               type="button"
               className="upnext__item upnext__item--btn"
-              disabled={locked}
-              title={locked ? LOCKED : `Work on ${t.title} now`}
+              title={`Work on ${t.title} now`}
               onClick={() => pickRest(t)}
             >
               <PrioRing task={t} />
@@ -316,7 +312,7 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
         ))}
       </ol>
       {note}
-      {rest.length > 0 ? (
+      {locked ? null : rest.length > 0 ? (
         <button
           type="button"
           className="upnext__quiet upnext__foot-toggle"
@@ -329,9 +325,9 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
       ) : (
         hiddenHint
       )}
-      {open && rest.length > 0 && (
+      {open && !locked && rest.length > 0 && (
         <div id="upnext-rest" className="upnext__more-list">
-          <RestList rest={rest} disabled={locked} onPick={pickRest} />
+          <RestList rest={rest} onPick={pickRest} />
           {hiddenHint}
         </div>
       )}
@@ -341,11 +337,9 @@ export default function UpNextCard({ today, timerRunning, onStart, onOpenSetting
 
 function RestList({
   rest,
-  disabled,
   onPick,
 }: {
   rest: RankedTask[];
-  disabled: boolean;
   onPick: (r: RankedTask) => void;
 }) {
   return (
@@ -355,8 +349,6 @@ function RestList({
           <button
             type="button"
             className="upnext__item upnext__item--btn"
-            disabled={disabled}
-            title={disabled ? LOCKED : undefined}
             onClick={() => onPick(r)}
           >
             <PrioRing task={r} />

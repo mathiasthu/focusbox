@@ -62,6 +62,7 @@ import { getFocusedTask, clearFocused, markFocusedDone, clearDone } from "./lib/
 import type { SyncedTask } from "./lib/syncTypes";
 import { reconcileTasks, visibleTasks, type VisibleTask } from "./lib/taskMap";
 import { appendTaskLines } from "./lib/notesEdit";
+import { addLinesToNotes } from "./lib/notesAsk";
 import { useSync } from "./hooks/useSync";
 import {
   applyTheme,
@@ -770,6 +771,7 @@ export default function App() {
     tasks: todayView.tasks,
     three: todayView.three.three,
   });
+  const todayTaskOnTimer = !!todayView.current && todayView.activeId === todayView.current.task.id;
   // What the guard watches: an unfinished Focus line wins, else the Today task the timer
   // runs on (nothing here changes the config pushed for a notes Focus line alone).
   const timerTodayTitle =
@@ -1135,7 +1137,8 @@ export default function App() {
         )}
         {/* With the Today view on, Todoist is the task source, so Focusbox's own list hides. */}
         {showTasks && !todayOn && <TaskList tasks={visibleTasks(tasks)} onChange={updateTasks} />}
-        {todayOn && (
+        {/* Working on a line from the notes: Today's 3 waits until the timer stops or it's done. */}
+        {todayOn && !(guardTimer === "running" && focusTask && !focusTask.done && !todayTaskOnTimer) && (
           <UpNextCard
             today={todayView}
             timerRunning={guardTimer === "running"}
@@ -1149,6 +1152,7 @@ export default function App() {
             model={todayModel}
             onStart={startTodayTask}
             onOpenSettings={() => openSettings("connections")}
+            onAddNotes={(lines) => (editorRef.current ? addLinesToNotes(editorRef.current, lines) : null)}
           />
         )}
       </aside>
