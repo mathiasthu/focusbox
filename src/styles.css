@@ -17,6 +17,24 @@
   --danger: #b3261e;
   --on-danger: #ffffff;
 
+  /* Text sizes. Use one of these; the few bigger display sizes (timer, nudge) stand alone. */
+  --text-3xs: 10px;
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 15px;
+  --text-xl: 16px;
+  --text-2xl: 18px;
+  --text-3xl: 20px;
+  /* Corner radii: ticks and tags, blocks, small controls, cards and fields, panels, pills. */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+
   /* Warm paper, light */
   --bg: #efe9dd;
   --bg-2: #e9e1d2;
@@ -259,7 +277,7 @@ body::after {
   height: 100%;
   color: var(--ink-faint);
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: var(--text-3xl);
   font-style: italic;
 }
 
@@ -375,7 +393,7 @@ body.col-resizing * {
   border-radius: 999px;
   background: transparent;
   font-family: var(--font-ui);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--ink-faint);
@@ -388,7 +406,7 @@ body.col-resizing * {
   background: var(--accent-soft);
 }
 .support__heart {
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1;
 }
 
@@ -484,7 +502,7 @@ body.col-resizing * {
 .modal__foot {
   margin: 18px 0 0;
   text-align: center;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--ink-faint);
@@ -494,7 +512,7 @@ body.col-resizing * {
    heading drops its top divider; the heading is the divider. */
 .settings__group {
   margin: 22px 0 0;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -537,7 +555,7 @@ body.col-resizing * {
   background: transparent;
   color: var(--ink-soft);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 600;
   text-align: left;
   padding: 8px 12px;
@@ -573,7 +591,7 @@ body.col-resizing * {
   margin: 0 0 4px;
   font-family: var(--font-display);
   font-weight: 500;
-  font-size: 18px;
+  font-size: var(--text-2xl);
 }
 .settings__pane > .settings__title + .setting {
   border-top: none;
@@ -699,12 +717,12 @@ body.col-resizing * {
   flex: none;
 }
 .setting__label {
-  font-size: 14.5px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink);
 }
 .setting__hint {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 
@@ -719,7 +737,7 @@ body.col-resizing * {
   border: none;
   background: transparent;
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-soft);
   padding: 6px 14px;
@@ -744,7 +762,7 @@ body.col-resizing * {
 /* Zoom (Settings > General): − level + in the segmented pill. */
 .zoom-stepper__step {
   padding: 6px 12px;
-  font-size: 15px;
+  font-size: var(--text-lg);
   line-height: 1;
 }
 .zoom-stepper__level {
@@ -786,7 +804,7 @@ body.col-resizing * {
 }
 .soundopt {
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 600;
   padding: 6px 13px;
   border-radius: 999px;
@@ -826,7 +844,7 @@ body.col-resizing * {
   width: 100%;
   box-sizing: border-box;
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--text-md);
   color: var(--ink);
   background: var(--bg-2);
   border: 1px solid var(--line);
@@ -844,7 +862,7 @@ body.col-resizing * {
 }
 .account__btn {
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--ink-soft);
   background: var(--bg-2);
@@ -870,19 +888,19 @@ body.col-resizing * {
   filter: brightness(1.05);
 }
 .account__email {
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--ink);
 }
 .account__status {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 .account__status--error {
   color: var(--danger);
 }
 .account__error {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--danger);
 }
 .account__recovery {
@@ -890,7 +908,7 @@ body.col-resizing * {
   width: 100%;
   box-sizing: border-box;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   word-break: break-all;
   color: var(--ink);
   background: var(--accent-soft);
@@ -907,7 +925,7 @@ body.col-resizing * {
   border-top: 1px dashed var(--line);
 }
 .account__best-value {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--accent-deep);
 }
@@ -918,7 +936,7 @@ body.col-resizing * {
   padding: 2px 0;
   color: var(--accent-deep);
   font-family: var(--font-ui);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -948,11 +966,11 @@ body.col-resizing * {
   border-radius: 8px;
 }
 .account__conflict-meta {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 .account__conflict-preview {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
 }
 .account__conflicts-new {
@@ -978,7 +996,7 @@ body.col-resizing * {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
   cursor: pointer;
 }
@@ -1007,11 +1025,11 @@ body.col-resizing * {
   border-radius: 8px;
 }
 .account__stash-meta {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 .account__stash-preview {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
 }
 .account__recovery-rotate {
@@ -1122,7 +1140,7 @@ body.col-resizing * {
 
 .dial__status {
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   letter-spacing: 0.22em;
   text-transform: uppercase;
@@ -1137,7 +1155,7 @@ body.col-resizing * {
 
 .chip {
   font-family: var(--font-ui);
-  font-size: 15px;
+  font-size: var(--text-lg);
   font-weight: 600;
   display: inline-flex;
   align-items: baseline;
@@ -1151,7 +1169,7 @@ body.col-resizing * {
   transition: color 0.18s, background-color 0.18s, border-color 0.18s, box-shadow 0.18s, opacity 0.18s, transform 0.18s;
 }
 .chip__unit {
-  font-size: 10px;
+  font-size: var(--text-3xs);
   font-weight: 500;
   letter-spacing: 0.04em;
   color: var(--ink-faint);
@@ -1186,7 +1204,7 @@ body.col-resizing * {
 
 .btn {
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 600;
   letter-spacing: 0.02em;
   padding: 9px 26px;
@@ -1228,7 +1246,7 @@ body.col-resizing * {
 .upnext__btn--small {
   min-height: 32px;
   padding: 4px 15px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.3;
 }
@@ -1262,11 +1280,11 @@ body.col-resizing * {
   margin: 0;
   font-family: var(--font-display);
   font-weight: 500;
-  font-size: 19px;
+  font-size: var(--text-2xl);
   color: var(--ink);
 }
 .tasks__count {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1276,7 +1294,7 @@ body.col-resizing * {
 .tasks__input {
   width: 100%;
   font-family: var(--font-ui);
-  font-size: 14.5px;
+  font-size: var(--text-md);
   padding: 10px 14px;
   border-radius: 11px;
   border: 1px solid var(--line);
@@ -1349,7 +1367,7 @@ body.col-resizing * {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: var(--text-3xs);
   font-weight: 700;
   line-height: 1;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
@@ -1363,7 +1381,7 @@ body.col-resizing * {
 .task__text {
   flex: 1;
   min-width: 0;
-  font-size: 14.5px;
+  font-size: var(--text-md);
   line-height: 1.4;
   word-break: break-word;
   color: var(--ink);
@@ -1381,7 +1399,7 @@ body.col-resizing * {
   border: none;
   background: transparent;
   color: var(--ink-faint);
-  font-size: 20px;
+  font-size: var(--text-3xl);
   line-height: 1;
   cursor: pointer;
   opacity: 0;
@@ -1413,7 +1431,7 @@ body.col-resizing * {
 .tasks__empty {
   list-style: none;
   color: var(--ink-faint);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-style: italic;
   padding: 10px 8px;
 }
@@ -1440,11 +1458,11 @@ body.col-resizing * {
   margin: 0;
   font-family: var(--font-display);
   font-weight: 500;
-  font-size: 19px;
+  font-size: var(--text-2xl);
   color: var(--ink);
 }
 .habits__date {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1458,7 +1476,7 @@ body.col-resizing * {
   display: flex;
   justify-content: space-between;
   margin-bottom: 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-soft);
 }
 .habits__progress-count {
@@ -1536,7 +1554,7 @@ body.col-resizing * {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 700;
   line-height: 1;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
@@ -1550,7 +1568,7 @@ body.col-resizing * {
 .habit__name {
   grid-column: 2;
   padding-right: 22px; /* room for the "…" button over the top-right corner */
-  font-size: 14.5px;
+  font-size: var(--text-md);
   line-height: 1.4;
   word-break: break-word;
   color: var(--ink);
@@ -1581,7 +1599,7 @@ body.col-resizing * {
   gap: 8px;
 }
 .habit__best {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1589,7 +1607,7 @@ body.col-resizing * {
 }
 
 .habit__streak {
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   white-space: nowrap;
   color: var(--accent);
@@ -1606,7 +1624,7 @@ body.col-resizing * {
 .habit__day {
   width: 15px;
   text-align: center;
-  font-size: 9px;
+  font-size: var(--text-3xs);
   line-height: 1;
   color: var(--ink-faint);
 }
@@ -1637,7 +1655,7 @@ body.col-resizing * {
 .habit__cell-head {
   height: 12px;
   text-align: center;
-  font-size: 9.5px;
+  font-size: var(--text-3xs);
   line-height: 12px;
   color: var(--ink-faint);
 }
@@ -1733,7 +1751,7 @@ body.col-resizing * {
 }
 .habit__menu-item {
   font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   text-align: left;
   padding: 7px 10px;
   border: none;
@@ -1757,7 +1775,7 @@ body.col-resizing * {
 .habits__empty {
   list-style: none;
   color: var(--ink-faint);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-style: italic;
   padding: 10px 8px;
 }
@@ -1769,7 +1787,7 @@ body.col-resizing * {
 .habits__input {
   width: 100%;
   font-family: var(--font-ui);
-  font-size: 14.5px;
+  font-size: var(--text-md);
   padding: 10px 14px;
   border-radius: 11px;
   border: 1px solid var(--line);
@@ -1801,7 +1819,7 @@ body.col-resizing * {
   border-radius: 999px;
   background: var(--paper);
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   line-height: 1.3;
   color: var(--ink-soft);
@@ -1876,7 +1894,7 @@ body.col-resizing * {
 .habits-popover__foot {
   margin: 0;
   padding: 4px 14px 12px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-soft);
 }
 
@@ -1896,7 +1914,7 @@ body.col-resizing * {
   color: var(--paper);
   box-shadow: var(--shadow);
   font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   animation: toast-rise 0.3s ease;
 }
 .undo-toast--lifted {
@@ -1909,7 +1927,7 @@ body.col-resizing * {
   background: transparent;
   color: var(--toast-action);
   font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1950,7 +1968,7 @@ body.col-resizing * {
   display: block;
   margin-bottom: 4px;
   color: var(--accent);
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 700;
 }
 .mobile-notes__header h1 {
@@ -1981,7 +1999,7 @@ body.col-resizing * {
 .mobile-notes__count {
   margin: 0 0 12px;
   color: var(--ink-soft);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .mobile-notes__list {
@@ -2049,7 +2067,7 @@ body.col-resizing * {
 .mobile-notes__empty {
   margin: 24px 0;
   color: var(--ink-soft);
-  font-size: 15px;
+  font-size: var(--text-lg);
 }
 .mobile-notes__composer {
   flex: none;
@@ -2157,7 +2175,7 @@ body.col-resizing * {
 }
 .tool__txt {
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 600;
   line-height: 1;
 }
@@ -2222,7 +2240,7 @@ body.col-resizing * {
   background: none;
   color: var(--ink);
   opacity: 0.35;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 22px;
   cursor: grab;
 }
@@ -2238,7 +2256,7 @@ body.col-resizing * {
   outline: none;
   min-height: 60vh;
   font-family: var(--font-ui);
-  font-size: 16.5px;
+  font-size: var(--text-xl);
   line-height: 1.7;
   color: var(--ink);
 }
@@ -2396,7 +2414,7 @@ body.col-resizing * {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
   z-index: 60;
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--text-md);
   color: var(--ink-soft);
   animation: toast-rise 0.3s ease;
 }
@@ -2482,7 +2500,7 @@ body.col-resizing * {
   background: var(--accent-soft);
   border: 1px solid var(--line);
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   animation: fade-in 0.2s ease both;
 }
 .start-prompt__text {
@@ -2510,7 +2528,7 @@ body.col-resizing * {
   justify-content: center;
 }
 .focus-slot__hint {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--accent);
   opacity: 0.9;
 }
@@ -2531,7 +2549,7 @@ body.col-resizing * {
   gap: 2px;
 }
 .focus-card__label {
-  font-size: 10px;
+  font-size: var(--text-3xs);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2540,7 +2558,7 @@ body.col-resizing * {
 }
 .focus-card__text {
   min-width: 0;
-  font-size: 14.5px;
+  font-size: var(--text-md);
   overflow-wrap: anywhere;
 }
 .focus-card__text--clickable {
@@ -2552,7 +2570,7 @@ body.col-resizing * {
 }
 .focus-card--done { background: none; box-shadow: inset 0 0 0 1px var(--accent-soft); border-left-color: var(--accent-soft); }
 .focus-card--done .focus-card__label { color: var(--ink-faint); opacity: 0.7; }
-.focus-card__tag { font-size: 11px; opacity: 0.6; }
+.focus-card__tag { font-size: var(--text-2xs); opacity: 0.6; }
 .focus-card__actions { display: flex; gap: 4px; }
 .focus-card__btn {
   width: 24px; height: 24px;
@@ -2568,7 +2586,7 @@ body.col-resizing * {
   margin-top: -4px;
 }
 .guard-settings__label {
-  font-size: 13.5px;
+  font-size: var(--text-md);
   color: var(--ink-soft);
 }
 .guard-settings__todoist {
@@ -2611,12 +2629,12 @@ body.col-resizing * {
   margin: 0 0 6px;
   font-family: var(--font-display);
   font-weight: 500;
-  font-size: 17px;
+  font-size: var(--text-xl);
 }
 .guard-stats__numbers {
   display: flex;
   gap: 18px;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   color: var(--ink-soft);
 }
 .guard-stats__numbers strong {
@@ -2624,7 +2642,7 @@ body.col-resizing * {
 }
 .guard-stats__block {
   margin-top: 8px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .guard-stats__block ul {
   margin: 4px 0 0;
@@ -2632,7 +2650,7 @@ body.col-resizing * {
   color: var(--ink);
 }
 .guard-stats__label {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ink-faint);
@@ -2643,12 +2661,12 @@ body.col-resizing * {
 
 /* ---------- Focus guard: "you're already on something" prompt ---------- */
 .newtask .modal__title {
-  font-size: 19px;
+  font-size: var(--text-2xl);
   overflow-wrap: anywhere;
 }
 .newtask__next {
   margin: 0 0 14px;
-  font-size: 14px;
+  font-size: var(--text-md);
   color: var(--ink-soft);
   overflow-wrap: anywhere;
 }
@@ -2724,7 +2742,7 @@ body.col-resizing * {
   border: 1px solid var(--line);
   background: var(--bg-2);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .guard-chip--muted {
@@ -2738,7 +2756,7 @@ body.col-resizing * {
   border: none;
   background: transparent;
   color: var(--ink-faint);
-  font-size: 15px;
+  font-size: var(--text-lg);
   line-height: 1;
   padding: 0 4px;
   border-radius: 999px;
@@ -2760,13 +2778,13 @@ body.col-resizing * {
 }
 .guard-settings__value {
   min-width: 3ch;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   color: var(--ink-soft);
 }
 .nudge__eyebrow {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-md);
   letter-spacing: 0.04em;
   color: var(--ink-soft);
 }
@@ -2795,7 +2813,7 @@ body.col-resizing * {
   color: var(--ink);
 }
 p.nudge__heading {
-  font-size: 18px;
+  font-size: var(--text-2xl);
   font-family: var(--font-ui);
   color: var(--ink-soft);
 }
@@ -2805,7 +2823,7 @@ p.nudge__heading {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 20px;
+  font-size: var(--text-3xl);
   line-height: 1.3;
   color: var(--ink);
   overflow-wrap: anywhere;
@@ -2814,24 +2832,24 @@ p.nudge__heading {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-faint);
 }
 .nudge__sub {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-xl);
   color: var(--ink-soft);
 }
 .nudge__field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
 }
 .nudge__input {
   font-family: var(--font-ui);
-  font-size: 16px;
+  font-size: var(--text-xl);
   color: var(--ink);
   background: var(--paper);
   border: 1px solid var(--line-strong);
@@ -2850,7 +2868,7 @@ p.nudge__heading {
 }
 .nudge__btn {
   font-family: var(--font-ui);
-  font-size: 15px;
+  font-size: var(--text-lg);
   font-weight: 600;
   padding: 11px 20px;
   border-radius: 999px;
@@ -2882,7 +2900,7 @@ p.nudge__heading {
   background: none;
   padding: 0;
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-faint);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -2893,7 +2911,7 @@ p.nudge__heading {
 }
 .nudge__error {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--danger);
 }
 
@@ -2943,7 +2961,7 @@ p.nudge__heading {
   border-radius: 999px;
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 700;
 }
 .toast--warn .toast__icon {
@@ -2957,14 +2975,14 @@ p.nudge__heading {
   min-width: 0;
 }
 .toast__title {
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .toast__text {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
   white-space: nowrap;
   overflow: hidden;
@@ -3012,7 +3030,7 @@ p.nudge__heading {
   font-weight: 600;
 }
 .perm__status {
-  font-size: 12px;
+  font-size: var(--text-xs);
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--accent-soft);
@@ -3027,12 +3045,12 @@ p.nudge__heading {
 }
 .perm__why,
 .perm__advice {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   opacity: 0.8;
 }
 .perm__btn {
   margin-top: 4px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   padding: 5px 12px;
 }
 .perm-warning__text {
@@ -3041,7 +3059,7 @@ p.nudge__heading {
   gap: 2px;
 }
 .perm-warning__advice {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400;
   opacity: 0.85;
 }
@@ -3111,11 +3129,11 @@ p.nudge__heading {
   margin: 0;
   font-family: var(--font-display);
   font-weight: 500;
-  font-size: 19px;
+  font-size: var(--text-2xl);
 }
 .today-col__date {
   margin-left: auto;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-faint);
   white-space: nowrap;
@@ -3138,7 +3156,7 @@ p.nudge__heading {
   border-radius: 8px;
   background: transparent;
   font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-size: var(--text-md);
   font-weight: 500;
   color: var(--ink-soft);
   cursor: pointer;
@@ -3183,11 +3201,11 @@ p.nudge__heading {
 .today-cal__chip {
   padding: 2px 8px;
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .today-cal__error {
   margin: 0 0 8px 56px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 .today-cal__retry {
@@ -3216,7 +3234,7 @@ p.nudge__heading {
   top: -8px;
   width: 44px;
   text-align: right;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--ink-faint);
 }
 .today-cal__events {
@@ -3236,7 +3254,7 @@ p.nudge__heading {
   box-sizing: border-box;
   padding: 4px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.3;
   overflow: hidden;
 }
@@ -3273,7 +3291,7 @@ p.nudge__heading {
 }
 .today-cal__event--short {
   padding: 1px 8px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .today-cal__event-title {
   overflow: hidden;
@@ -3282,7 +3300,7 @@ p.nudge__heading {
   font-weight: 500;
 }
 .today-cal__event-time {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   opacity: 0.85;
 }
 /* Sits in a free slot (never over a busy event). It grows to fit its label rather than
@@ -3300,7 +3318,7 @@ p.nudge__heading {
      The column colour underneath keeps a "Free" event from showing through. */
   background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg);
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   line-height: 1.25;
   overflow-wrap: anywhere;
@@ -3339,7 +3357,7 @@ p.nudge__heading {
   border-radius: 6px;
   outline: 1.5px solid var(--accent);
   box-shadow: var(--shadow);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.3;
   overflow: hidden;
   pointer-events: none;
@@ -3365,10 +3383,10 @@ p.nudge__heading {
 }
 .today-cal__ghost-time {
   flex: none;
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 .today-cal__upnext-tag {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   color: var(--accent-deep);
 }
@@ -3388,7 +3406,7 @@ p.nudge__heading {
   border-radius: 4px;
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 10px;
+  font-size: var(--text-3xs);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -3413,7 +3431,7 @@ p.nudge__heading {
   border-radius: 6px;
   background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--paper);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.3;
   pointer-events: none;
 }
@@ -3447,7 +3465,7 @@ p.nudge__heading {
   white-space: nowrap;
 }
 .today-cal__draft-time {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--ink-soft);
 }
 .today-cal__note {
@@ -3466,7 +3484,7 @@ p.nudge__heading {
   background: var(--paper);
   box-shadow: var(--shadow);
   color: var(--ink);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 .today-cal__note--error {
@@ -3496,14 +3514,14 @@ p.nudge__heading {
   background: var(--paper);
   box-shadow: var(--shadow);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.4;
   outline: none;
 }
 .cal-card__title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: var(--text-xl);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -3557,7 +3575,7 @@ p.nudge__heading {
 }
 .cal-card__hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-soft);
 }
 .cal-card__btn--danger {
@@ -3569,7 +3587,7 @@ p.nudge__heading {
 }
 .cal-card__error {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--danger);
 }
 
@@ -3582,7 +3600,7 @@ p.nudge__heading {
 }
 .today-cal__empty-text {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.5;
   color: var(--ink-soft);
 }
@@ -3622,7 +3640,7 @@ p.nudge__heading {
 }
 .upnext__label {
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: var(--text-xl);
   font-weight: 500;
   color: var(--ink);
 }
@@ -3634,7 +3652,7 @@ p.nudge__heading {
   border: none;
   background: none;
   font-family: var(--font-ui);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-faint);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -3645,7 +3663,7 @@ p.nudge__heading {
 }
 .upnext__why {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   line-height: 1.45;
   color: var(--ink-soft);
 }
@@ -3662,7 +3680,7 @@ p.nudge__heading {
   border-radius: 999px;
   background: transparent;
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--text-md);
   color: var(--ink);
   cursor: pointer;
   transition: border-color 0.15s, background-color 0.15s;
@@ -3697,7 +3715,7 @@ p.nudge__heading {
 }
 .upnext__note {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 .upnext__note--error {
@@ -3705,7 +3723,7 @@ p.nudge__heading {
 }
 .upnext__hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 
@@ -3724,12 +3742,12 @@ p.nudge__heading {
 .upnext__heading {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: var(--text-xl);
   font-weight: 500;
   color: var(--ink);
 }
 .upnext__count {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 .upnext--active .upnext__count {
@@ -3792,14 +3810,14 @@ p.nudge__heading {
 }
 .upnext__item-title {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.35;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 .upnext__item-title--current {
   font-family: var(--font-display);
-  font-size: 18px;
+  font-size: var(--text-2xl);
   font-weight: 400;
   line-height: 1.3;
 }
@@ -3807,12 +3825,12 @@ p.nudge__heading {
   outline: none;
 }
 .upnext__item-meta {
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.4;
   color: var(--ink-faint);
 }
 .upnext__item--current .upnext__item-meta {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
 }
 .upnext__item-actions {
@@ -3826,7 +3844,7 @@ p.nudge__heading {
   height: auto;
   min-height: 32px;
   padding: 4px 15px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 /* Secondary actions read as text, so Start is the one thing that stands out. */
 .upnext__quiet {
@@ -3835,7 +3853,7 @@ p.nudge__heading {
   border-radius: 8px;
   background: none;
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-soft);
   cursor: pointer;
@@ -3856,7 +3874,7 @@ p.nudge__heading {
 .upnext__swap-btn {
   flex: none;
   margin: -4px -4px 0 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .upnext__swap {
   margin-top: 8px;
@@ -3871,13 +3889,13 @@ p.nudge__heading {
   padding: 6px 10px 2px;
 }
 .upnext__foot-text {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-faint);
 }
 .upnext__foot-toggle {
   align-self: flex-start;
   margin: 2px 2px 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-faint);
 }
 .upnext__more-list {
@@ -3965,7 +3983,7 @@ p.nudge__heading {
   outline: none;
   background: transparent;
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--text-md);
   color: var(--ink);
 }
 .ask__input::placeholder {
@@ -4028,11 +4046,11 @@ p.nudge__heading {
 .ask__title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: var(--text-3xl);
   font-weight: 500;
 }
 .ask__meta {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 .ask__close {
@@ -4059,12 +4077,12 @@ p.nudge__heading {
   border-radius: 16px 16px 4px 16px;
   background: var(--ink);
   color: var(--paper);
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.45;
 }
 .ask__thinking,
 .ask__error {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-faint);
 }
 .ask__error {
@@ -4081,15 +4099,15 @@ p.nudge__heading {
 }
 .ask__card-title {
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: var(--text-2xl);
   line-height: 1.25;
 }
 .ask__card-title--small {
-  font-size: 16px;
+  font-size: var(--text-xl);
 }
 .ask__card-body {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   line-height: 1.5;
   color: var(--ink-soft);
   white-space: pre-wrap;
@@ -4100,7 +4118,7 @@ p.nudge__heading {
   gap: 6px;
   margin: 0;
   padding-left: 20px;
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.45;
 }
 .ask__step-min {
@@ -4114,12 +4132,12 @@ p.nudge__heading {
   box-sizing: border-box;
 }
 .ask__under {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--ink-faint);
 }
 .ask__done {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--sage);
   font-weight: 600;
 }
@@ -4130,7 +4148,7 @@ p.nudge__heading {
   padding: 10px 12px;
   border: 1px dashed var(--line-strong);
   border-radius: 12px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--ink-soft);
 }
@@ -4155,7 +4173,7 @@ p.nudge__heading {
 }
 .ask__nokey {
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--text-md);
   color: var(--ink-soft);
 }
 .ask__link {
@@ -4181,7 +4199,7 @@ p.nudge__heading {
   border-radius: 999px;
   background: var(--paper);
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink);
   cursor: pointer;
 }
@@ -4207,7 +4225,7 @@ p.nudge__heading {
 }
 .today-settings__group {
   padding-top: 8px;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -4241,7 +4259,7 @@ p.nudge__heading {
   max-width: 100%;
 }
 .today-settings__ok {
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--sage);
 }
@@ -4308,7 +4326,7 @@ p.nudge__heading {
   flex: 1;
   min-width: 0;
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--text-md);
   padding: 4px 0 4px 2px;
   border: none;
   background: transparent;
@@ -4370,7 +4388,7 @@ p.nudge__heading {
   border-radius: 999px;
   background: var(--accent-soft);
   font-family: var(--font-ui);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--accent-deep);
   cursor: pointer;
@@ -4384,7 +4402,7 @@ p.nudge__heading {
 }
 .tasks-tab__error {
   margin: 8px 2px 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--accent-deep);
 }
 .tasks-link {
@@ -4418,7 +4436,7 @@ p.nudge__heading {
   border-radius: 8px;
   background: transparent;
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-soft);
   cursor: pointer;
@@ -4470,7 +4488,7 @@ p.nudge__heading {
 }
 .tasks-views__count {
   flex: none;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 400;
   color: var(--ink-faint);
   font-variant-numeric: tabular-nums;
@@ -4489,7 +4507,7 @@ p.nudge__heading {
   gap: 8px;
   margin: 0 2px 4px;
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: var(--text-xl);
   font-weight: 500;
   color: var(--ink);
 }
@@ -4498,7 +4516,7 @@ p.nudge__heading {
 }
 .tasks-group__count {
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 400;
   color: var(--ink-faint);
 }
@@ -4514,7 +4532,7 @@ p.nudge__heading {
 .tasks-topic__label {
   margin: 8px 2px 2px;
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--ink-faint);
 }
@@ -4582,7 +4600,7 @@ p.nudge__heading {
   border: none;
   background: none;
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.35;
   text-align: left;
   color: var(--ink);
@@ -4606,12 +4624,12 @@ p.nudge__heading {
   flex-wrap: wrap;
   gap: 2px 0;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 .tasks-row__status {
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
 }
 .tasks-row__status--error {
@@ -4646,7 +4664,7 @@ p.nudge__heading {
   border: none;
   background: transparent;
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.5;
   color: var(--ink);
   caret-color: var(--accent);
@@ -4664,7 +4682,7 @@ p.nudge__heading {
 }
 .tasks-edit__due-hint {
   padding: 6px 10px 4px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-faint);
   white-space: nowrap;
 }
@@ -4678,7 +4696,7 @@ p.nudge__heading {
   border-radius: 999px;
   background: transparent;
   font-family: var(--font-ui);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--ink-soft);
   cursor: pointer;
@@ -4761,7 +4779,7 @@ p.nudge__heading {
   flex: 1;
 }
 .tasks-edit__confirm {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-soft);
 }
 .upnext__quiet.tasks-edit__delete:hover {
