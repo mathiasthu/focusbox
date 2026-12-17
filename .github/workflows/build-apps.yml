@@ -5,9 +5,12 @@ name: Build apps
 #
 # - "Run workflow" button (Actions tab) → builds both installers and uploads each as a
 #   downloadable artifact on the run page (no Release created).
-# - Pushing a version tag like v0.2.2 → publishes a public GitHub Release with the
-#   Windows (.exe) + macOS (.dmg) installers AND the signed updater artifacts +
-#   `latest.json` that the in-app auto-updater reads.
+# - Pushing a version tag like v0.2.2 → a GitHub Release with the Windows (.exe) + macOS
+#   (.dmg) installers AND the signed updater artifacts + `latest.json` that the in-app
+#   auto-updater reads. It is a hidden draft until both builds are in, then `publish` makes
+#   it public. Before, the first build to finish went live alone, and when GitHub had no
+#   free Mac runner, Mac users got a version without a Mac build (v0.2.55, v0.2.56).
+#   A cancelled build: `gh run rerun <id> --failed`, approve again, `publish` follows.
 #
 # Requires repo secret TAURI_SIGNING_PRIVATE_KEY (the updater private key). The key has
 # no password, so TAURI_SIGNING_PRIVATE_KEY_PASSWORD is an empty string below.
@@ -16,6 +19,21 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+
+env:
+  RELEASE_BODY: |
+    Focusbox — minimal countdown timer + tasks + notes.
+
+    **Windows 11:** download the `*-setup.exe` and run it. SmartScreen may
+    warn the first time → **More info → Run anyway** (unsigned, not unsafe).
+    WebView2 is already built into Windows 11.
+
+    **macOS (Apple Silicon):** download the `.dmg`, drag Focusbox to
+    Applications. The app is unsigned, so the first launch needs a
+    right-click → **Open** (or run `xattr -cr /Applications/Focusbox.app`).
+
+    Once installed, Focusbox keeps itself up to date — it checks on launch and
+    offers a one-click "restart to update".
 
 jobs:
   # Tests and the CSP gate run BEFORE anything is signed, and they run without any
@@ -56,8 +74,34 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  build:
+  # The hidden release both builds upload to. On a manual run there is no tag: no release,
+  # and the empty id makes the build step skip its uploads.
+  draft:
     needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # needed to create the Release
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+    steps:
+      - name: Create the draft release
+        id: draft
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Re-running the whole workflow reuses the release this tag already has.
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
+          if [ -z "$id" ]; then
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" \
+              -f name="Focusbox $TAG" -f body="$RELEASE_BODY" -F draft=true --jq .id)
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [checks, draft]
     permissions:
       contents: write # needed to create the Release
     # Updater signing secrets live ONLY in the `release` Environment (required reviewers),
@@ -165,20 +209,11 @@ jobs:
           # Only release on a tag push; a manual run just builds (tagName empty → no release).
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           releaseName: "Focusbox ${{ github.ref_name }}"
-          releaseBody: |
-            Focusbox — minimal countdown timer + tasks + notes.
-
-            **Windows 11:** download the `*-setup.exe` and run it. SmartScreen may
-            warn the first time → **More info → Run anyway** (unsigned, not unsafe).
-            WebView2 is already built into Windows 11.
-
-            **macOS (Apple Silicon):** download the `.dmg`, drag Focusbox to
-            Applications. The app is unsigned, so the first launch needs a
-            right-click → **Open** (or run `xattr -cr /Applications/Focusbox.app`).
-
-            Once installed, Focusbox keeps itself up to date — it checks on launch and
-            offers a one-click "restart to update".
-          releaseDraft: false
+          releaseBody: ${{ env.RELEASE_BODY }}
+          # The draft made above. Passing its id keeps two builds that finish together from
+          # each making their own.
+          releaseId: ${{ needs.draft.outputs.id }}
+          releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
           # tauri.ci.conf.json blanks beforeBuildCommand so the bundler uses the dist/
@@ -194,3 +229,22 @@ jobs:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.artifact_glob }}
           if-no-files-found: error
+
+  # Runs only when BOTH builds succeeded. A build that failed or got cancelled leaves the
+  # release hidden and everyone on the version they have.
+  publish:
+    needs: [draft, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # needed to publish the Release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v6 line (2025-11-13); not the v4 tag
+
+      - name: Check that it is complete, then make it public
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          RELEASE_ID: ${{ needs.draft.outputs.id }}
+        run: ./scripts/publish-release.sh "$TAG" "$RELEASE_ID"
