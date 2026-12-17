@@ -2248,17 +2248,13 @@ body.col-resizing * {
   font-weight: 500;
 }
 
-/* Drag-to-pin: toolbar row lights up as the drop target; draggable tools grab. */
+/* Drag-to-pin: toolbar row lights up as the drop target. Tools that can be dragged keep the
+   normal pointer: they are clicked far more often than dragged (the system shows its own drag
+   cursor once a drag starts). */
 .toolbar--pin-target {
   outline: 1.5px dashed var(--accent);
   outline-offset: 2px;
   border-radius: var(--radius-md);
-}
-.tool[draggable="true"] {
-  cursor: grab;
-}
-.tool[draggable="true"]:active {
-  cursor: grabbing;
 }
 
 .notes__scroll {
