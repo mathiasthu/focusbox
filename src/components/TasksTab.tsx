@@ -1,4 +1,5 @@
-import { playLeave } from "../lib/leave";
+import "./TaskListDesign.css";
+import { playLeave, TICK_HOLD_MS } from "../lib/leave";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, getBridge, newRequestId, type TodayBridge } from "../lib/todayBridge";
 import {
@@ -15,7 +16,7 @@ import {
   quickFallback,
   quickPatch,
   readQuick,
-  rowMeta,
+  dueText,
   uiPriority,
   viewKey,
   type GroupKey,
@@ -48,9 +49,12 @@ interface Props {
   now: number;
   /** Small topic labels from Claude Haiku over each day's tasks (Settings > Today, needs the Claude key). */
   topics?: boolean;
+  blocked?: string[];
+  revision?: number;
+  onBusyChange?: (busy: boolean) => void;
 }
 
-type RowState = { kind: "pending" } | { kind: "error"; message: string; retry: () => void };
+type RowState = { kind: "pending"; completing: boolean } | { kind: "error"; message: string; retry: () => void };
 
 /** The last view, device-local like the left column's tab (not in the synced settings). */
 const VIEW_KEY = "focusbox-tasks-view";
@@ -65,7 +69,7 @@ function loadView(): TasksView {
 // The Tasks tab of the left column, straight from Todoist, in three views: Upcoming (overdue
 // and the next 7 days), No date, and one project (or all of them). Every change goes out at
 // once; a row shows it is waiting, and on failure it stays as it was with a Retry.
-export default function TasksTab({ onChanged, now, topics = false }: Props) {
+export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], revision, topics = false }: Props) {
   const [data, setData] = useState<{ tasks: ListTask[]; projects: ProjectRef[] } | null>(null);
   const [view, setViewState] = useState<TasksView>(loadView);
   const setView = (v: TasksView) => {
@@ -85,6 +89,42 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
   const [addError, setAddError] = useState<string | null>(null);
   // The add row's pills. Typed words ("monday", "p1") win over them; see quickPatch.
   const [picks, setPicks] = useState<QuickPicks>({ due: null, prio: null, projectId: null });
+  const [composing, setComposing] = useState(false);
+  const [description, setDescription] = useState("");
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ task: ListTask; index: number; rid: string } | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const [partial, setPartial] = useState<{ id: string; patch: TaskPatch; rid: string } | null>(null);
+  const tab = useRef<HTMLDivElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const pendingRow = Object.values(rows).some((s) => s.kind === "pending");
+  const busy = composing || editing !== null || restoring || adding || pendingRow;
+  const canAdd = !!data && !!addText.trim() && !adding && !restoring && editing === null && !pendingRow;
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  useEffect(() => {
+    if (!undo || restoring || undoError) return;
+    const timeout = window.setTimeout(() => setUndo(null), 6000);
+    return () => window.clearTimeout(timeout);
+  }, [undo, restoring, undoError]);
+  useEffect(() => {
+    if (!fresh) return;
+    tab.current?.querySelector(".tasks-list__item--fresh")?.scrollIntoView({ block: "nearest" });
+    const timeout = window.setTimeout(() => setFresh(null), 300);
+    return () => window.clearTimeout(timeout);
+  }, [fresh]);
+  useEffect(() => {
+    if (composing || editing) return;
+    const quick = (e: KeyboardEvent) => {
+      if (e.key !== "q" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.isComposing) return;
+      if ((e.target as Element)?.closest?.("input, textarea, select, [contenteditable], [role=dialog]")) return;
+      if (!tab.current?.getClientRects().length || document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      setComposing(true);
+    };
+    document.addEventListener("keydown", quick);
+    return () => document.removeEventListener("keydown", quick);
+  }, [composing, editing]);
   const alive = useRef(true);
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
@@ -96,20 +136,49 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
     };
   }, []);
 
+  // A recurring task may be the next occurrence by the time Today finishes.
+  // Keep the old row locked through failed refreshes as well as slow ones.
+  const [held, setHeld] = useState<string[]>(blocked);
+  const blockedKey = JSON.stringify(blocked);
+  useEffect(() => {
+    if (blocked.length) setHeld(ids => [...new Set([...ids, ...blocked])]);
+  }, [blockedKey]);
+  const generation = useRef(0);
   const load = useCallback(async () => {
+    const ticket = ++generation.current;
     setLoadError(null);
     try {
       const b = await getBridge();
       const l = await b.listTasks();
-      if (alive.current) setData(l);
+      if (alive.current && generation.current === ticket) {
+        setData(l);
+        setHeld(blocked);
+      }
     } catch (e) {
-      if (alive.current) setLoadError(errorText(e, "Todoist"));
+      if (alive.current && generation.current === ticket) setLoadError(errorText(e, "Todoist"));
     }
-  }, []);
+  }, [blockedKey]);
 
+  // Today can finish a task while this panel stays open. Defer refresh during edits
+  // and invalidate any in-flight snapshot before applying local writes.
+  const [focus, setFocus] = useState(0);
+  const syncKey = JSON.stringify([revision, focus, blocked]);
+  const synced = useRef(syncKey);
   useEffect(() => {
-    void load();
-  }, [load]);
+    const refresh = () => setFocus(f => f + 1);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
+  useEffect(() => {
+    if (busy && data) {
+      generation.current++;
+      return;
+    }
+    if (syncKey !== synced.current || !data && !loadError) {
+      synced.current = syncKey;
+      void load();
+    }
+  }, [busy, syncKey, load]);
 
   // Topic labels: only tasks Haiku hasn't sorted yet (or that changed) are sent, one call at a
   // time; a failed call isn't repeated for the same tasks until the next launch.
@@ -159,9 +228,9 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
 
   /** Run one change on a row: pending, then done (row cleared, Today reloads) or error with Retry. */
   const run = useCallback(
-    (id: string, job: (b: TodayBridge) => Promise<void>) => {
+    (id: string, job: (b: TodayBridge) => Promise<void>, completing = false) => {
       const attempt = async () => {
-        setRow(id, { kind: "pending" });
+        setRow(id, { kind: "pending", completing });
         try {
           const b = await getBridge();
           await job(b);
@@ -182,10 +251,40 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
   const complete = (t: ListTask, row: HTMLElement | null) => {
     const rid = newRequestId();
     run(t.id, async (b) => {
-      await b.closeTask(t.id, rid);
+      await Promise.all([b.closeTask(t.id, rid), new Promise((resolve) => setTimeout(resolve, TICK_HOLD_MS))]);
       await playLeave(row);
       setData((d) => d && { ...d, tasks: d.tasks.filter((x) => x.id !== t.id) });
-    });
+      if (!t.due?.recurring) {
+        setUndoError(null);
+        setUndo({ task: t, index: data?.tasks.indexOf(t) ?? 0, rid: newRequestId() });
+      } else {
+        setUndo(null);
+      }
+    }, true);
+  };
+
+  const reopen = async () => {
+    if (!undo || restoring) return;
+    setRestoring(true);
+    setUndoError(null);
+    const { task, index, rid } = undo;
+    try {
+      const bridge = await getBridge();
+      await bridge.reopenTask(task.id, rid);
+      setData((d) => {
+        if (!d || d.tasks.some((x) => x.id === task.id)) return d;
+        const tasks = d.tasks.slice();
+        tasks.splice(Math.max(index, 0), 0, task);
+        return { ...d, tasks };
+      });
+      setFresh(task.id);
+      setUndo(null);
+      onChangedRef.current();
+    } catch (e) {
+      setUndoError(errorText(e, "Todoist"));
+    } finally {
+      setRestoring(false);
+    }
   };
 
   const save = (t: ListTask, patch: TaskPatch) => {
@@ -207,32 +306,51 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
   };
 
   const requestId = useRef<string | null>(null);
+  const cancelAdd = () => {
+    requestId.current = null;
+    setPartial(null);
+    setAddError(null);
+    setAddText("");
+    setDescription("");
+    setPicks({ due: null, prio: null, projectId: null });
+    setComposing(false);
+    requestAnimationFrame(() => addButton.current?.focus({ preventScroll: true }));
+  };
+
   const add = async () => {
     const text = addText.trim();
-    if (!text || adding) return;
+    if (!canAdd) return;
     setAdding(true);
     setAddError(null);
-    // A retry of the same text reuses the id, so Todoist can't add it twice.
-    requestId.current ??= newRequestId();
     try {
       const b = await getBridge();
-      const added = await b.quickAddTask(normalizeQuick(text), requestId.current);
-      requestId.current = null;
-      // Then what the pills say (or the view's default: today in Upcoming, the open project in
-      // a project view), on the new task.
-      const patch = quickPatch(text, added, picks, fallback);
-      if (added.id && Object.keys(patch).length > 0) {
+      let id = partial?.id;
+      let details = partial;
+      if (!details) {
+        requestId.current ??= newRequestId();
+        const added = await b.quickAddTask(normalizeQuick(text), requestId.current);
+        requestId.current = null;
+        id = added.id;
+        const patch = quickPatch(text, added, picks, fallback);
+        if (description.trim()) patch.description = description.trim();
+        if (id && Object.keys(patch).length) details = { id, patch, rid: newRequestId() };
+      }
+      // If only the second write failed, Retry must never create another task.
+      if (details) {
         try {
-          await b.updateTask(added.id, patch, newRequestId());
+          await b.updateTask(details.id, details.patch, details.rid);
         } catch (e) {
-          console.error("Focusbox: added the task but could not set its date, priority or project.", e);
+          setPartial(details);
+          setAddError("Task added. Details weren’t saved. " + errorText(e, "Todoist"));
+          onChangedRef.current();
+          return;
         }
       }
       onChangedRef.current();
       if (!alive.current) return;
-      setAddText("");
-      setPicks({ due: null, prio: null, projectId: null });
+      cancelAdd();
       await load();
+      setFresh(id ?? null);
     } catch (e) {
       if (alive.current) setAddError(errorText(e, "Todoist"));
     } finally {
@@ -264,7 +382,7 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
           : `Nothing open in ${data?.projects.find((p) => p.id === shownView.projectId)?.name ?? "this project"}.`;
   const renderItem = (t: ListTask, groupKey: GroupKey) =>
     data && (
-      <li key={t.id} className="tasks-list__item">
+      <li key={t.id} className={fresh === t.id ? "tasks-list__item tasks-list__item--fresh" : "tasks-list__item"}>
         {editing === t.id ? (
           <TaskEditor
             task={t}
@@ -280,6 +398,7 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
             projects={data.projects}
             showProject={showProject}
             state={rows[t.id]}
+            locked={adding || restoring || composing || blocked.includes(t.id) || held.includes(t.id)}
             onComplete={(row) => complete(t, row)}
             onOpen={() => setEditing(t.id)}
           />
@@ -288,48 +407,9 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
     );
 
   return (
-    <div className="tasks-tab">
-      <form
-        className={`tasks-add${addText.trim() || picks.due !== null || picks.prio !== null || picks.projectId ? " tasks-add--active" : ""}`}
-        onSubmit={(e) => {
-          e.preventDefault();
-          void add();
-        }}
-      >
-        {/* Drawn, not the "+" character: the font's glyph sat low and right in the ring. */}
-        <span className="tasks-add__plus" aria-hidden="true">
-          <svg width="10" height="10" viewBox="0 0 10 10">
-            <path d="M5 1.5v7M1.5 5h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" fill="none" />
-          </svg>
-        </span>
-        <input
-          className="tasks-add__input"
-          type="text"
-          value={addText}
-          maxLength={500}
-          placeholder="Add a task"
-          title="Type a day (monday, tmr) or p1 to p4 right in the name, or use the pills"
-          aria-label="Add a task"
-          disabled={adding}
-          onChange={(e) => {
-            setAddText(e.target.value);
-            if (requestId.current) requestId.current = null;
-          }}
-        />
-        {(adding || addText.trim()) && (
-          <button type="submit" className="tasks-add__btn" disabled={adding}>
-            {adding ? "Adding" : "Add"}
-          </button>
-        )}
-        <AddPills text={addText} picks={picks} onPicks={setPicks} projects={data?.projects ?? []} fallback={fallback} />
-      </form>
-      {addError && (
-        <p className="tasks-tab__error" role="alert">
-          {addError}. <button type="button" className="tasks-link" onClick={() => void add()}>Retry</button>
-        </p>
-      )}
+    <div className="tasks-tab" ref={tab}>
       <ViewTabs view={shownView} onView={setView} tasks={data?.tasks ?? []} projects={data?.projects ?? []} />
-      {loadError && !data && (
+      {loadError && (
         <p className="tasks-tab__error" role="alert">
           {loadError}. <button type="button" className="tasks-link" onClick={() => void load()}>Retry</button>
         </p>
@@ -353,6 +433,71 @@ export default function TasksTab({ onChanged, now, topics = false }: Props) {
               : <ul className="tasks-list">{g.tasks.map((t) => renderItem(t, g.key))}</ul>}
           </section>
         ))}
+      <div className="tasks-footer">
+        {undo && (
+          <div className="tasks-undo" role="status">
+            <span>{undoError ?? (restoring ? "Reopening task…" : "Task completed")}</span>
+            <button type="button" className="undo-toast__btn" onClick={() => void reopen()} disabled={restoring || adding || pendingRow}>
+              {undoError ? "Retry" : "Undo"}
+            </button>
+            {undoError && <button type="button" className="undo-toast__btn" onClick={() => setUndo(null)}>Dismiss</button>}
+          </div>
+        )}
+        {!composing ? (
+          <button type="button" className="tasks-compose" ref={addButton} disabled={editing !== null || adding} onClick={() => setComposing(true)}>
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M9 3v12M3 9h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+            Add task
+          </button>
+        ) : (
+          <form
+            className="tasks-add tasks-add--active"
+            onSubmit={(e) => { e.preventDefault(); void add(); }}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || adding) return;
+              e.stopPropagation();
+              cancelAdd();
+              if (partial) void load();
+            }}
+          >
+            <fieldset disabled={adding || !!partial}>
+              <input
+                autoFocus
+                className="tasks-add__input"
+                value={addText}
+                maxLength={500}
+                placeholder="Task name"
+                aria-label="Add a task"
+                title="Type a day (monday, tmr) or p1 to p4 right in the name, or use the buttons below"
+                onChange={(e) => {
+                  setAddText(e.target.value);
+                  requestId.current = null;
+                }}
+              />
+              <input
+                className="tasks-add__input tasks-description"
+                value={description}
+                maxLength={1000}
+                placeholder="Description"
+                aria-label="Description"
+                onChange={(e) => setDescription(e.target.value)}
+              />
+              <AddPills text={addText} picks={picks} onPicks={setPicks} projects={data?.projects ?? []} fallback={fallback} />
+            </fieldset>
+            {addError && <p role="alert" className="tasks-tab__error">{addError}</p>}
+            <div className="tasks-add__actions">
+              <button type="button" className="tasks-edit__btn" disabled={adding} onClick={() => {
+                cancelAdd();
+                if (partial) void load();
+              }}>{partial ? "Dismiss" : "Cancel"}</button>
+              <button type="submit" className="tasks-add__btn" disabled={!canAdd}>
+                {adding ? "Saving…" : addError ? "Retry" : "Add task"}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
     </div>
   );
 }
@@ -363,6 +508,7 @@ function TaskRow({
   projects,
   showProject,
   state,
+  locked,
   onComplete,
   onOpen,
 }: {
@@ -371,44 +517,47 @@ function TaskRow({
   projects: ProjectRef[];
   showProject: boolean;
   state: RowState | undefined;
+  locked: boolean;
   onComplete: (row: HTMLElement | null) => void;
   onOpen: () => void;
 }) {
   const pending = state?.kind === "pending";
   const p = uiPriority(task.priority);
   // The priority is in the circle's colour and in words: not everyone can tell red from orange.
-  const meta = rowMeta(task, group, projects, showProject);
+  const project = showProject ? projects.find((x) => x.id === task.projectId)?.name : null;
+  const date = dueText(task, group);
+  const completing = pending && state.completing;
   return (
     // A click anywhere on the row opens the task, not just on its title; the check circle and
     // the Retry link keep their own clicks. (The title stays a button for the keyboard.)
     <div
       className={`tasks-row${pending ? " tasks-row--pending" : ""}${state?.kind === "error" ? " tasks-row--error" : ""}`}
       onClick={(e) => {
-        if (pending || (e.target as HTMLElement).closest("input, .tasks-link")) return;
+        if (pending || locked || (e.target as HTMLElement).closest("input, .tasks-link")) return;
         onOpen();
       }}
     >
       <input
         type="checkbox"
         className={`tasks-row__check tasks-row__check--p${p}`}
-        checked={pending}
-        disabled={pending}
+        checked={completing}
+        disabled={pending || locked}
         aria-label={p === 4 ? `Complete ${task.content}` : `Complete ${task.content}, priority ${p}`}
         title={p === 4 ? undefined : `Priority ${p}`}
         onChange={(e) => onComplete(e.currentTarget.closest<HTMLElement>(".tasks-row"))}
       />
       <div className="tasks-row__main">
-        <button type="button" className="tasks-row__title" disabled={pending}>
+        <button type="button" className="tasks-row__title" disabled={pending || locked}>
           {task.content}
         </button>
-        {meta.length > 0 && (
+        {task.description && <div className="tasks-row__description">{task.description}</div>}
+        {(project || date) && (
           <div className="tasks-row__meta">
-            {meta.map((m, i) => (
-              <span key={i}>{m}</span>
-            ))}
+            {date && <span>{date}</span>}
+            {project && <div className="tasks-row__project">{project} <b aria-hidden="true">#</b></div>}
           </div>
         )}
-        {pending && <div className="tasks-row__status" role="status">Saving</div>}
+        {pending && !completing && <div className="tasks-row__status" role="status">Saving</div>}
         {state?.kind === "error" && (
           <div className="tasks-row__status tasks-row__status--error" role="alert">
             {state.message}. <button type="button" className="tasks-link" onClick={state.retry}>Retry</button>
@@ -662,6 +811,7 @@ function ChipMenu({
   children: (close: () => void) => React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [above, setAbove] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -689,7 +839,11 @@ function ChipMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={ariaLabel}
-        onClick={() => setOpen((o) => !o)}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          setAbove(rect.bottom + 240 > window.innerHeight && rect.top > window.innerHeight - rect.bottom);
+          setOpen((o) => !o);
+        }}
       >
         {icon}
         <span className="tasks-chip__text">{label}</span>
@@ -698,7 +852,7 @@ function ChipMenu({
         </svg>
       </button>
       {open && (
-        <div className="habit__menu tasks-chip-menu__panel" role="menu" aria-label={ariaLabel}>
+        <div className={`habit__menu tasks-chip-menu__panel${above ? " tasks-chip-menu__panel--above" : ""}`} role="menu" aria-label={ariaLabel}>
           {children(() => setOpen(false))}
         </div>
       )}
@@ -723,6 +877,7 @@ function TaskEditor({
 }) {
   const initialDue = useMemo(() => dueFieldText(task), [task]);
   const [title, setTitle] = useState(task.content);
+  const [description, setDescription] = useState(task.description ?? "");
   const [due, setDue] = useState(initialDue);
   const [prio, setPrio] = useState<number>(uiPriority(task.priority));
   const [project, setProject] = useState(task.projectId);
@@ -738,6 +893,7 @@ function TaskEditor({
     if (!canSave) return;
     const patch: TaskPatch = {};
     if (title.trim() !== task.content) patch.content = title.trim();
+    if (description !== (task.description ?? "")) patch.description = description.trim();
     if (due.trim() !== initialDue.trim()) patch.dueString = dueToSend(due);
     if (apiPriority(prio) !== task.priority) patch.priority = apiPriority(prio);
     if (project !== task.projectId) patch.projectId = project;
@@ -772,6 +928,8 @@ function TaskEditor({
           onChange={(e) => setTitle(e.target.value)}
         />
       </div>
+      <textarea className="tasks-description" rows={2} aria-label="Description" placeholder="Description" maxLength={1000}
+        value={description} onChange={(e) => setDescription(e.target.value)} />
       <div className="tasks-edit__chips">
         <div
           className="tasks-chip-menu tasks-edit__due"

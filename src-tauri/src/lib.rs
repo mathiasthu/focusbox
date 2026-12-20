@@ -1,6 +1,7 @@
 mod appstore;
 mod focusguard;
 mod relaunch;
+mod tasks_window;
 mod toast;
 mod today;
 mod todoist;
@@ -49,6 +50,8 @@ macro_rules! app_commands {
             crate::today::calendar_edit::calendar_move_event,
             crate::today::calendar_edit::calendar_list_writable,
             crate::today::calendar_edit::calendar_open_event,
+            crate::tasks_window::open_tasks_window,
+            crate::tasks_window::close_tasks_window,
             crate::relaunch::app_relaunch
         ]
     };
@@ -178,7 +181,7 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(
         tauri_plugin_window_state::Builder::default()
-            .with_denylist(&[focusguard::NUDGE_LABEL, toast::TOAST_LABEL])
+            .with_denylist(&[focusguard::NUDGE_LABEL, toast::TOAST_LABEL, tasks_window::LABEL])
             .build(),
     );
 
@@ -202,6 +205,20 @@ pub fn run() {
         // tearing a WKWebView down mid display-link refresh crashed WebKit (see
         // focusguard::WinOp). So a close request on them (Cmd+W) only hides the window.
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                use tauri::{Emitter, Manager};
+                match window.label() {
+                    tasks_window::LABEL => {
+                        let _ = window.app_handle().emit_to("main", "tasks-window-closed", ());
+                    }
+                    "main" => {
+                        if let Some(tasks) = window.get_webview_window(tasks_window::LABEL) {
+                            let _ = tasks.destroy();
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let label = window.label();
                 if label == focusguard::NUDGE_LABEL || label == toast::TOAST_LABEL {
@@ -301,6 +318,20 @@ mod acl_tests {
         assert!(denied(call(&main, "get_nudge_state")));
         assert!(denied(call(&main, "nudge_resolve")));
 
+        let tasks = tauri::WebviewWindowBuilder::new(&app, "tasks", Default::default()).build().unwrap();
+        for cmd in ["today_close_task", "today_reopen_task", "todoist_task_quick_add",
+                    "todoist_task_update", "todoist_task_delete", "claude_complete"] {
+            let r = call(&tasks, cmd);
+            assert!(r.is_err() && !denied(r.clone()), "tasks must reach {cmd}: {r:?}");
+        }
+        for cmd in ["app_store_read", "app_store_write", "today_status", "google_events",
+                    "claude_set_key", "todoist_set_token", "app_relaunch",
+                    "open_tasks_window", "close_tasks_window"] {
+            assert!(denied(call(&tasks, cmd)), "tasks must not reach {cmd}");
+        }
+        assert!(call(&main, "close_tasks_window").is_ok());
+        assert!(call(&main, "open_tasks_window").is_ok());
+
         // Nudge: its payload, nothing else.
         assert_eq!(call(&nudge, "get_nudge_state"), Ok(serde_json::Value::Null));
         for cmd in [
@@ -339,6 +370,8 @@ mod acl_tests {
             "calendar_move_event",
             "calendar_list_writable",
             "calendar_open_event",
+            "open_tasks_window",
+            "close_tasks_window",
             "app_relaunch",
         ] {
             assert!(denied(call(&nudge, cmd)), "nudge must not reach {cmd}");
@@ -387,6 +420,8 @@ mod acl_tests {
             "calendar_move_event",
             "calendar_list_writable",
             "calendar_open_event",
+            "open_tasks_window",
+            "close_tasks_window",
             "app_relaunch",
         ] {
             assert!(denied(call(&toast, cmd)), "toast must not reach {cmd}");

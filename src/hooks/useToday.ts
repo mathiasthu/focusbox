@@ -613,6 +613,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     events,
     eventsError,
     pendingDone,
+    completingIds: hide,
     activeId,
     setActiveId,
     now,

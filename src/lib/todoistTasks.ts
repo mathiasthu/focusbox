@@ -11,6 +11,7 @@ export interface TaskDue {
 export interface ListTask {
   id: string;
   content: string;
+  description?: string;
   projectId: string;
   /** Todoist's number: 4 = P1 ... 1 = P4. */
   priority: number;
@@ -30,6 +31,7 @@ export interface TaskList {
 
 export interface TaskPatch {
   content?: string;
+  description?: string;
   /** Todoist's words ("tomorrow", "fri 3pm"); "" clears the date. */
   dueString?: string;
   /** Todoist's number (4 = P1). */

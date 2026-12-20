@@ -58,6 +58,8 @@
     "allow-calendar-move-event",
     "allow-calendar-list-writable",
     "allow-calendar-open-event",
+    "allow-open-tasks-window",
+    "allow-close-tasks-window",
     "allow-app-relaunch"
   ],
   "windows": ["main"]

@@ -153,7 +153,7 @@ import {
 // (see the preload effect in App), so they are there by the time they are opened.
 const Settings = loadLater(() => import("./components/Settings"));
 const GuardStats = loadLater(() => import("./components/GuardStats"));
-const TasksTab = loadLater(() => import("./components/TasksTab"));
+const TasksTab = loadLater(() => import("./components/TasksPanel"));
 const PRELOAD_AFTER_MS = 3000;
 
 export default function App() {
@@ -812,6 +812,13 @@ export default function App() {
     todayView.loadedAt(),
     todayView.tasksDay ?? "",
   );
+  useEffect(() => {
+    if (isTauri && (!todayOn || todayView.status?.todoist === false)) {
+      void import("@tauri-apps/api/event").then(({ emitTo }) => emitTo("tasks", "tasks-disabled")).catch(() => {
+        // No detached window is open.
+      });
+    }
+  }, [todayOn, todayView.status?.todoist]);
   const startReady = todayOn && todayView.status?.todoist === true;
   const startConfig = buildStartConfig(
     guardPrefs,
@@ -1070,6 +1077,14 @@ export default function App() {
               habits={habitTracker}
               tasks={
                 <TasksTab
+                  blocked={todayView.completingIds}
+                  revision={todayView.loadedAt()}
+                  active={leftTab === "tasks"}
+                  onFloat={() => { setLeftTab("today"); leftDrawer.close(); }}
+                  onDock={() => {
+                    setLeftTab("tasks");
+                    if (!leftDrawer.open && window.innerWidth < 1100) leftDrawer.toggle();
+                  }}
                   now={todayView.now}
                   onChanged={() => void todayView.reload()}
                   topics={taskTopics && todayView.status?.claude === true}

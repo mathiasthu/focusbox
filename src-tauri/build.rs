@@ -46,6 +46,8 @@ const COMMANDS: &[&str] = &[
     "calendar_move_event",
     "calendar_list_writable",
     "calendar_open_event",
+    "open_tasks_window",
+    "close_tasks_window",
     "app_relaunch",
 ];
 

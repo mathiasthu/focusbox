@@ -159,6 +159,7 @@ function mockDue(text: string): { date: string; string: string } | null {
   return { date: day(offset) + time, string: text };
 }
 
+const closed = new Map<string, { today?: TodayTask; list?: ListTask }>();
 let subSeq = 0;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -170,6 +171,7 @@ export const mockBridge: TodayBridge = {
   },
   closeTask: async (id) => {
     await wait(300);
+    closed.set(id, { today: tasks.find(t => t.id === id), list: listed.find(t => t.id === id) });
     tasks = tasks.filter((t) => t.id !== id);
     listed = listed.filter((t) => t.id !== id);
   },
@@ -180,7 +182,10 @@ export const mockBridge: TodayBridge = {
   },
   reopenTask: async (id) => {
     await wait(100);
-    console.info("[mock] reopened", id);
+    const old = closed.get(id);
+    if (old?.today) tasks.push(old.today);
+    if (old?.list) listed.push(old.list);
+    closed.delete(id);
   },
   claude: async (_model, system, user) => {
     await wait(300);
@@ -297,6 +302,7 @@ export const mockBridge: TodayBridge = {
     const t = listed.find((x) => x.id === id);
     if (!t) throw "http_404";
     if (patch.content !== undefined) t.content = patch.content;
+    if (patch.description !== undefined) t.description = patch.description;
     if (patch.priority !== undefined) t.priority = patch.priority;
     if (patch.projectId !== undefined) t.projectId = patch.projectId;
     if (patch.dueString !== undefined) {

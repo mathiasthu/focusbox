@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tasks",
+  "description": "Detached Tasks panel with Todoist actions and optional topic labels.",
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit-to",
+    "core:window:allow-close",
+    "core:webview:allow-set-webview-zoom",
+    "allow-today-close-task",
+    "allow-today-reopen-task",
+    "allow-todoist-tasks-list",
+    "allow-todoist-task-quick-add",
+    "allow-todoist-task-update",
+    "allow-todoist-task-delete",
+    "allow-claude-complete"
+  ],
+  "windows": ["tasks"]
+}

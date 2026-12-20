@@ -134,7 +134,14 @@ export function getBridge(): Promise<TodayBridge> {
   if (!bridge) {
     bridge =
       import.meta.env.MODE === "mock"
-        ? import("./todayMock").then((m) => m.mockBridge)
+        ? import("./todayMock").then((m) => {
+            // The preview's two windows share one in-memory Todoist.
+            if (window.opener && new URLSearchParams(location.search).get("view") === "tasks") {
+              return window.opener.focusboxMockBridge ?? m.mockBridge;
+            }
+            Object.assign(window, { focusboxMockBridge: m.mockBridge });
+            return m.mockBridge;
+          })
         : Promise.resolve(real);
   }
   return bridge;

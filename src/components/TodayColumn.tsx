@@ -96,10 +96,11 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
         role={multi ? "tabpanel" : undefined}
         aria-labelledby={multi ? `today-tab-${tab}` : undefined}
       >
+        {tasksOn && tasks}
         {tab === "today" ? (
           <DayCalendar today={today} upNext={upNext} nowUntil={nowUntil} onConnect={onConnectCalendar} connecting={connecting} />
         ) : tab === "tasks" ? (
-          tasks
+          null
         ) : (
           habits
         )}

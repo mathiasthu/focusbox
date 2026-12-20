@@ -39,6 +39,8 @@ pub struct DueOut {
 pub struct ListTask {
     pub id: String,
     pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub project_id: String,
     /// Todoist's number: 4 = P1 (urgent) ... 1 = P4.
     pub priority: u8,
@@ -79,6 +81,7 @@ pub fn parse_list_task(t: &Value) -> Option<ListTask> {
     Some(ListTask {
         id: t.get("id")?.as_str()?.to_string(),
         content: t.get("content")?.as_str()?.to_string(),
+        description: t.get("description").and_then(Value::as_str).map(String::from),
         project_id: t.get("project_id").and_then(Value::as_str).unwrap_or("").to_string(),
         priority: t.get("priority").and_then(Value::as_u64).unwrap_or(1).clamp(1, 4) as u8,
         due,
@@ -182,6 +185,7 @@ pub async fn todoist_task_quick_add(
 #[serde(rename_all = "camelCase")]
 pub struct TaskPatch {
     pub content: Option<String>,
+    pub description: Option<String>,
     /// Todoist's words ("tomorrow", "fri 3pm"). An empty string clears the date.
     pub due_string: Option<String>,
     /// Todoist's number: 4 = P1 ... 1 = P4.
@@ -195,6 +199,12 @@ pub fn update_body(p: &TaskPatch) -> Result<Option<Value>, String> {
     let mut m = Map::new();
     if let Some(c) = &p.content {
         m.insert("content".into(), json!(clean_text(c, MAX_CONTENT_CHARS).ok_or("bad_request")?));
+    }
+    if let Some(description) = &p.description {
+        if description.chars().count() > 1000 {
+            return Err("bad_request".into());
+        }
+        m.insert("description".into(), json!(description));
     }
     if let Some(d) = &p.due_string {
         let d = d.trim();
@@ -279,6 +289,21 @@ mod tests {
             v[k] = val.clone();
         }
         v
+    }
+
+    #[test]
+    fn descriptions_are_optional_and_can_be_cleared() {
+        assert!(parse_list_task(&task("a", json!({}))).unwrap().description.is_none());
+        for text in ["", "One\nTwo", &"é".repeat(1000)] {
+            let body = json!({ "description": text });
+            let patch: TaskPatch = serde_json::from_value(body.clone()).unwrap();
+            assert_eq!(update_body(&patch).unwrap().as_ref(), Some(&body));
+            assert_eq!(parse_list_task(&task("a", body)).unwrap().description.as_deref(), Some(text));
+        }
+        let long = "x".repeat(1001);
+        assert_eq!(parse_list_task(&task("a", json!({"description": long}))).unwrap().description, Some(long.clone()));
+        let patch = TaskPatch { description: Some(long), ..Default::default() };
+        assert!(update_body(&patch).is_err());
     }
 
     #[test]

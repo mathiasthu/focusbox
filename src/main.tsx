@@ -31,13 +31,14 @@ if (!isNudge && !isToast && getStoredZoom() !== ZOOM_DEFAULT) void applyZoom(get
 // through React.lazy + Suspense, which React 19 holds back for up to ~0.8 s.
 // One loader per window, picked by key: written as a condition, the build folds the three
 // import()s into a single preload of every window's files.
-const loaders: Record<"nudge" | "toast" | "app", () => Promise<{ default: ComponentType }>> = {
+const loaders: Record<"tasks" | "nudge" | "toast" | "app", () => Promise<{ default: ComponentType }>> = {
+  tasks: () => import("./components/TasksWindow"),
   nudge: () => import("./components/Nudge"),
   toast: () => import("./components/Toast"),
   app: () => import("./App"),
 };
 
-void loaders[isNudge ? "nudge" : isToast ? "toast" : "app"]().then(({ default: Root }) => {
+void loaders[view === "tasks" ? "tasks" : isNudge ? "nudge" : isToast ? "toast" : "app"]().then(({ default: Root }) => {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <Root />
