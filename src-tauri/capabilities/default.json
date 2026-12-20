@@ -47,6 +47,8 @@
     "allow-todoist-task-quick-add",
     "allow-todoist-task-update",
     "allow-todoist-task-delete",
+    "allow-todoist-task-comments",
+    "allow-todoist-task-comment-add",
     "allow-claude-set-key",
     "allow-claude-clear-key",
     "allow-claude-complete",

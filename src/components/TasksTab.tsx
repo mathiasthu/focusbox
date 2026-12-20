@@ -1,11 +1,9 @@
+import TaskDetail from "./TaskDetail";
 import "./TaskListDesign.css";
 import { playLeave, TICK_HOLD_MS } from "../lib/leave";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText, getBridge, newRequestId, type TodayBridge } from "../lib/todayBridge";
 import {
-  apiPriority,
-  dueFieldText,
-  dueToSend,
   groupNoDate,
   groupProject,
   groupTasks,
@@ -287,15 +285,6 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
     }
   };
 
-  const save = (t: ListTask, patch: TaskPatch) => {
-    setEditing(null);
-    const rid = newRequestId();
-    run(t.id, async (b) => {
-      const updated = await b.updateTask(t.id, patch, rid);
-      setData((d) => d && { ...d, tasks: d.tasks.map((x) => (x.id === t.id ? updated : x)) });
-    });
-  };
-
   const remove = (t: ListTask) => {
     setEditing(null);
     const rid = newRequestId();
@@ -380,34 +369,59 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
         : shownView.projectId === null
           ? "No open tasks."
           : `Nothing open in ${data?.projects.find((p) => p.id === shownView.projectId)?.name ?? "this project"}.`;
+  const selected = data?.tasks.find(t => t.id === editing);
   const renderItem = (t: ListTask, groupKey: GroupKey) =>
     data && (
       <li key={t.id} className={fresh === t.id ? "tasks-list__item tasks-list__item--fresh" : "tasks-list__item"}>
-        {editing === t.id ? (
-          <TaskEditor
-            task={t}
-            projects={data.projects}
-            onSave={(p) => save(t, p)}
-            onDelete={() => remove(t)}
-            onCancel={() => setEditing(null)}
-          />
-        ) : (
-          <TaskRow
-            task={t}
-            group={groupKey}
-            projects={data.projects}
-            showProject={showProject}
-            state={rows[t.id]}
-            locked={adding || restoring || composing || blocked.includes(t.id) || held.includes(t.id)}
-            onComplete={(row) => complete(t, row)}
-            onOpen={() => setEditing(t.id)}
-          />
-        )}
+        <TaskRow
+          task={t}
+          group={groupKey}
+          projects={data.projects}
+          showProject={showProject}
+          state={rows[t.id]}
+          locked={adding || restoring || composing || blocked.includes(t.id) || held.includes(t.id)}
+          onComplete={(row) => complete(t, row)}
+          onOpen={() => setEditing(t.id)}
+        />
       </li>
     );
 
   return (
     <div className="tasks-tab" ref={tab}>
+      {selected && data && (
+        <TaskDetail
+          key={selected.id}
+          task={selected}
+          projects={data.projects}
+          subtasks={data.tasks.filter(t => t.parentId === selected.id)}
+          blocked={[...blocked, ...held]}
+          onClose={() => setEditing(null)}
+          onDelete={() => remove(selected)}
+          onComplete={() => {
+            setEditing(null);
+            complete(selected, null);
+          }}
+          onSaved={updated => {
+            setData(d => d && { ...d, tasks: d.tasks.map(t => t.id === updated.id ? updated : t) });
+            setEditing(null);
+            onChangedRef.current();
+            void load();
+          }}
+          onChildrenChanged={(id, content) => {
+            // Show the acknowledged change now. Reconcile with Todoist after editing,
+            // when the Today refresh can no longer invalidate the list request.
+            if (id) setData(d => {
+              if (!d) return d;
+              const tasks = d.tasks.filter(t => t.id !== id);
+              if (content) tasks.push({ id, content, projectId: selected.projectId,
+                priority: 1, due: null, parentId: selected.id });
+              return { ...d, tasks };
+            });
+            setFocus(n => n + 1);
+            onChangedRef.current();
+          }}
+        />
+      )}
       <ViewTabs view={shownView} onView={setView} tasks={data?.tasks ?? []} projects={data?.projects ?? []} />
       {loadError && (
         <p className="tasks-tab__error" role="alert">
@@ -861,202 +875,3 @@ function ChipMenu({
 }
 
 const PRIO_NAMES: Record<number, string> = { 1: "Priority 1", 2: "Priority 2", 3: "Priority 3", 4: "No priority" };
-
-function TaskEditor({
-  task,
-  projects,
-  onSave,
-  onDelete,
-  onCancel,
-}: {
-  task: ListTask;
-  projects: ProjectRef[];
-  onSave: (p: TaskPatch) => void;
-  onDelete: () => void;
-  onCancel: () => void;
-}) {
-  const initialDue = useMemo(() => dueFieldText(task), [task]);
-  const [title, setTitle] = useState(task.content);
-  const [description, setDescription] = useState(task.description ?? "");
-  const [due, setDue] = useState(initialDue);
-  const [prio, setPrio] = useState<number>(uiPriority(task.priority));
-  const [project, setProject] = useState(task.projectId);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  // Quick dates under the due field while it has the caret.
-  const [dueOpen, setDueOpen] = useState(false);
-  const titleRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => titleRef.current?.focus(), []);
-  const projectName = projects.find((p) => p.id === project)?.name ?? "Project";
-
-  const canSave = title.trim().length > 0;
-  const submit = () => {
-    if (!canSave) return;
-    const patch: TaskPatch = {};
-    if (title.trim() !== task.content) patch.content = title.trim();
-    if (description !== (task.description ?? "")) patch.description = description.trim();
-    if (due.trim() !== initialDue.trim()) patch.dueString = dueToSend(due);
-    if (apiPriority(prio) !== task.priority) patch.priority = apiPriority(prio);
-    if (project !== task.projectId) patch.projectId = project;
-    if (Object.keys(patch).length === 0) onCancel();
-    else onSave(patch);
-  };
-  const keys = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onCancel();
-    } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
-      e.preventDefault();
-      submit();
-    }
-  };
-
-  return (
-    // Same shape as a task row: the priority ring, then the title, then small pills for the
-    // date, priority and project, so editing looks like the row it replaces.
-    <div className="tasks-edit" onKeyDown={keys}>
-      <div className="tasks-edit__top">
-        <span className={`prio-ring prio-ring--p${prio}`} aria-hidden="true" />
-        <input
-          ref={titleRef}
-          className="tasks-edit__title"
-          type="text"
-          value={title}
-          maxLength={500}
-          placeholder="Task name"
-          aria-label="Task name"
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </div>
-      <textarea className="tasks-description" rows={2} aria-label="Description" placeholder="Description" maxLength={1000}
-        value={description} onChange={(e) => setDescription(e.target.value)} />
-      <div className="tasks-edit__chips">
-        <div
-          className="tasks-chip-menu tasks-edit__due"
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && dueOpen) {
-              e.preventDefault();
-              e.stopPropagation(); // close the dates, not the editor
-              setDueOpen(false);
-            }
-          }}
-        >
-          <label className="tasks-chip tasks-chip--input" title="Due: tomorrow, fri 3pm, 20 dec; empty for none">
-            <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="2" y="3" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" fill="none" />
-              <path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-            <input
-              type="text"
-              value={due}
-              maxLength={200}
-              placeholder="No date"
-              aria-label="Due date"
-              style={{ width: `${Math.max(7, due.length) * 0.9 + 0.5}ch` }}
-              onFocus={() => setDueOpen(true)}
-              onClick={() => setDueOpen(true)}
-              onBlur={() => setDueOpen(false)}
-              onChange={(e) => setDue(e.target.value)}
-            />
-          </label>
-          {dueOpen && (
-            // The press keeps the caret in the field, so picking doesn't count as leaving it.
-            <div className="habit__menu tasks-chip-menu__panel" role="group" aria-label="Quick dates" onMouseDown={(e) => e.preventDefault()}>
-              {QUICK_DATES.map((d) => (
-                <button
-                  key={d.label}
-                  type="button"
-                  tabIndex={-1}
-                  className="habit__menu-item tasks-chip-menu__item"
-                  onClick={() => {
-                    setDue(d.due);
-                    setDueOpen(false);
-                  }}
-                >
-                  {d.label}
-                </button>
-              ))}
-              <span className="tasks-edit__due-hint">Or type: fri 3pm, 20 dec</span>
-            </div>
-          )}
-        </div>
-        <ChipMenu
-          label={prio === 4 ? "P4" : `P${prio}`}
-          ariaLabel="Priority"
-          icon={<span className={`prio-ring prio-ring--small prio-ring--p${prio}`} aria-hidden="true" />}
-        >
-          {(close) =>
-            [1, 2, 3, 4].map((n) => (
-              <button
-                key={n}
-                type="button"
-                role="menuitemradio"
-                aria-checked={prio === n}
-                className={`habit__menu-item tasks-chip-menu__item${prio === n ? " tasks-chip-menu__item--on" : ""}`}
-                onClick={() => {
-                  setPrio(n);
-                  close();
-                }}
-              >
-                <span className={`prio-ring prio-ring--small prio-ring--p${n}`} aria-hidden="true" />
-                {PRIO_NAMES[n]}
-              </button>
-            ))
-          }
-        </ChipMenu>
-        <ChipMenu
-          label={projectName}
-          ariaLabel="Project"
-          icon={
-            <span className="tasks-chip__hash" aria-hidden="true">
-              #
-            </span>
-          }
-        >
-          {(close) =>
-            projects.map((pr) => (
-              <button
-                key={pr.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={project === pr.id}
-                className={`habit__menu-item tasks-chip-menu__item${project === pr.id ? " tasks-chip-menu__item--on" : ""}`}
-                onClick={() => {
-                  setProject(pr.id);
-                  close();
-                }}
-              >
-                {pr.name}
-              </button>
-            ))
-          }
-        </ChipMenu>
-      </div>
-      {confirmDelete ? (
-        <div className="tasks-edit__actions" role="alertdialog" aria-label="Delete task">
-          <span className="tasks-edit__confirm">Delete this task for good?</span>
-          <span className="tasks-edit__spacer" />
-          <button type="button" className="upnext__quiet" onClick={() => setConfirmDelete(false)}>
-            Keep it
-          </button>
-          <button type="button" className="tasks-edit__btn tasks-edit__btn--danger" onClick={onDelete}>
-            Delete
-          </button>
-        </div>
-      ) : (
-        <div className="tasks-edit__actions">
-          <button type="button" className="upnext__quiet tasks-edit__delete" onClick={() => setConfirmDelete(true)}>
-            Delete
-          </button>
-          <span className="tasks-edit__spacer" />
-          <button type="button" className="upnext__quiet" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className="tasks-edit__btn" disabled={!canSave} onClick={submit}>
-            Save
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}

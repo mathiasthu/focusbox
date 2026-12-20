@@ -1,3 +1,8 @@
+/* Fill the dock even when the final task ends above the bottom edge. */
+.today-col__body > div:has(> .tasks-host) {
+  flex: 1;
+  background: var(--paper);
+}
 .tasks-host {
   background: var(--paper);
   min-width: 0;

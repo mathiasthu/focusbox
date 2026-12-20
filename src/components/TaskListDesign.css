@@ -100,8 +100,7 @@
   width: 100%;
   font-weight: 600;
 }
-.tasks-add fieldset .tasks-description,
-.tasks-edit .tasks-description {
+.tasks-add fieldset .tasks-description {
   width: 100%;
   padding: 4px 2px;
   border: none;

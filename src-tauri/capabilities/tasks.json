@@ -9,11 +9,14 @@
     "core:window:allow-close",
     "core:webview:allow-set-webview-zoom",
     "allow-today-close-task",
+    "allow-today-add-subtasks",
     "allow-today-reopen-task",
     "allow-todoist-tasks-list",
     "allow-todoist-task-quick-add",
     "allow-todoist-task-update",
     "allow-todoist-task-delete",
+    "allow-todoist-task-comments",
+    "allow-todoist-task-comment-add",
     "allow-claude-complete"
   ],
   "windows": ["tasks"]

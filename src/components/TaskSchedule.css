@@ -1,0 +1,69 @@
+.task-schedule {
+  min-width: 0;
+  font-size: var(--text-md);
+}
+.task-schedule__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+.task-schedule__label svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.task-schedule input {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--task-fill);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.task-schedule input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.task-schedule input::placeholder {
+  color: var(--ink-faint);
+}
+.task-schedule__shortcuts {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 3px 0 12px;
+}
+.task-schedule__shortcuts button {
+  padding: 4px 2px;
+  border: none;
+  background: none;
+  color: var(--ink-soft);
+  font: 500 var(--text-xs) var(--font-ui);
+  cursor: pointer;
+}
+.task-schedule__shortcuts button:hover:not(:disabled) {
+  color: var(--accent-deep);
+  text-decoration: underline;
+}
+.task-schedule__shortcuts button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.task-schedule__note,
+.task-schedule__error {
+  font-size: var(--text-xs);
+  margin: 4px 0 12px;
+  color: var(--ink-soft);
+}
+.task-schedule__error {
+  color: var(--danger);
+}

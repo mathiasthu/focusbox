@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-todoist-task-comment-add"
+description = "Enables the todoist_task_comment_add command without any pre-configured scope."
+commands.allow = ["todoist_task_comment_add"]
+
+[[permission]]
+identifier = "deny-todoist-task-comment-add"
+description = "Denies the todoist_task_comment_add command without any pre-configured scope."
+commands.deny = ["todoist_task_comment_add"]

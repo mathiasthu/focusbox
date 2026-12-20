@@ -2,7 +2,7 @@
 // Today view can be checked headless in a browser without Todoist, Claude or Google.
 // Never part of a real build: todayBridge.ts imports this only when MODE === "mock".
 // Sentinel for the dist check: FOCUSBOX_TODAY_MOCK_BUILD
-import type { GoogleState, TodayBridge, TodayStatus, WritableCalendar } from "./todayBridge";
+import type { GoogleState, TaskComment, TodayBridge, TodayStatus, WritableCalendar } from "./todayBridge";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
 import type { NudgePayload } from "./focusGuard";
@@ -140,6 +140,8 @@ let listed: ListTask[] = [
   lt("l18", "Fix the bike light", "pr4", 1, null),
 ];
 function mockDue(text: string): { date: string; string: string } | null {
+  const scheduled = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?$/.exec(text);
+  if (scheduled) return { date: scheduled[1] + (scheduled[2] ? "T" + scheduled[2] + ":00" : ""), string: text };
   const t = text.toLowerCase();
   const names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
   let offset: number | null = null;
@@ -161,6 +163,7 @@ function mockDue(text: string): { date: string; string: string } | null {
 
 const closed = new Map<string, { today?: TodayTask; list?: ListTask }>();
 let subSeq = 0;
+const comments = new Map<string, TaskComment[]>();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const mockBridge: TodayBridge = {
@@ -176,9 +179,24 @@ export const mockBridge: TodayBridge = {
     listed = listed.filter((t) => t.id !== id);
   },
   addSubtasks: async (_p, items) => items.length,
-  createSubtasks: async (_p, items) => {
+  comments: async id => [...(comments.get(id) ?? [])],
+  addComment: async (id, content, requestId) => {
+    await wait(100);
+    const items = comments.get(id) ?? [];
+    const prior = items.find(c => c.id === requestId);
+    if (prior) return prior;
+    const comment = { id: requestId, content, postedAt: new Date().toISOString() };
+    comments.set(id, [...items, comment]);
+    return comment;
+  },
+  createSubtasks: async (parentId, items) => {
     await wait(200);
-    return items.map(() => `mock-sub-${++subSeq}`);
+    const parent = listed.find(t => t.id === parentId);
+    return items.map(item => {
+      const id = "mock-sub-" + ++subSeq;
+      if (parent) listed.push({ ...lt(id, item.content, parent.projectId, 1, null), parentId });
+      return id;
+    });
   },
   reopenTask: async (id) => {
     await wait(100);

@@ -4570,18 +4570,15 @@ p.nudge__heading {
 }
 /* The pills share one line: a long project name is cut with dots rather than dropped to a row
    of its own, unless less than 78px is left for it. */
-.tasks-add__pills > *,
-.tasks-edit__chips > * {
+.tasks-add__pills > * {
   flex: none;
 }
-.tasks-add__pills > :last-child,
-.tasks-edit__chips > :last-child {
+.tasks-add__pills > :last-child {
   flex: 1 1 78px;
   max-width: max-content;
   min-width: 0;
 }
-.tasks-add__pills > :last-child .tasks-chip,
-.tasks-edit__chips > :last-child .tasks-chip {
+.tasks-add__pills > :last-child .tasks-chip {
   max-width: 100%;
 }
 .tasks-add:focus-within .tasks-add__pills,
@@ -4878,60 +4875,7 @@ p.nudge__heading {
 .tasks-row__status--error {
   color: var(--accent-deep);
 }
-/* Task editor: shaped like the row it replaces (ring, title, then small pills), on the
-   row's hover tint, with quiet Cancel / Delete and one Save pill. */
-.tasks-edit {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 2px -6px;
-  padding: 10px 10px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--task-fill-hover);
-}
-.tasks-edit__top {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-.tasks-edit__top .prio-ring {
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
-}
-.tasks-edit__title {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  font-family: var(--font-ui);
-  font-size: var(--text-md);
-  line-height: 1.5;
-  color: var(--ink);
-  caret-color: var(--accent);
-}
-.tasks-edit__title:focus {
-  outline: none;
-}
-.tasks-edit__title::placeholder {
-  color: var(--ink-faint);
-}
-.tasks-edit__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.tasks-edit__chips .tasks-chip {
-  padding: 0 8px;
-}
-.tasks-edit__due-hint {
-  padding: 6px 10px 4px;
-  font-size: var(--text-xs);
-  color: var(--ink-faint);
-  white-space: nowrap;
-}
+
 .tasks-chip {
   display: inline-flex;
   align-items: center;
@@ -4949,32 +4893,13 @@ p.nudge__heading {
   transition: color 0.15s, border-color 0.15s, background-color 0.15s;
 }
 .tasks-chip:hover,
-.tasks-chip--open,
-.tasks-chip--input:focus-within {
+.tasks-chip--open {
   color: var(--ink);
   border-color: var(--ink-faint);
 }
 .tasks-chip:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-.tasks-chip--input {
-  cursor: text;
-}
-.tasks-chip--input input {
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  font: inherit;
-  color: var(--ink);
-  caret-color: var(--accent);
-}
-.tasks-chip--input input:focus {
-  outline: none;
-}
-.tasks-chip--input input::placeholder {
-  color: var(--ink-faint);
 }
 .tasks-chip__text {
   min-width: 0;
@@ -5014,23 +4939,6 @@ p.nudge__heading {
   background: var(--task-fill-hover);
   font-weight: 600;
 }
-.tasks-edit__actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-.tasks-edit__spacer {
-  flex: 1;
-}
-.tasks-edit__confirm {
-  font-size: var(--text-sm);
-  color: var(--ink-soft);
-}
-.upnext__quiet.tasks-edit__delete:hover {
-  color: var(--prio-1);
-}
 .tasks-edit__btn {
   border: none;
   border-radius: var(--radius-pill);
@@ -5050,13 +4958,6 @@ p.nudge__heading {
 .tasks-edit__btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-.tasks-edit__btn--danger {
-  background: var(--danger);
-  color: var(--on-danger);
-}
-.tasks-edit__btn--danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 85%, black);
 }
 /* The whole task row opens the editor. */
 .tasks-row {

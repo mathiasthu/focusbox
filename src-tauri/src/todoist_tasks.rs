@@ -19,6 +19,7 @@ use crate::today::{get_paged, net_error, status_error, todoist_token, valid_id, 
 use crate::todoist::Todoist;
 
 const TASKS_URL: &str = "https://api.todoist.com/api/v1/tasks";
+const COMMENTS_URL: &str = "https://api.todoist.com/api/v1/comments";
 const PROJECTS_URL: &str = "https://api.todoist.com/api/v1/projects";
 const MAX_CONTENT_CHARS: usize = 500;
 const MAX_DUE_CHARS: usize = 200;
@@ -141,6 +142,66 @@ async fn send(
 fn clean_text(s: &str, max: usize) -> Option<String> {
     let s = s.trim();
     (!s.is_empty() && s.chars().count() <= max).then(|| s.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskComment {
+    id: String,
+    content: String,
+    posted_at: String,
+}
+
+fn parse_comment(value: &Value) -> Option<TaskComment> {
+    if value.get("is_deleted").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    Some(TaskComment {
+        id: value.get("id")?.as_str()?.into(),
+        content: value.get("content")?.as_str()?.into(),
+        posted_at: value.get("posted_at")?.as_str()?.into(),
+    })
+}
+
+fn parse_comments(results: &[Value]) -> Vec<TaskComment> {
+    let mut seen = std::collections::HashSet::new();
+    results.iter().filter_map(parse_comment).filter(|c| seen.insert(c.id.clone())).collect()
+}
+
+#[tauri::command]
+pub async fn todoist_task_comments(
+    td: State<'_, Arc<Todoist>>,
+    t: State<'_, Arc<Today>>,
+    id: String,
+) -> Result<Vec<TaskComment>, String> {
+    if !valid_id(&id) {
+        return Err("bad_request".into());
+    }
+    let token = todoist_token(td.inner()).await?;
+    let results = get_paged(t.http(), &token, &format!("{COMMENTS_URL}?task_id={id}")).await?;
+    Ok(parse_comments(&results))
+}
+
+fn comment_body(id: &str, content: &str, request_id: &str) -> Result<Value, String> {
+    if !valid_id(id) || !valid_request_id(request_id) {
+        return Err("bad_request".into());
+    }
+    let content = clean_text(content, 1000).ok_or("bad_request")?;
+    Ok(json!({ "task_id": id, "content": content }))
+}
+
+#[tauri::command]
+pub async fn todoist_task_comment_add(
+    td: State<'_, Arc<Todoist>>,
+    t: State<'_, Arc<Today>>,
+    id: String,
+    content: String,
+    request_id: String,
+) -> Result<TaskComment, String> {
+    let body = comment_body(&id, &content, &request_id)?;
+    let token = todoist_token(td.inner()).await?;
+    let reply = send(t.http(), reqwest::Method::POST, &token, COMMENTS_URL, Some(&request_id), Some(body)).await?;
+    parse_comment(&reply).ok_or_else(|| "bad_response".into())
 }
 
 /// What the app needs back from a quick add: the new task's id (to set a picked project,
@@ -289,6 +350,31 @@ mod tests {
             v[k] = val.clone();
         }
         v
+    }
+
+    #[test]
+    fn comment_payload_validates_scope_and_trimmed_content() {
+        assert_eq!(comment_body("t_1", "  A\nB ", "a1-b2").unwrap(), json!({"task_id": "t_1", "content": "A\nB"}));
+        assert!(comment_body("a&project_id=p", "ok", "ab").is_err());
+        assert!(comment_body("a", "ok", "ab\r\n").is_err());
+        assert!(comment_body("a", "   ", "ab").is_err());
+        assert!(comment_body("a", &"é".repeat(1000), "ab").is_ok());
+        assert!(comment_body("a", &"é".repeat(1001), "ab").is_err());
+    }
+
+    #[test]
+    fn comments_hide_deleted_entries_and_attachment_metadata() {
+        let note = json!({
+            "id": "c1", "content": "A", "posted_at": "2026-12-20T00:00:00Z",
+            "file_attachment": {"file_url": "private"}, "posted_uid": "123"
+        });
+        let mut deleted = note.clone();
+        deleted["is_deleted"] = json!(true);
+        let rows = parse_comments(&[deleted, note.clone(), note]);
+        assert_eq!(serde_json::to_value(rows).unwrap(), json!([
+            {"id": "c1", "content": "A", "postedAt": "2026-12-20T00:00:00Z"}
+        ]));
+        assert!(parse_comment(&json!({"content": "no id"})).is_none());
     }
 
     #[test]

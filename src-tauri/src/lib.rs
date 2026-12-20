@@ -39,6 +39,8 @@ macro_rules! app_commands {
             crate::todoist_tasks::todoist_task_quick_add,
             crate::todoist_tasks::todoist_task_update,
             crate::todoist_tasks::todoist_task_delete,
+            crate::todoist_tasks::todoist_task_comments,
+            crate::todoist_tasks::todoist_task_comment_add,
             crate::today::claude_set_key,
             crate::today::claude_clear_key,
             crate::today::claude_complete,
@@ -300,6 +302,8 @@ mod acl_tests {
             "todoist_task_quick_add",
             "todoist_task_update",
             "todoist_task_delete",
+            "todoist_task_comments",
+            "todoist_task_comment_add",
             "claude_set_key",
             "claude_complete",
             "google_events",
@@ -320,7 +324,8 @@ mod acl_tests {
 
         let tasks = tauri::WebviewWindowBuilder::new(&app, "tasks", Default::default()).build().unwrap();
         for cmd in ["today_close_task", "today_reopen_task", "todoist_task_quick_add",
-                    "todoist_task_update", "todoist_task_delete", "claude_complete"] {
+                    "todoist_task_update", "todoist_task_delete", "claude_complete",
+                    "today_add_subtasks", "todoist_task_comments", "todoist_task_comment_add"] {
             let r = call(&tasks, cmd);
             assert!(r.is_err() && !denied(r.clone()), "tasks must reach {cmd}: {r:?}");
         }
@@ -359,6 +364,8 @@ mod acl_tests {
             "todoist_task_quick_add",
             "todoist_task_update",
             "todoist_task_delete",
+            "todoist_task_comments",
+            "todoist_task_comment_add",
             "claude_set_key",
             "claude_clear_key",
             "claude_complete",
@@ -409,6 +416,8 @@ mod acl_tests {
             "todoist_task_quick_add",
             "todoist_task_update",
             "todoist_task_delete",
+            "todoist_task_comments",
+            "todoist_task_comment_add",
             "claude_set_key",
             "claude_clear_key",
             "claude_complete",

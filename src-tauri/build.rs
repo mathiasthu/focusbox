@@ -35,6 +35,8 @@ const COMMANDS: &[&str] = &[
     "todoist_task_quick_add",
     "todoist_task_update",
     "todoist_task_delete",
+    "todoist_task_comments",
+    "todoist_task_comment_add",
     "claude_set_key",
     "claude_clear_key",
     "claude_complete",

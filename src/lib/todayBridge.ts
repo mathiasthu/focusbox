@@ -63,7 +63,15 @@ export interface SubtaskIn {
   requestId: string;
 }
 
+export interface TaskComment {
+  id: string;
+  content: string;
+  postedAt: string;
+}
+
 export interface TodayBridge {
+  comments(id: string): Promise<TaskComment[]>;
+  addComment(id: string, content: string, requestId: string): Promise<TaskComment>;
   status(): Promise<TodayStatus>;
   tasks(): Promise<TodayTask[]>;
   closeTask(id: string, requestId: string): Promise<void>;
@@ -109,6 +117,8 @@ const real: TodayBridge = {
   claude: (model, system, user, schema, maxTokens) =>
     invoke<ClaudeReply>("claude_complete", { model, system, user, schema, maxTokens }),
   events: (timeMin, timeMax) => invoke<CalEvent[]>("google_events", { timeMin, timeMax }),
+  comments: (id) => invoke("todoist_task_comments", { id }),
+  addComment: (id, content, requestId) => invoke("todoist_task_comment_add", { id, content, requestId }),
   listTasks: () => invoke<TaskList>("todoist_tasks_list"),
   quickAddTask: (text, requestId) => invoke<{ id: string; hasDue: boolean }>("todoist_task_quick_add", { text, requestId }),
   updateTask: (id, patch, requestId) => invoke<ListTask>("todoist_task_update", { id, patch, requestId }),
