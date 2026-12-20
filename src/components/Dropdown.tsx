@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 export interface DropdownOption {
   value: string;
   label: string;
+  icon?: React.ReactNode;
 }
 
 interface Props {
@@ -112,7 +113,7 @@ export default function Dropdown({ value, options, onChange, ariaLabel, id, disa
                 close();
               }}
             >
-              {o.label}
+              {o.icon}{o.label}
             </button>
           ))}
         </div>

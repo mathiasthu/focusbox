@@ -93,8 +93,18 @@
 .detail .dropdown__menu button { white-space: normal; overflow-wrap: anywhere; }
 .detail__priority { position: relative; }
 .detail__priority .dropdown__menu { top: auto; bottom: calc(100% + 4px); }
-.detail__priority .prio-ring { position: absolute; left: 10px; top: 11px; pointer-events: none; z-index: 1; }
+.detail__priority > .prio-ring { position: absolute; left: 10px; top: 11px; pointer-events: none; z-index: 1; }
 .detail__priority .dropdown__btn { padding-left: 29px; }
+.detail__priority [role="option"] { min-height: 36px; }
+.detail__priority [aria-selected="true"]::after {
+  content: "";
+  width: 5px;
+  height: 10px;
+  border: solid var(--accent);
+  border-width: 0 1.7px 1.7px 0;
+  transform: rotate(45deg);
+  margin: 0 4px 3px auto;
+}
 .detail textarea, .detail__sub input {
   display: block;
   min-width: 0;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readSchedule, scheduleChange } from "./taskSchedule";
+import { readSchedule, scheduleChange, monthGrid, parseClock } from "./taskSchedule";
 
 const due = (date: string, rule?: string) => ({ date, string: rule ?? null, recurring: !!rule });
 
@@ -46,5 +46,22 @@ describe("task detail schedule", () => {
     expect(scheduleChange(complex, "every day at noon until 15 Feb", complex.time).dueString).toBe("every day at noon until 15 Feb");
     const missing = readSchedule({ date: "2027-01-01", recurring: true, string: null });
     expect(scheduleChange(missing, missing.day, missing.time).dueString).toBeUndefined();
+  });
+});
+
+describe("task pickers", () => {
+  it("starts weeks on Monday, crosses years and keeps leap days", () => {
+    expect(monthGrid("2026-12-20")[0]).toBe("2026-11-30");
+    expect(monthGrid("2026-12-20").slice(-1)[0]).toBe("2027-01-03");
+    expect(monthGrid("2024-02-01")).toContain("2024-02-29");
+    expect(monthGrid("2026-03-01")).toHaveLength(42);
+  });
+
+  it("accepts exact minutes and both clock formats", () => {
+    expect(parseClock("9:07 pm")).toBe("21:07");
+    expect(parseClock("12 am")).toBe("00:00");
+    expect(parseClock("12:01 PM")).toBe("12:01");
+    expect(parseClock("23:59")).toBe("23:59");
+    for (const bad of ["", "12:99", "13 pm", "24:01", "0 am"]) expect(parseClock(bad)).toBeNull();
   });
 });

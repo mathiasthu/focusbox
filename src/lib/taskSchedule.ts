@@ -27,3 +27,28 @@ export function scheduleChange(original: ReturnType<typeof readSchedule>, date: 
   const dueString = !time || original.rawRule ? day : day + (original.recurring ? " at " : " ") + time;
   return dueString.length <= 200 ? { valid: true, dueString } : invalid;
 }
+
+/** Complete Monday to Sunday rows, using local noon even on clock-change days. */
+export function monthGrid(day: string): string[] {
+  const first = new Date(day.slice(0, 7) + "-01T12:00:00");
+  const start = (first.getDay() + 6) % 7;
+  const end = new Date(first);
+  end.setMonth(first.getMonth() + 1, 0);
+  return Array.from({ length: Math.ceil((start + end.getDate()) / 7) * 7 }, (_, i) => {
+    const date = new Date(first);
+    date.setDate(1 - start + i);
+    return dayKey(date);
+  });
+}
+
+export function parseClock(text: string): string | null {
+  const match = /^(\d{1,2})(?::([0-5]\d))?\s*(am|pm)?$/i.exec(text.trim());
+  if (!match) return null;
+  const [, hours, minutes = "00", period] = match;
+  let hour = Number(hours);
+  if (period) {
+    if (hour < 1 || hour > 12) return null;
+    hour = hour % 12 + (period.toLowerCase() === "pm" ? 12 : 0);
+  }
+  return hour < 24 ? String(hour).padStart(2, "0") + ":" + minutes : null;
+}

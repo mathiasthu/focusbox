@@ -23,7 +23,11 @@ function Icon({ path }: { path: string }) {
 }
 
 const hash = "M10 3 6 21M18 3l-4 18M4 9h17M3 15h17";
-const priorities = [1, 2, 3, 4].map(n => ({ value: String(n), label: "Priority " + n }));
+const priorities = [1, 2, 3, 4].map(n => ({
+  value: String(n),
+  label: "Priority " + n,
+  icon: <span className={"prio-ring prio-ring--small prio-ring--p" + n} aria-hidden="true" />,
+}));
 
 export default function TaskDetail({ task: original, projects, subtasks, blocked, onClose, onDelete, onComplete, onSaved, onChildrenChanged }: Props) {
   // Compare edits only with what was on screen when this task opened.
