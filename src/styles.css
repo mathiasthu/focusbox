@@ -2154,8 +2154,14 @@ body.col-resizing * {
   gap: 3px;
   padding: 13px 22px;
   border-bottom: 1px solid var(--line);
-  background: var(--paper);
+  /* The same bar colour as the left column's head and the timer column, so the top of the
+     window reads as one strip; the notes page below stays paper. */
+  background: var(--bg);
   min-height: 56px;
+}
+/* On the darker bar the usual hover patch (--bg-2) is too close to see. */
+.toolbar .tool:hover:not(:disabled) {
+  background: var(--task-fill-hover);
 }
 
 .toolbar__sep {
