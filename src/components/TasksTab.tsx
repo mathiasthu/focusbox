@@ -45,6 +45,7 @@ import { MODEL_IDS } from "../lib/todaySettings";
 import { CalendarIcon, ChevronDownIcon, PlusIcon } from "./icons";
 import { Calendar, displayDay, SchedulePicker } from "./SchedulePicker";
 import { readSchedule, scheduleChange } from "../lib/taskSchedule";
+import { useSlidingMarker } from "../lib/slidingMarker";
 
 interface Props {
   /** Called after every change that reached Todoist, so the Today view loads again. */
@@ -402,6 +403,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
           ? "No open tasks."
           : `Nothing open in ${data?.projects.find((p) => p.id === shownView.projectId)?.name ?? "this project"}.`;
   const selected = data?.tasks.find(t => t.id === editing);
+  const openedAt = useRef<{ x: number; y: number } | null>(null);
   const renderItem = (t: ListTask, groupKey: GroupKey) =>
     data && (
       <li key={t.id} className={fresh === t.id ? "tasks-list__item tasks-list__item--fresh" : "tasks-list__item"}>
@@ -415,7 +417,10 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
           state={rows[t.id]}
           locked={stale || adding || restoring || composing || blocked.includes(t.id) || held.includes(t.id)}
           onComplete={(row) => complete(t, row)}
-          onOpen={() => setEditing(t.id)}
+          onOpen={(x, y) => {
+            openedAt.current = { x, y };
+            setEditing(t.id);
+          }}
         />
       </li>
     );
@@ -424,6 +429,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
     <div className="tasks-tab" ref={tab}>
       {selected && data && (
         <TaskDetail
+          origin={openedAt.current}
           key={selected.id}
           task={selected}
           projects={data.projects}
@@ -570,7 +576,8 @@ function TaskRow({
   state: RowState | undefined;
   locked: boolean;
   onComplete: (row: HTMLElement | null) => void;
-  onOpen: () => void;
+  /** Where the row was clicked, so the task view can grow from there. */
+  onOpen: (x: number, y: number) => void;
 }) {
   const pending = state?.kind === "pending";
   const p = uiPriority(task.priority);
@@ -587,7 +594,7 @@ function TaskRow({
       className={`tasks-row${pending ? " tasks-row--pending" : ""}${state?.kind === "error" ? " tasks-row--error" : ""}`}
       onClick={(e) => {
         if (pending || locked || (e.target as HTMLElement).closest("input, .tasks-link, .tasks-row__actions")) return;
-        onOpen();
+        onOpen(e.clientX, e.clientY);
       }}
     >
       <input
@@ -664,6 +671,8 @@ function ViewTabs({
   const picked = inProject ? view.projectId : undefined;
   const projectLabel =
     picked === undefined ? "Projects" : picked === null ? "All projects" : (projects.find((p) => p.id === picked)?.name ?? "Projects");
+  // The line under the active tab slides to it (TaskListDesign.css draws it).
+  useSlidingMarker(rootRef, ".tasks-views__opt--active", [view.kind, projectLabel]);
   const pick = (projectId: string | null) => {
     onView({ kind: "project", projectId });
     setOpen(false);

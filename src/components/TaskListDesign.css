@@ -23,6 +23,26 @@
   border-color: var(--accent);
   box-shadow: none;
 }
+/* Once measured (src/lib/slidingMarker.ts) one line slides between the tabs instead of each
+   tab drawing its own. A 1 px bar moved and stretched with transform only. */
+.tasks-tab .tasks-views[data-marker] .tasks-views__opt--active {
+  border-color: transparent;
+}
+.tasks-tab .tasks-views[data-marker]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left;
+  transform: translateX(var(--marker-x, 0px)) scaleX(var(--marker-w, 0));
+  pointer-events: none;
+}
+.tasks-tab .tasks-views[data-marker="ready"]::after {
+  transition: transform 0.22s var(--ease-out);
+}
 .tasks-tab .tasks-group {
   margin-top: 22px;
 }

@@ -11,6 +11,9 @@ interface Props {
   projects: ProjectRef[];
   subtasks: ListTask[];
   blocked: string[];
+  /** Where the task was clicked (viewport px): the view grows from that point. A keyboard
+   *  open reports 0,0 and grows from the middle instead. */
+  origin?: { x: number; y: number } | null;
   onClose(): void;
   onDelete(): void;
   onComplete(): void;
@@ -43,7 +46,7 @@ const priorities = [1, 2, 3, 4].map(n => ({
   icon: <span className={"prio-ring prio-ring--small prio-ring--p" + n} aria-hidden="true" />,
 }));
 
-export default function TaskDetail({ task: original, projects, subtasks, blocked, onClose, onDelete, onComplete, onSaved, onChildrenChanged }: Props) {
+export default function TaskDetail({ task: original, projects, subtasks, blocked, origin, onClose, onDelete, onComplete, onSaved, onChildrenChanged }: Props) {
   // Compare edits only with what was on screen when this task opened.
   const [task] = useState(() => ({ ...original }));
   const dialog = useRef<HTMLDialogElement>(null);
@@ -75,6 +78,10 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
   useLayoutEffect(() => {
     const node = dialog.current!;
     node.showModal();
+    if (origin && (origin.x || origin.y)) {
+      const box = node.getBoundingClientRect();
+      node.style.transformOrigin = `${origin.x - box.left}px ${origin.y - box.top}px`;
+    }
     node.focus({ preventScroll: true });
     return () => node.close();
   }, []);

@@ -1770,6 +1770,7 @@ body.col-resizing * {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
+
 .habit__menu-item {
   font-family: var(--font-ui);
   font-size: var(--text-md);
@@ -3213,6 +3214,30 @@ p.nudge__heading {
   color: var(--ink);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+/* Once measured (src/lib/slidingMarker.ts) one pill slides behind the tabs instead of the
+   active tab painting its own. The pill is a full-size layer cut to the tab's place. */
+.today-tabs {
+  position: relative;
+}
+.today-tabs[data-marker] .today-tabs__opt {
+  position: relative;
+  z-index: 1;
+}
+.today-tabs[data-marker] .today-tabs__opt--active {
+  background: transparent;
+  box-shadow: none;
+}
+.today-tabs[data-marker]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--paper);
+  clip-path: inset(3px var(--marker-r, 100%) 3px var(--marker-x, 0px) round var(--radius-md));
+  pointer-events: none;
+}
+.today-tabs[data-marker="ready"]::before {
+  transition: clip-path 0.22s var(--ease-out);
 }
 .today-tabs__opt:focus-visible {
   outline: 2px solid var(--accent);
@@ -4970,6 +4995,36 @@ p.nudge__heading {
   cursor: pointer;
 }
 
+/* Menus are warm glass: a little of what is behind them shows through, softened, with a
+   thin light edge on top. They ease in from the control that opened them. */
+.habit__menu,
+.tool-menu__panel {
+  background: color-mix(in srgb, var(--paper) 86%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), var(--shadow);
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+@keyframes menu-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+:is(.habit__menu, .tool-menu__panel) {
+  transform-origin: top;
+  animation: menu-in 0.15s var(--ease-out);
+}
+:is(.tasks-chip-menu__panel--above, .detail__priority .dropdown__menu) {
+  transform-origin: bottom;
+  animation-name: menu-in-up;
+}
+
 /* ---- Small motion ----
    New rows, cards, questions and answers rise into place once, when they appear. Nothing here
    loops. Rows leaving a list are folded by src/lib/leave.ts. */
@@ -5005,6 +5060,20 @@ p.nudge__heading {
     from {
       opacity: 0;
     }
+  }
+  @keyframes menu-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes menu-in-up {
+    from {
+      opacity: 0;
+    }
+  }
+  .today-tabs[data-marker="ready"]::before,
+  .tasks-tab .tasks-views[data-marker="ready"]::after {
+    transition: none;
   }
   @keyframes pop-mark {
     from {

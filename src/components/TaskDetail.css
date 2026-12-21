@@ -18,9 +18,23 @@
 .detail:focus-visible {
   outline: none;
 }
-.detail::backdrop { background: rgba(18, 14, 10, .42); }
+/* The app softens behind the task view. (No blur on the view itself: a backdrop filter
+   there would trap the date and time menus, which are placed against the window.) */
+.detail::backdrop {
+  background: rgba(18, 14, 10, .42);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+@keyframes detail-in {
+  from { opacity: 0; transform: scale(0.95); }
+}
+@keyframes detail-dim {
+  from { opacity: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .detail[open] { animation: task-arrive 160ms var(--ease-out); }
+  /* Grows from where the task was clicked (TaskDetail sets the origin), else from its middle. */
+  .detail[open] { animation: detail-in 180ms var(--ease-out); }
+  .detail[open]::backdrop { animation: detail-dim 180ms var(--ease-out); }
 }
 /* As tall as the task needs, up to the window: a task with no subtasks is a small view. */
 .detail__frame {

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useSlidingMarker } from "../lib/slidingMarker";
 import type { TodayState } from "../hooks/useToday";
 import {
   DAY_PX,
@@ -49,11 +50,13 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
   const tab = effectiveLeftTab(storedTab, tabs);
   const multi = tabs.length > 1;
   const labels: Record<LeftTab, string> = { today: "Today", tasks: "Tasks", habits: "Habits" };
+  const tabRow = useRef<HTMLDivElement>(null);
+  useSlidingMarker(tabRow, ".today-tabs__opt--active", [tab, tabs.length]);
   return (
     <div className="today-col">
       <div className="today-col__head">
         {multi ? (
-          <div className="today-tabs" role="tablist" aria-label="Left column">
+          <div className="today-tabs" role="tablist" aria-label="Left column" ref={tabRow}>
             {tabs.map((t, i) => (
               <button
                 key={t}
