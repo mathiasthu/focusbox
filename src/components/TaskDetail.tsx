@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { errorText, getBridge, newRequestId, type TaskComment, type TodayBridge } from "../lib/todayBridge";
 import { apiPriority, uiPriority, type ListTask, type ProjectRef, type TaskPatch } from "../lib/todoistTasks";
 import Dropdown from "./Dropdown";
@@ -22,7 +22,25 @@ function Icon({ path }: { path: string }) {
     strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
 }
 
-const hash = "M10 3 6 21M18 3l-4 18M4 9h17M3 15h17";
+/** Keeps a text box as tall as its text, also when its width changes: the view settles
+ * after it opens (a scrollbar comes or goes), and a height measured before that is wrong. */
+function useFitHeight(ref: RefObject<HTMLTextAreaElement | null>, value: string) {
+  useLayoutEffect(() => {
+    const node = ref.current!;
+    let width = -1;
+    const fit = () => {
+      if (node.clientWidth === width) return;
+      width = node.clientWidth;
+      node.style.height = "auto";
+      node.style.height = node.scrollHeight + "px";
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [ref, value]);
+}
+
 const priorities = [1, 2, 3, 4].map(n => ({
   value: String(n),
   label: "Priority " + n,
@@ -34,6 +52,7 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
   const [task] = useState(() => ({ ...original }));
   const dialog = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const [title, setTitle] = useState(task.content);
   const [description, setDescription] = useState(task.description ?? "");
   const [project, setProject] = useState(task.projectId);
@@ -47,6 +66,8 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
   const [confirm, setConfirm] = useState<"delete" | "discard" | null>(null);
   const [subtask, setSubtask] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  // The comment box stays out of the way until asked for, unless the task has comments.
+  const [talk, setTalk] = useState(false);
   const [comments, setComments] = useState<TaskComment[]>([]);
   const [reading, setReading] = useState(true);
   const [readError, setReadError] = useState("");
@@ -61,11 +82,8 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
     node.focus({ preventScroll: true });
     return () => node.close();
   }, []);
-  useLayoutEffect(() => {
-    const node = titleRef.current!;
-    node.style.height = "auto";
-    node.style.height = node.scrollHeight + "px";
-  }, [title]);
+  useFitHeight(titleRef, title);
+  useFitHeight(descriptionRef, description);
   useEffect(() => {
     let current = true;
     setReadError("");
@@ -136,7 +154,7 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
     if (!valid || !dirty || !title.trim() || unsent) return;
     void write("save", JSON.stringify(patch), async (b, rid) => onSaved(await b.updateTask(task.id, patch, rid)));
   };
-  const projectName = projects.find(p => p.id === task.projectId)?.name ?? "Task";
+  const talking = talk || comments.length > 0 || !!draft || !!readError;
   const projectOptions = projects.map(p => ({ value: p.id, label: p.name }));
   return (
     <dialog ref={dialog} className="detail" aria-label="Task details" aria-modal="true"
@@ -147,12 +165,14 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
       }}
       onClick={e => { if (e.target === dialog.current) close(); }}>
       <div className="detail__frame">
-        <header>
-          <Icon path={hash} /><strong>{projectName}</strong>
-          <button className="iconbtn" aria-label="Close task" onClick={close} disabled={!!pending}>
+        <div className="detail__tools">
+          <button className="iconbtn" title="Delete task" aria-label="Delete task" disabled={locked || !!confirm} onClick={() => setConfirm("delete")}>
+            <Icon path="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />
+          </button>
+          <button className="iconbtn" title="Close" aria-label="Close task" onClick={close} disabled={!!pending}>
             <Icon path="M6 6l12 12M18 6 6 18" />
           </button>
-        </header>
+        </div>
         <div className="detail__body" inert={!!confirm}>
           <div className="detail__main">
             <div className="detail__name">
@@ -162,11 +182,10 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
                 value={title} disabled={locked} onChange={e => setTitle(e.target.value.replace(/[\r\n]+/g, " "))}
                 onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); save(); } }} />
             </div>
-            <label className="detail__description">
-              <Icon path="M4 6h16M4 12h16M4 18h10" />
-              <textarea rows={2} placeholder="Description" aria-label="Description" maxLength={1000} value={description}
-                onChange={e => setDescription(e.target.value)} disabled={locked} />
-            </label>
+            <div className="detail__description">
+              <textarea rows={1} placeholder="Add a description" aria-label="Description" maxLength={1000} value={description}
+                ref={descriptionRef} onChange={e => setDescription(e.target.value)} disabled={locked} />
+            </div>
             <section>
               <h3>Subtasks <span>{subtasks.length || ""}</span></h3>
               {subtasks.map(child => (
@@ -193,7 +212,11 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
                 </form>
               )}
             </section>
-            <section>
+            {!talking ? (
+              <button className="detail__add detail__talk" disabled={locked || moving || reading} onClick={() => setTalk(true)}>
+                <Icon path="M5 5h14v11H10l-5 4z" />Add a comment
+              </button>
+            ) : <section>
               <h3>Comments <span>{comments.length || ""}</span></h3>
               {reading && <small role="status">Loading comments…</small>}
               {readError && <p role="alert">{readError}. <button className="tasks-link" onClick={() => setRefresh(n => n + 1)}>Retry</button></p>}
@@ -204,7 +227,7 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
                 </div>
               ))}
               <form className="detail__post" onSubmit={e => { e.preventDefault(); post(); }}>
-                <textarea aria-label="Comment" placeholder="Write a comment…" rows={2} value={draft} maxLength={1000}
+                <textarea aria-label="Comment" placeholder="Write a comment…" rows={2} value={draft} maxLength={1000} autoFocus={talk}
                   disabled={locked || moving || reading || !!readError} onChange={e => setDraft(e.target.value)}
                   onKeyDown={e => {
                     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -215,16 +238,14 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
                   <Icon path="M4 4l17 8-17 8 3-8-3-8ZM7 12h14" />
                 </button>
               </form>
-            </section>
+            </section>}
           </div>
           <aside>
             <fieldset disabled={locked}>
-              <label className="detail__label" htmlFor="detail-project"><Icon path={hash} />Project</label>
+              <label className="detail__label" htmlFor="detail-project">Project</label>
               <Dropdown id="detail-project" disabled={unsent} ariaLabel="Project" options={projectOptions} value={project} onChange={setProject} placeholder="Choose project" />
               <TaskSchedule task={task} onChange={schedule} />
-              <label className="detail__label" htmlFor="detail-priority">
-                <Icon path="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0" />Priority
-              </label>
+              <label className="detail__label" htmlFor="detail-priority">Priority</label>
               <div className="detail__priority">
                 <span className={"prio-ring prio-ring--small prio-ring--p" + priority} aria-hidden="true" />
                 <Dropdown id="detail-priority" ariaLabel="Priority" options={priorities} value={priority} onChange={setPriority} />
@@ -233,23 +254,20 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
           </aside>
         </div>
         {error && <p className="detail__error" role="alert">{error}</p>}
-        <footer>
+        {(confirm || dirty) && <footer>
           {confirm ? <>
             <span role="alert">{confirm === "delete" ? "Delete this task and its subtasks?" : "Discard unsaved changes?"}</span>
             <button className="detail__quiet btn--sm" onClick={() => setConfirm(null)}>Cancel</button>
             <button className="detail__danger btn--sm" onClick={confirm === "delete" ? onDelete : onClose}>{confirm === "delete" ? "Delete" : "Discard"}</button>
           </> : <>
-            <button className="iconbtn" title="Delete task" aria-label="Delete task" disabled={locked} onClick={() => setConfirm("delete")}>
-              <Icon path="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />
-            </button>
             {moving && <small>Save the project change before adding subtasks or comments.</small>}
             {unsent && <small>Post or clear the draft before saving or moving this task.</small>}
-            <button className="detail__quiet btn--sm" disabled={!!pending} onClick={close}>{dirty || unsent ? "Cancel" : "Close"}</button>
-            {dirty && <button className="detail__primary btn--sm" disabled={locked || !valid || !title.trim() || unsent} onClick={save}>
+            <button className="detail__quiet btn--sm" disabled={!!pending} onClick={close}>Cancel</button>
+            <button className="detail__primary btn--sm" disabled={locked || !valid || !title.trim() || unsent} onClick={save}>
               {pending === "save" ? "Saving…" : "Save"}
-            </button>}
+            </button>
           </>}
-        </footer>
+        </footer>}
       </div>
     </dialog>
   );

@@ -1,5 +1,5 @@
 .detail {
-  width: min(820px, 100vw - 48px);
+  width: min(720px, 100vw - 48px);
   max-width: none;
   max-height: none;
   padding: 0;
@@ -22,42 +22,44 @@
 @media (prefers-reduced-motion: no-preference) {
   .detail[open] { animation: task-arrive 160ms var(--ease-out); }
 }
+/* As tall as the task needs, up to the window: a task with no subtasks is a small view. */
 .detail__frame {
+  position: relative;
   display: flex;
   flex-direction: column;
-  height: min(550px, 100dvh - 48px);
+  max-height: min(620px, 100dvh - 48px);
 }
-.detail header, .detail footer, .detail__name, .detail__description, .detail__label,
-.detail__add, .detail__child, .detail__post, .detail__sub {
+.detail footer, .detail__name, .detail__add, .detail__child, .detail__post, .detail__sub {
   display: flex;
   align-items: center;
   gap: 9px;
 }
-.detail header, .detail footer {
+/* Delete and close sit over the top of the side column; there is no title bar. */
+.detail__tools {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  display: flex;
+  gap: 2px;
+}
+/* Only there while something is unsaved or being confirmed. */
+.detail footer {
   min-height: 54px;
   padding: 10px 20px;
   color: var(--ink-soft);
   font-size: var(--text-md);
   flex: none;
-}
-.detail header { border-bottom: 1px solid var(--line); }
-.detail header strong {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-weight: 500;
-}
-.detail header button, .detail__quiet { margin-left: auto; }
-.detail footer {
   border-top: 1px solid var(--line);
   flex-wrap: wrap;
 }
+.detail__quiet { margin-left: auto; }
 .detail footer small { flex: 1; }
 .detail svg { flex: none; }
 .detail__body {
-  flex: 1;
+  flex: 0 1 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 234px;
+  grid-template-columns: minmax(0, 1fr) 204px;
   min-height: 0;
 }
 .detail__main, .detail aside {
@@ -66,32 +68,44 @@
   overscroll-behavior: contain;
   padding: 26px 28px;
 }
+/* The side column is plain lines: a small label, then the value, which is the menu. */
 .detail aside {
-  padding: 24px 20px;
-  background: color-mix(in srgb, var(--bg) 70%, var(--paper));
+  padding: 58px 20px 22px;
   border-left: 1px solid var(--line);
 }
 .detail fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
-.detail__label {
-  font-size: var(--text-md);
-  font-weight: 500;
-  color: var(--ink-soft);
-  margin-bottom: 5px;
+.detail__label, .detail .task-schedule__label {
+  display: block;
+  margin: 0;
+  font: 600 var(--text-2xs) var(--font-ui);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
 }
-.detail .task-schedule {
-  margin: 16px 0;
-  padding: 15px 0;
-  border-block: 1px solid var(--line);
+.detail .task-schedule__label svg { display: none; }
+.detail .task-schedule { margin: 0; padding: 0; border: none; }
+.detail .task-schedule__label,
+.detail .task-schedule + .detail__label,
+.detail .schedule-picker + .task-schedule__label {
+  margin-top: 9px;
+  padding-top: 11px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
 }
+.detail .schedule-picker { margin-top: 0; }
 .detail .dropdown__btn {
-  width: 100%;
-  padding: 6px 8px;
+  width: calc(100% + 16px);
+  margin: 1px -8px 0;
+  padding: 4px 8px;
   color: var(--ink);
-  background: var(--task-fill);
-  border: 1px solid var(--line);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  font: var(--text-md) var(--font-ui);
+  font: 500 var(--text-md) var(--font-ui);
 }
+.detail .dropdown__btn:hover:not(:disabled) { background: var(--task-fill-hover); }
+.detail .dropdown__btn[aria-expanded="true"] { border-color: var(--line-strong); }
+.detail .dropdown__btn > svg { color: var(--ink-faint); opacity: 0; }
+.detail .dropdown__btn:hover > svg, .detail .dropdown__btn[aria-expanded="true"] > svg, .detail .dropdown__btn:focus-visible > svg { opacity: 1; }
 .detail .dropdown__menu {
   min-width: 100%;
   max-height: min(190px, 30vh);
@@ -99,8 +113,8 @@
 .detail .dropdown__menu button { white-space: normal; overflow-wrap: anywhere; }
 .detail__priority { position: relative; }
 .detail__priority .dropdown__menu { top: auto; bottom: calc(100% + 4px); }
-.detail__priority > .prio-ring { position: absolute; left: 10px; top: 11px; pointer-events: none; z-index: 1; }
-.detail__priority .dropdown__btn { padding-left: 29px; }
+.detail__priority > .prio-ring { position: absolute; left: 0; top: 11px; pointer-events: none; z-index: 1; }
+.detail__priority .dropdown__btn { padding-left: 27px; }
 .detail__priority [role="option"] { min-height: 36px; }
 .detail__priority [aria-selected="true"]::after {
   content: "";
@@ -130,21 +144,23 @@
   outline-offset: 4px;
   border-radius: var(--radius-xs);
 }
-.detail__name, .detail__description, .detail__child { align-items: flex-start; gap: 12px; }
+.detail__name, .detail__child { align-items: flex-start; gap: 12px; }
 .detail__name textarea { font: 600 var(--text-3xl)/1.35 var(--font-ui); max-height: 8em; }
 .detail__name input { margin-top: 4px; }
-.detail__description { margin-top: 14px; color: var(--ink-soft); }
-.detail__description svg { margin: 2px 1px 0 0; }
-.detail__description textarea { resize: vertical; max-height: 14em; }
-.detail section { margin: 20px 0 0 30px; }
+.detail__description { margin: 6px 0 0 30px; }
+.detail__description textarea { max-height: 14em; font-size: var(--text-md); color: var(--ink-soft); }
+.detail section { margin: 22px 0 0 30px; }
 .detail h3 {
-  margin: 0 0 8px;
-  padding-bottom: 9px;
-  font: 600 var(--text-md) var(--font-ui);
-  border-bottom: 1px solid var(--line);
+  margin: 0 0 4px;
+  font: 600 var(--text-2xs) var(--font-ui);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
 }
 .detail h3 span, .detail small, .detail time { font-size: var(--text-xs); color: var(--ink-faint); font-weight: 400; }
-.detail__child { padding: 7px 0; font-size: var(--text-md); overflow-wrap: anywhere; }
+.detail h3 span { margin-left: 4px; letter-spacing: 0; }
+.detail__child { padding: 8px 0; font-size: var(--text-md); overflow-wrap: anywhere; }
+.detail__child + .detail__child { border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
 .detail__add, .detail__quiet, .detail__primary, .detail__danger, .detail__post button {
   border-radius: var(--radius-sm);
   border: none;
@@ -155,6 +171,16 @@
 }
 .detail__add { padding: 7px 0; background: none; font-size: var(--text-md); }
 .detail__add svg, .detail__add:hover { color: var(--accent-deep); }
+/* "Add a comment": one quiet line under the subtasks until it is wanted. */
+.detail__talk {
+  width: calc(100% - 30px);
+  margin: 12px 0 0 30px;
+  padding: 14px 0 2px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--ink-faint);
+}
+.detail__talk svg { color: var(--ink-faint); }
 .detail__primary, .detail__post button { background: var(--accent-deep); color: var(--on-accent); }
 .detail__danger { color: var(--danger); }
 .detail__quiet:hover, .detail__danger:hover { background: var(--task-fill-hover); }
@@ -176,10 +202,13 @@
 .detail__error { margin: 5px 20px; color: var(--danger); font-size: var(--text-sm); }
 @media (max-width: 690px) {
   .detail { width: calc(100vw - 16px); }
-  .detail__frame { height: calc(100dvh - 18px); }
+  .detail__frame { max-height: calc(100dvh - 18px); }
   .detail__body { display: block; overflow-y: auto; overscroll-behavior: contain; }
   .detail__main, .detail aside { overflow: visible; padding: 18px; }
+  /* The buttons sit over the title's line here, so the title stops short of them. */
+  .detail__name { padding-right: 68px; }
   .detail aside { border: none; border-top: 1px solid var(--line); }
-  .detail section { margin-left: 0; }
-  .detail header, .detail footer { padding: 8px 14px; min-height: 46px; }
+  .detail section, .detail__description { margin-left: 0; }
+  .detail__talk { width: 100%; margin-left: 0; }
+  .detail footer { padding: 8px 14px; min-height: 46px; }
 }
