@@ -9,6 +9,7 @@ import {
   rowMeta,
   uiPriority,
   type ListTask,
+  dueTone,
 } from "./todoistTasks";
 
 const NOW = new Date(2026, 11, 15, 10, 0); // Tue 15 Dec 2026, 10:00 local
@@ -128,5 +129,24 @@ describe("dueFieldText", () => {
     expect(dueFieldText(task("a", null))).toBe("");
     const rec = { ...task("a", "2026-12-16"), due: { date: "2026-12-16", string: "every day", recurring: true } };
     expect(dueFieldText(rec)).toBe("every day");
+  });
+});
+
+describe("dueTone", () => {
+  const due = (date: string | null): ListTask => ({
+    id: "x", content: "x", projectId: "p", priority: 1, parentId: null,
+    due: date ? { date, string: null, recurring: false } : null,
+  });
+  it("tells late, today, tomorrow and later apart by the day, not the time", () => {
+    expect(dueTone(due("2026-12-20"), "2026-12-21")).toBe("overdue");
+    expect(dueTone(due("2026-12-21T08:00:00"), "2026-12-21")).toBe("today");
+    expect(dueTone(due("2026-12-22"), "2026-12-21")).toBe("tomorrow");
+    expect(dueTone(due("2026-12-23"), "2026-12-21")).toBe("later");
+  });
+  it("crosses the end of a month and a year", () => {
+    expect(dueTone(due("2027-01-01"), "2026-12-31")).toBe("tomorrow");
+  });
+  it("has no tone without a date", () => {
+    expect(dueTone(due(null), "2026-12-21")).toBeNull();
   });
 });

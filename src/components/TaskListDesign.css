@@ -54,6 +54,41 @@
   opacity: 0.8;
   transform: none;
 }
+/* The date carries its own colour, as in Todoist: late, today, tomorrow. */
+.tasks-row__due {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tasks-row__due--overdue { color: var(--danger); }
+.tasks-row__due--today { color: color-mix(in srgb, var(--sage) 82%, var(--ink)); }
+.tasks-row__due--tomorrow { color: color-mix(in srgb, var(--prio-2) 70%, var(--ink)); }
+/* A date button at the row's top right, there on hover or keyboard focus, so a task can
+   move to another day without opening it. */
+.tasks-tab .tasks-row { position: relative; }
+.tasks-row__actions {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+.tasks-row:hover .tasks-row__actions,
+.tasks-row__actions:focus-within,
+.tasks-row__actions:has([aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.tasks-row__actions .iconbtn {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--ink-soft);
+}
+.tasks-row__actions .iconbtn:hover:not(:disabled) { color: var(--ink); }
 /* The project sits at the right of the date line with its #, as in Todoist. */
 .tasks-row__project {
   margin-left: auto;

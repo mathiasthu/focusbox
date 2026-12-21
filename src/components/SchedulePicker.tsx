@@ -14,10 +14,13 @@ interface PickerProps {
   label: string;
   value: string;
   disabled?: boolean;
+  /** An icon instead of the value and caret: the picker as a small icon button. */
+  trigger?: ReactNode;
+  title?: string;
   children: (close: () => void) => ReactNode;
 }
 
-export function SchedulePicker({ id, label, value, disabled, children }: PickerProps) {
+export function SchedulePicker({ id, label, value, disabled, trigger, title, children }: PickerProps) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -71,8 +74,8 @@ export function SchedulePicker({ id, label, value, disabled, children }: PickerP
     if (open && e.key === "Enter") e.stopPropagation();
   }}>
     <button type="button" id={id} ref={anchor} disabled={disabled} aria-label={label + ": " + value}
-      className="dropdown__btn" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id + "-choices" : undefined}
-      onClick={() => setOpen(!open)}>{value}<Chevron direction="down" /></button>
+      className={trigger ? "iconbtn" : "dropdown__btn"} title={title} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id + "-choices" : undefined}
+      onClick={() => setOpen(!open)}>{trigger ?? <>{value}<Chevron direction="down" /></>}</button>
     {open && <div ref={panel} id={id + "-choices"} role="dialog" aria-label={"Choose " + label.toLowerCase()} className="schedule-menu">
       {children(close)}
     </div>}

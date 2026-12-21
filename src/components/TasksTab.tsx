@@ -14,7 +14,9 @@ import {
   quickFallback,
   quickPatch,
   readQuick,
+  dayKey,
   dueText,
+  dueTone,
   uiPriority,
   viewKey,
   type GroupKey,
@@ -41,6 +43,8 @@ import {
 } from "../lib/taskTopics";
 import { MODEL_IDS } from "../lib/todaySettings";
 import { CalendarIcon, ChevronDownIcon, PlusIcon } from "./icons";
+import { Calendar, displayDay, SchedulePicker } from "./SchedulePicker";
+import { readSchedule, scheduleChange } from "../lib/taskSchedule";
 
 interface Props {
   /** Called after every change that reached Todoist, so the Today view loads again. */
@@ -261,6 +265,19 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
     [],
   );
 
+  // The row's own calendar button: a new day, keeping the time the task had.
+  const reschedule = (t: ListTask, day: string) => {
+    const original = readSchedule(t.due);
+    const change = scheduleChange(original, day, day ? original.time : "");
+    const dueString = change.dueString;
+    if (!change.valid || dueString === undefined) return;
+    const rid = newRequestId();
+    run(t.id, async (b) => {
+      const updated = await b.updateTask(t.id, { dueString }, rid);
+      setData((d) => d && { ...d, tasks: d.tasks.map((x) => (x.id === updated.id ? updated : x)) });
+    });
+  };
+
   const complete = (t: ListTask, row: HTMLElement | null) => {
     const rid = newRequestId();
     run(t.id, async (b) => {
@@ -393,6 +410,8 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
           group={groupKey}
           projects={data.projects}
           showProject={showProject}
+          today={dayKey(new Date(now))}
+          onReschedule={(day) => reschedule(t, day)}
           state={rows[t.id]}
           locked={stale || adding || restoring || composing || blocked.includes(t.id) || held.includes(t.id)}
           onComplete={(row) => complete(t, row)}
@@ -534,6 +553,8 @@ function TaskRow({
   group,
   projects,
   showProject,
+  today,
+  onReschedule,
   state,
   locked,
   onComplete,
@@ -543,6 +564,9 @@ function TaskRow({
   group: GroupKey;
   projects: ProjectRef[];
   showProject: boolean;
+  /** Today's day key, for the colour of the date. */
+  today: string;
+  onReschedule: (day: string) => void;
   state: RowState | undefined;
   locked: boolean;
   onComplete: (row: HTMLElement | null) => void;
@@ -553,6 +577,8 @@ function TaskRow({
   // The priority is in the circle's colour and in words: not everyone can tell red from orange.
   const project = showProject ? projects.find((x) => x.id === task.projectId)?.name : null;
   const date = dueText(task, group);
+  const tone = dueTone(task, today);
+  const day = task.due?.recurring ? "" : readSchedule(task.due).day;
   const completing = pending && state.completing;
   return (
     // A click anywhere on the row opens the task, not just on its title; the check circle and
@@ -560,7 +586,7 @@ function TaskRow({
     <div
       className={`tasks-row${pending ? " tasks-row--pending" : ""}${state?.kind === "error" ? " tasks-row--error" : ""}`}
       onClick={(e) => {
-        if (pending || locked || (e.target as HTMLElement).closest("input, .tasks-link")) return;
+        if (pending || locked || (e.target as HTMLElement).closest("input, .tasks-link, .tasks-row__actions")) return;
         onOpen();
       }}
     >
@@ -580,8 +606,23 @@ function TaskRow({
         {task.description && <div className="tasks-row__description">{task.description}</div>}
         {(project || date) && (
           <div className="tasks-row__meta">
-            {date && <span>{date}</span>}
+            {date && (
+              <span className={`tasks-row__due tasks-row__due--${tone ?? "later"}`}>
+                <CalendarIcon size={12} strokeWidth={2} />
+                {date}
+              </span>
+            )}
             {project && <div className="tasks-row__project">{project} <b aria-hidden="true">#</b></div>}
+          </div>
+        )}
+        {/* Shown on hover or keyboard focus: a new date without opening the task. A repeating
+            task keeps its rule, so it has no quick date. */}
+        {!task.due?.recurring && (
+          <div className="tasks-row__actions">
+            <SchedulePicker id={"due-" + task.id} label="Date" value={day ? displayDay(day) : "No date"} disabled={pending || locked}
+              trigger={<CalendarIcon size={14} />} title="Change date">
+              {(close) => <Calendar value={day} choose={(d) => { close(); onReschedule(d); }} />}
+            </SchedulePicker>
           </div>
         )}
         {pending && !completing && <div className="tasks-row__status" role="status">Saving</div>}

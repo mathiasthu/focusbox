@@ -210,6 +210,19 @@ export function projectCounts(tasks: ListTask[]): Map<string, number> {
 
 /** The due part of a row's small text: overdue and later rows say which day, the others only
  *  the time (their group title is the day). */
+export type DueTone = "overdue" | "today" | "tomorrow" | "later";
+
+/** How a task's date reads at a glance, for its colour in the list: late, today, tomorrow
+ *  or further out. `today` is a day key (YYYY-MM-DD). Null without a date. */
+export function dueTone(t: ListTask, today: string): DueTone | null {
+  const p = t.due ? dueParts(t.due.date) : null;
+  if (!p) return null;
+  if (p.day < today) return "overdue";
+  if (p.day === today) return "today";
+  const [y, m, d] = today.split("-").map(Number);
+  return p.day === dayKey(new Date(y, m - 1, d + 1)) ? "tomorrow" : "later";
+}
+
 export function dueText(t: ListTask, group: GroupKey): string {
   const p = t.due ? dueParts(t.due.date) : null;
   if (!p) return "";
