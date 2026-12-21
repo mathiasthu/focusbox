@@ -3236,8 +3236,12 @@ p.nudge__heading {
   clip-path: inset(3px var(--marker-r, 100%) 3px var(--marker-x, 0px) round var(--radius-md));
   pointer-events: none;
 }
-.today-tabs[data-marker="ready"]::before {
-  transition: clip-path 0.22s var(--ease-out);
+/* clip-path, not transform: a pill stretched with scaleX would lose its round corners.
+   It repaints one small layer and moves no layout. */
+@media (prefers-reduced-motion: no-preference) {
+  .today-tabs[data-marker="ready"]::before {
+    transition: clip-path 0.22s var(--ease-out);
+  }
 }
 .today-tabs__opt:focus-visible {
   outline: 2px solid var(--accent);
@@ -5070,10 +5074,6 @@ p.nudge__heading {
     from {
       opacity: 0;
     }
-  }
-  .today-tabs[data-marker="ready"]::before,
-  .tasks-tab .tasks-views[data-marker="ready"]::after {
-    transition: none;
   }
   @keyframes pop-mark {
     from {

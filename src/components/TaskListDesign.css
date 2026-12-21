@@ -40,8 +40,10 @@
   transform: translateX(var(--marker-x, 0px)) scaleX(var(--marker-w, 0));
   pointer-events: none;
 }
-.tasks-tab .tasks-views[data-marker="ready"]::after {
-  transition: transform 0.22s var(--ease-out);
+@media (prefers-reduced-motion: no-preference) {
+  .tasks-tab .tasks-views[data-marker="ready"]::after {
+    transition: transform 0.22s var(--ease-out);
+  }
 }
 .tasks-tab .tasks-group {
   margin-top: 22px;
@@ -82,7 +84,8 @@
 }
 .tasks-row__due--overdue { color: var(--danger); }
 .tasks-row__due--today { color: color-mix(in srgb, var(--sage) 82%, var(--ink)); }
-.tasks-row__due--tomorrow { color: color-mix(in srgb, var(--prio-2) 70%, var(--ink)); }
+/* 58%: at 70% the amber was under 4:1 on light paper at this size. */
+.tasks-row__due--tomorrow { color: color-mix(in srgb, var(--prio-2) 58%, var(--ink)); }
 /* A date button at the row's top right, there on hover or keyboard focus, so a task can
    move to another day without opening it. */
 .tasks-tab .tasks-row { position: relative; }
