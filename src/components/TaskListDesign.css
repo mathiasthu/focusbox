@@ -74,6 +74,11 @@
   line-height: 1.4;
   margin: 2px 0 1px;
 }
+/* The footer draws the line at the end of the list. */
+.tasks-group:last-of-type > .tasks-list > .tasks-list__item:last-child,
+.tasks-group:last-of-type > .tasks-topic:last-child .tasks-list__item:last-child {
+  border-bottom: none;
+}
 /* The line shows where the list runs under the pinned Add task. */
 .tasks-footer {
   position: sticky;

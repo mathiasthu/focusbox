@@ -76,6 +76,10 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
   useEffect(() => {
     if (kept && data) kept.current = data;
   }, [kept, data]);
+  // A kept list may be behind Todoist (a task finished from Today's 3, or ticked here just
+  // before the tab was left). Its rows show at once but stay locked until the load lands,
+  // so a task that is already done cannot be ticked a second time.
+  const [stale, setStale] = useState(() => !!kept?.current);
   const [view, setViewState] = useState<TasksView>(loadView);
   const setView = (v: TasksView) => {
     setViewState(v);
@@ -158,6 +162,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
       if (alive.current && generation.current === ticket) {
         setData(l);
         setHeld(blocked);
+        setStale(false);
       }
     } catch (e) {
       if (alive.current && generation.current === ticket) setLoadError(errorText(e, "Todoist"));
@@ -180,11 +185,12 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
       generation.current++;
       return;
     }
-    if (syncKey !== synced.current || !data && !loadError) {
+    // `stale` again here: a load dropped by an edit (above) must run once the edit is over.
+    if (syncKey !== synced.current || !data && !loadError || stale) {
       synced.current = syncKey;
       void load();
     }
-  }, [busy, syncKey, load]);
+  }, [busy, syncKey, load, stale]);
 
   // Topic labels: only tasks Haiku hasn't sorted yet (or that changed) are sent, one call at a
   // time; a failed call isn't repeated for the same tasks until the next launch.
@@ -387,7 +393,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
           projects={data.projects}
           showProject={showProject}
           state={rows[t.id]}
-          locked={adding || restoring || composing || blocked.includes(t.id) || held.includes(t.id)}
+          locked={stale || adding || restoring || composing || blocked.includes(t.id) || held.includes(t.id)}
           onComplete={(row) => complete(t, row)}
           onOpen={() => setEditing(t.id)}
         />
