@@ -3,10 +3,14 @@ import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "../lib/store";
 import { getTaskTopicsOn } from "../lib/taskTopics";
+import { followAppearance } from "../lib/theme";
 import TasksTab from "./TasksTab";
 import "./TasksPanel.css";
 
 export default function TasksWindow() {
+  // main.tsx applied the theme once before the first paint; this window stays open for
+  // hours, so it has to follow macOS and the main window's setting after that too.
+  useEffect(followAppearance, []);
   const [snapshot, setSnapshot] = useState({ blocked: [] as string[], revision: 0, topics: getTaskTopicsOn() });
   useEffect(() => {
     const channel = new BroadcastChannel("focusbox-task-panel");
