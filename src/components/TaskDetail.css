@@ -12,6 +12,12 @@
   box-shadow: 0 24px 70px rgba(15, 10, 6, .24);
   overflow: hidden;
 }
+/* The task view takes focus as a whole when it opens; the ring belongs on the control
+   inside it that the keyboard is on, not around the window. */
+.detail:focus,
+.detail:focus-visible {
+  outline: none;
+}
 .detail::backdrop { background: rgba(18, 14, 10, .42); }
 @media (prefers-reduced-motion: no-preference) {
   .detail[open] { animation: task-arrive 160ms var(--ease-out); }

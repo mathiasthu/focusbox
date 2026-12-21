@@ -1,10 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../lib/store";
-import { fitPanel } from "../lib/taskPanel";
+import { pulledOut, windowSpot } from "../lib/taskPanel";
 import type { TaskList } from "../lib/todoistTasks";
 import TasksTab from "./TasksTab";
 import "./TasksPanel.css";
@@ -20,33 +19,20 @@ interface Props {
   topics: boolean;
 }
 
+// The Tasks tab of the left column, and its way out: the arrow, or pulling the header
+// away, opens Tasks in a window of its own (there is no floating panel inside the app).
 export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) {
-  const slot = useRef<HTMLDivElement>(null);
-  // Keep one portal target throughout a drag so a draft, undo or pending write survives docking.
-  const [host] = useState(() => document.createElement("div"));
-  const [floating, setFloating] = useState(false);
   const [detached, setDetached] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const child = useRef<Window | null>(null);
   // The list as last shown, so switching to Today or Habits and back does not start from
-  // "Loading tasks". Gone with this panel when Todoist is disconnected.
+  // "Loading tasks". It is also handed to the separate window, which sends its own back,
+  // so neither side starts empty. Gone with this panel when Todoist is disconnected.
   const kept = useRef<TaskList | null>(null);
   const stopDrag = useRef<() => void>(() => {});
   const latest = useRef({ onDock, changed: list.onChanged });
   latest.current = { onDock, changed: list.onChanged };
-
-  useLayoutEffect(() => {
-    host.className = floating ? "tasks-host tasks-host--floating" : "tasks-host";
-    (floating ? document.body : slot.current)?.append(host);
-    if (!floating) host.style.cssText = "";
-    const resize = () => place(host.offsetLeft, host.offsetTop);
-    if (floating) window.addEventListener("resize", resize);
-    return () => {
-      window.removeEventListener("resize", resize);
-      host.remove();
-    };
-  }, [host, floating]);
 
   useEffect(() => {
     const closed = () => {
@@ -80,87 +66,69 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
   useEffect(() => {
     if (!detached) return;
     const channel = new BroadcastChannel("focusbox-task-panel");
-    const send = () => channel.postMessage({ blocked: list.blocked, revision: list.revision, topics: list.topics });
-    channel.onmessage = send;
+    const send = () => channel.postMessage({ blocked: list.blocked, revision: list.revision, topics: list.topics, list: kept.current });
+    // The window says "ready" when it opens, and sends its list after each change.
+    channel.onmessage = e => {
+      if (e.data && typeof e.data === "object" && "list" in e.data) kept.current = e.data.list as TaskList | null;
+      else send();
+    };
     send();
     return () => channel.close();
   }, [detached, JSON.stringify(list.blocked), list.revision, list.topics]);
 
-
-  function place(x: number, y: number) {
-    const { left, top } = fitPanel(x, y, innerWidth, innerHeight, Math.min(420, innerWidth), Math.min(680, innerHeight - 16));
-    host.style.left = left + "px";
-    host.style.top = top + "px";
-  }
+  // Pulling the header away opens the separate window where the pointer is. A click or a
+  // small wiggle does nothing.
   function down(e: PointerEvent<HTMLElement>) {
-    if (!e.isPrimary || e.button !== 0 || (e.target as Element).closest("button")) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    if (busy || !e.isPrimary || e.button !== 0 || (e.target as Element).closest("button")) return;
     const { clientX, clientY, pointerId } = e;
-    let moving = floating;
-    // Reparenting the panel releases pointer capture on its header. Capture on
-    // the stable document body instead, including when crossing the old bounds.
-    document.body.setPointerCapture(pointerId);
     const move = (event: globalThis.PointerEvent) => {
-      if (event.pointerId !== pointerId) return;
-      const dx = event.clientX - clientX, dy = event.clientY - clientY;
-      if (!moving && Math.hypot(dx, dy) < 5) return;
-      if (!moving) {
-        moving = true;
-        setFloating(true);
-        onFloat();
-      }
-      place(rect.left + dx, rect.top + dy);
+      if (event.pointerId !== pointerId || !pulledOut(event.clientX - clientX, event.clientY - clientY)) return;
+      stop();
+      void popOut(windowSpot(event.screenX, event.screenY));
     };
     const stop = () => {
       window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
       window.removeEventListener("blur", stop);
-      document.body.removeEventListener("lostpointercapture", stop);
-      if (document.body.hasPointerCapture(pointerId)) document.body.releasePointerCapture(pointerId);
     };
     stopDrag.current = stop;
     window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
     window.addEventListener("blur", stop);
-    document.body.addEventListener("lostpointercapture", stop);
   }
-  async function popOut() {
+  async function popOut(at?: { x: number; y: number }) {
     setError(false);
     try {
-      if (isTauri) await invoke("open_tasks_window");
+      if (isTauri) await invoke("open_tasks_window", at ?? {});
       else {
-        child.current = window.open("?view=tasks", "focusbox-tasks", "popup,width=440,height=690");
+        const place = at ? `,left=${at.x},top=${at.y}` : "";
+        child.current = window.open("?view=tasks", "focusbox-tasks", "popup,width=440,height=690" + place);
         if (!child.current) throw new Error();
       }
-      setFloating(false);
       setDetached(true);
-      // The separate window loads and changes its own list; this copy would be out of date.
-      kept.current = null;
       onFloat();
     } catch { setError(true); }
   }
   function dock() {
-    if (detached) {
-      if (isTauri) void invoke("close_tasks_window").catch(() => setError(true));
-      else child.current?.close();
-    } else {
-      setFloating(false);
-      onDock();
-    }
+    if (isTauri) void invoke("close_tasks_window").catch(() => setError(true));
+    else child.current?.close();
   }
-  return <>
-    <div ref={slot} hidden={!active} />
-    {active && (detached || floating) && <div className="tasks-away">
-      <p>Tasks is {detached ? "in a separate window" : "floating"}.</p>
+  if (!active) return null;
+  // The wrapper fills the column (TasksPanel.css), so a short list has no seam under it.
+  return <div>
+    {detached ? <div className="tasks-away">
+      <p>Tasks is in a separate window.</p>
       <button className="btn btn--sm" onClick={dock}>Dock tasks</button>
       {error && <p role="alert">Close the Tasks window to dock it.</p>}
-    </div>}
-    {!detached && (active || floating) && createPortal(<>
+    </div> : <div className="tasks-host">
       <div className="tasks-bar" onPointerDown={down}>
         <svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true" fill="currentColor">
           {[4, 10].map(x => [3, 9, 15].map(y => <circle key={x*20+y} cx={x} cy={y} r="1.25" />))}
         </svg>
         <h2>Tasks</h2>
-        {floating && <button className="btn btn--sm" onClick={dock}>Dock</button>}
-        <button className="iconbtn" disabled={busy} onClick={popOut} aria-label="Open Tasks in a separate window"
+        <button className="iconbtn" disabled={busy} onClick={() => void popOut()} aria-label="Open Tasks in a separate window"
           title={busy ? "Finish editing before opening another window" : "Open Tasks in a separate window"}>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5" />
@@ -169,6 +137,6 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
       </div>
       {error && <p role="alert">Couldn’t open Tasks. Try again.</p>}
       <TasksTab {...list} onBusyChange={setBusy} kept={kept} />
-    </>, host)}
-  </>;
+    </div>}
+  </div>;
 }

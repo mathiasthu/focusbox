@@ -7,19 +7,10 @@
   background: var(--paper);
   min-width: 0;
 }
-.tasks-host--floating, .tasks-host--window {
+.tasks-host--window {
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-.tasks-host--floating {
-  position: fixed;
-  z-index: 46;
-  width: min(420px, 100vw);
-  height: min(680px, 100vh - 16px);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow);
 }
 .tasks-bar {
   position: sticky;

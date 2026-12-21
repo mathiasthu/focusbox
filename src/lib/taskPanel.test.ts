@@ -1,8 +1,14 @@
 import { expect, test } from "vitest";
-import { fitPanel } from "./taskPanel";
+import { pulledOut, windowSpot } from "./taskPanel";
 
-test("dragged panel stays reachable after resizing", () => {
-  expect(fitPanel(850, 550, 960, 600, 420, 540)).toEqual({ left: 540, top: 60 });
-  expect(fitPanel(-80, -10, 320, 400, 420, 500)).toEqual({ left: 0, top: 0 });
-  expect(fitPanel(60, 90, 1400, 900, 420, 600)).toEqual({ left: 60, top: 90 });
+test("a click or a wiggle on the Tasks header does not pull it out", () => {
+  expect(pulledOut(0, 0)).toBe(false);
+  expect(pulledOut(6, -6)).toBe(false);
+  expect(pulledOut(12, 0)).toBe(true);
+  expect(pulledOut(-9, 9)).toBe(true);
+});
+
+test("the new window opens with its header under the pointer, on screen", () => {
+  expect(windowSpot(900, 400)).toEqual({ x: 840, y: 356 });
+  expect(windowSpot(20.4, 10)).toEqual({ x: 0, y: 0 });
 });
