@@ -8,7 +8,10 @@ test("a click or a wiggle on the Tasks header does not pull it out", () => {
   expect(pulledOut(-9, 9)).toBe(true);
 });
 
-test("the new window opens with its header under the pointer, on screen", () => {
-  expect(windowSpot(900, 400)).toEqual({ x: 840, y: 356 });
-  expect(windowSpot(20.4, 10)).toEqual({ x: 0, y: 0 });
+test("the new window opens with its header under the pointer", () => {
+  expect(windowSpot(300, 200)).toEqual({ x: 240, y: 156 });
+  // Left of and above the main window is fine: that is where the pointer is.
+  expect(windowSpot(20.4, 10)).toEqual({ x: -40, y: -34 });
+  // At 125% zoom a page pixel is 1.25 points.
+  expect(windowSpot(300, 200, 1.25)).toEqual({ x: 315, y: 206 });
 });

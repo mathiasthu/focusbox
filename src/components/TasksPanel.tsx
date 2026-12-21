@@ -4,6 +4,7 @@ import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../lib/store";
 import { pulledOut, windowSpot } from "../lib/taskPanel";
+import { getStoredZoom } from "../lib/zoom";
 import type { TaskList } from "../lib/todoistTasks";
 import TasksTab from "./TasksTab";
 import "./TasksPanel.css";
@@ -84,7 +85,7 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
     const move = (event: globalThis.PointerEvent) => {
       if (event.pointerId !== pointerId || !pulledOut(event.clientX - clientX, event.clientY - clientY)) return;
       stop();
-      void popOut(windowSpot(event.screenX, event.screenY));
+      void popOut(windowSpot(event.clientX, event.clientY, getStoredZoom()));
     };
     const stop = () => {
       window.removeEventListener("pointermove", move);
@@ -103,7 +104,7 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
     try {
       if (isTauri) await invoke("open_tasks_window", at ?? {});
       else {
-        const place = at ? `,left=${at.x},top=${at.y}` : "";
+        const place = at ? `,left=${window.screenX + at.x},top=${window.screenY + window.outerHeight - window.innerHeight + at.y}` : "";
         child.current = window.open("?view=tasks", "focusbox-tasks", "popup,width=440,height=690" + place);
         if (!child.current) throw new Error();
       }
