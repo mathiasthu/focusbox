@@ -17,6 +17,7 @@ import {
 } from "../lib/todayAi";
 import { remainingEvents, clockLabel } from "../lib/todayCalendar";
 import { MODEL_IDS, type TodayModel } from "../lib/todaySettings";
+import { ArrowRightIcon, ShieldIcon, XIcon } from "./icons";
 
 const NOTE_KEY = "focusbox-ask-note-hidden";
 
@@ -233,9 +234,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
               </button>
             )}
             <button type="button" className="iconbtn ask__close" aria-label="Close" onClick={() => setOpen(false)}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                <path d="M6 6l12 12M18 6L6 18" />
-              </svg>
+              <XIcon size={14} />
             </button>
           </div>
           <div className="ask__list" ref={listRef} aria-live="polite">
@@ -268,14 +267,10 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
             ))}
             {!noteHidden && (
               <div className="ask__note">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                  <path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z" />
-                </svg>
+                <ShieldIcon size={16} />
                 <span>AI only suggests. Nothing changes in Todoist or your calendar until you tap a button.</span>
                 <button type="button" className="iconbtn ask__note-close" aria-label="Got it, hide this note" title="Got it" onClick={hideNote}>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-                    <path d="M6 6l12 12M18 6L6 18" />
-                  </svg>
+                  <XIcon size={12} strokeWidth={2} />
                 </button>
               </div>
             )}
@@ -312,9 +307,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
           onChange={(e) => setDraft(e.target.value)}
         />
         <button type="submit" className="ask__send" aria-label="Ask" disabled={busy}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
-            <path d="M5 12h14M13 6l6 6-6 6" />
-          </svg>
+          <ArrowRightIcon size={14} />
         </button>
       </form>
     </div>

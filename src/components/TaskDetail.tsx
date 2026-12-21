@@ -4,6 +4,7 @@ import { apiPriority, uiPriority, type ListTask, type ProjectRef, type TaskPatch
 import Dropdown from "./Dropdown";
 import TaskSchedule from "./TaskSchedule";
 import "./TaskDetail.css";
+import { MessageSquareIcon, PlusIcon, SendHorizontalIcon, TrashIcon, XIcon } from "./icons";
 
 interface Props {
   task: ListTask;
@@ -15,11 +16,6 @@ interface Props {
   onComplete(): void;
   onSaved(task: ListTask): void;
   onChildrenChanged(id: string | null, content?: string): void;
-}
-
-function Icon({ path }: { path: string }) {
-  return <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
-    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
 }
 
 /** Keeps a text box as tall as its text, also when its width changes: the view settles
@@ -167,10 +163,10 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
       <div className="detail__frame">
         <div className="detail__tools">
           <button className="iconbtn" title="Delete task" aria-label="Delete task" disabled={locked || !!confirm} onClick={() => setConfirm("delete")}>
-            <Icon path="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7" />
+            <TrashIcon size={17} />
           </button>
           <button className="iconbtn" title="Close" aria-label="Close task" onClick={close} disabled={!!pending}>
-            <Icon path="M6 6l12 12M18 6 6 18" />
+            <XIcon size={17} />
           </button>
         </div>
         <div className="detail__body" inert={!!confirm}>
@@ -200,7 +196,7 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
               ))}
               {subtask === null ? (
                 <button className="detail__add" disabled={locked || moving} onClick={() => setSubtask("")}>
-                  <Icon path="M5 12h14M12 5v14" />Add subtask
+                  <PlusIcon size={17} />Add subtask
                 </button>
               ) : (
                 <form className="detail__sub" onSubmit={e => { e.preventDefault(); addChild(); }}>
@@ -214,7 +210,7 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
             </section>
             {!talking ? (
               <button className="detail__add detail__talk" disabled={locked || moving || reading} onClick={() => setTalk(true)}>
-                <Icon path="M5 5h14v11H10l-5 4z" />Add a comment
+                <MessageSquareIcon size={17} />Add a comment
               </button>
             ) : <section>
               <h3>Comments <span>{comments.length || ""}</span></h3>
@@ -235,7 +231,7 @@ export default function TaskDetail({ task: original, projects, subtasks, blocked
                     }
                   }} />
                 <button title="Post comment" aria-label="Post comment" disabled={locked || moving || reading || !!readError || !draft.trim()}>
-                  <Icon path="M4 4l17 8-17 8 3-8-3-8ZM7 12h14" />
+                  <SendHorizontalIcon size={17} />
                 </button>
               </form>
             </section>}

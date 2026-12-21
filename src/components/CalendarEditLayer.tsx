@@ -20,6 +20,7 @@ import {
 import { DAY_END_HOUR, dayStartMs, minToPx, minutesIntoDay, timeLabel, timeRange, type CalEvent, type Placed } from "../lib/todayCalendar";
 import EventCard, { RECONNECT_TEXT } from "./EventCard";
 import UndoToast from "./UndoToast";
+import { UsersIcon } from "./icons";
 
 /** Up next's suggested slot: drawn here so it can be dragged to a time and become an event. */
 export interface Suggestion {
@@ -440,10 +441,7 @@ export default function CalendarEditLayer({
             >
               <span className="today-cal__event-title">
                 {guestsLabel(p.guests) && (
-                  <svg className="today-cal__guests" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" role="img" aria-label={guestsLabel(p.guests)}>
-                    <circle cx="9" cy="8" r="3.5" />
-                    <path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.6c1.9.9 3 2.8 3 5.4" />
-                  </svg>
+                  <UsersIcon className="today-cal__guests" size={12} role="img" aria-label={guestsLabel(p.guests)} />
                 )}
                 {p.title}
               </span>

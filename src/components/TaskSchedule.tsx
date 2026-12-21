@@ -3,6 +3,7 @@ import { clockLabel, type ListTask } from "../lib/todoistTasks";
 import { parseClock, readSchedule, scheduleChange } from "../lib/taskSchedule";
 import { Calendar, Clock, displayDay, SchedulePicker } from "./SchedulePicker";
 import "./TaskSchedule.css";
+import { CalendarIcon, ClockIcon } from "./icons";
 
 interface Props {
   task: ListTask;
@@ -30,10 +31,7 @@ export default function TaskSchedule({ task, onChange }: Props) {
   return (
     <div className="task-schedule">
       <label className="task-schedule__label" htmlFor={id}>
-        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="3" y="5" width="18" height="16" rx="3" />
-          <path d="M7 3v4M17 3v4M3 10h18" />
-        </svg>
+        <CalendarIcon size={16} />
         Date
       </label>
       {recurring ? (
@@ -48,10 +46,7 @@ export default function TaskSchedule({ task, onChange }: Props) {
         <p className="task-schedule__note">{rawRule ? "Edit the full repeat rule above, including time." : "Repeating task"}</p>
       )}
       <label className="task-schedule__label" htmlFor={id + "-time"}>
-        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 7v5l3 2" />
-        </svg>
+        <ClockIcon size={16} />
         Time
       </label>
       <SchedulePicker id={id + "-time"} label="Time" value={time ? (parseClock(time) ? clockLabel(time) : "Edit time") : "Add time"} disabled={rawRule}>

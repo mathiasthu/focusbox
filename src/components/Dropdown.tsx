@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDownIcon } from "./icons";
 
 export interface DropdownOption {
   value: string;
@@ -94,9 +95,7 @@ export default function Dropdown({ value, options, onChange, ariaLabel, id, disa
         onClick={() => setOpen((o) => !o)}
       >
         <span className="dropdown__text">{current?.label ?? placeholder}</span>
-        <svg className="tasks-chip__caret" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <ChevronDownIcon className="tasks-chip__caret" size={9} strokeWidth={2} />
       </button>
       {open && (
         <div ref={listRef} id={listId} className="habit__menu dropdown__menu" role="listbox" aria-label={ariaLabel}>

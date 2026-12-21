@@ -12,9 +12,6 @@
 .task-schedule__label svg {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 .task-schedule input {
   display: block;

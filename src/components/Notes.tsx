@@ -10,6 +10,7 @@ import { applyExternalDoc } from "../lib/notesThreeEditor";
 import { StepTaskItem } from "../lib/stepTaskItem";
 import { FocusedLine } from "../lib/focusedLineExtension";
 import { getPinned, storePinned, MAX_PINS, type ToolbarItemId } from "../lib/toolbarPins";
+import { ChevronDownIcon, CrosshairIcon, ListChecksIcon, ListIcon, ListOrderedIcon } from "./icons";
 
 interface Props {
   doc: NotesDoc;
@@ -152,9 +153,7 @@ function MenuBar({
         onClick={onToggle}
       >
         {trigger}
-        <svg className="tool-menu__caret" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M2.5 3.5 5 6.5l2.5-3" />
-        </svg>
+        <ChevronDownIcon className="tool-menu__caret" size={12} />
       </button>
       {open && (
         <div className="tool-menu__panel">
@@ -203,14 +202,7 @@ interface ToolbarItemDef {
   run: (c: ChainedCommands) => ChainedCommands;
 }
 
-const bulletIcon = (
-  <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-    <circle cx="3" cy="4.5" r="1.1" fill="currentColor" stroke="none" />
-    <circle cx="3" cy="9" r="1.1" fill="currentColor" stroke="none" />
-    <circle cx="3" cy="13.5" r="1.1" fill="currentColor" stroke="none" />
-    <path d="M7 4.5h8M7 9h8M7 13.5h8" />
-  </svg>
-);
+const bulletIcon = <ListIcon size={17} />;
 
 // Single source for the formatting tools: the dropdowns render the un-pinned
 // subset, the pinned row renders the pinned subset.
@@ -224,22 +216,14 @@ const TOOLBAR_ITEMS: ToolbarItemDef[] = [
   {
     id: "ordered", menu: "list", label: "Numbered list",
     icon: (
-      <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M8 4.5h7M8 9h7M8 13.5h7" />
-        <path d="M2 3.2h1.2v3M1.7 13.9h1.6M1.7 11.6c0-.6 1.5-.6 1.5.2 0 .5-1.5 1-1.5 2.1" stroke="currentColor" />
-      </svg>
+      <ListOrderedIcon size={17} />
     ),
     isActive: (a) => a.ordered, run: (c) => c.toggleOrderedList(),
   },
   {
     id: "task", menu: "list", label: "Checklist",
     icon: (
-      <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="1.5" y="2" width="6" height="6" rx="1.4" />
-        <path d="M2.8 5l1.3 1.3 2-2.4" />
-        <path d="M10.5 5h5.5M10.5 12.5h5.5" />
-        <rect x="1.5" y="9.5" width="6" height="6" rx="1.4" />
-      </svg>
+      <ListChecksIcon size={17} />
     ),
     isActive: (a) => a.task, run: (c) => c.toggleTaskList(),
   },
@@ -407,11 +391,7 @@ function Toolbar({
         disabled={!active.focusableLine}
         onClick={focusCurrentLine}
       >
-        <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="9" cy="9" r="6.75" />
-          <circle cx="9" cy="9" r="1.2" fill="currentColor" stroke="none" />
-          <path d="M9 1v2.5M9 14.5V17M1 9h2.5M14.5 9H17" />
-        </svg>
+        <CrosshairIcon size={17} />
       </Btn>
 
       {pinned.length > 0 && (

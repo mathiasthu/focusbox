@@ -40,6 +40,7 @@ import {
   type TopicCache,
 } from "../lib/taskTopics";
 import { MODEL_IDS } from "../lib/todaySettings";
+import { CalendarIcon, ChevronDownIcon, PlusIcon } from "./icons";
 
 interface Props {
   /** Called after every change that reached Todoist, so the Today view loads again. */
@@ -473,9 +474,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
         )}
         {!composing ? (
           <button type="button" className="tasks-compose" ref={addButton} disabled={editing !== null || adding} onClick={() => setComposing(true)}>
-            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-              <path d="M9 3v12M3 9h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
+            <PlusIcon size={18} />
             Add task
           </button>
         ) : (
@@ -674,9 +673,7 @@ function ViewTabs({
           </span>
         ) : null}
         <span className="tasks-views__label">{projectLabel}</span>
-        <svg className="tasks-chip__caret" width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <ChevronDownIcon className="tasks-chip__caret" size={9} strokeWidth={2} />
       </button>
       {open && (
         <div className="habit__menu tasks-views__menu" role="menu" aria-label="Projects">
@@ -742,10 +739,7 @@ function AddPills({
         ariaLabel="Due date"
         highlight={!!typed.day}
         icon={
-          <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="2" y="3" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.4" fill="none" />
-            <path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          </svg>
+          <CalendarIcon size={12} strokeWidth={2} />
         }
       >
         {(close) =>
@@ -875,9 +869,7 @@ function ChipMenu({
       >
         {icon}
         <span className="tasks-chip__text">{label}</span>
-        <svg className="tasks-chip__caret" width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
-          <path d="M2 3.5l3 3 3-3" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <ChevronDownIcon className="tasks-chip__caret" size={9} strokeWidth={2} />
       </button>
       {open && (
         <div className={`habit__menu tasks-chip-menu__panel${above ? " tasks-chip-menu__panel--above" : ""}`} role="menu" aria-label={ariaLabel}>

@@ -16,6 +16,7 @@ import { GOOGLE_UNAVAILABLE } from "../lib/todayBridge";
 import type { RankedTask } from "../lib/todayRank";
 import { alreadyPlanned } from "../lib/calendarEdit";
 import CalendarEditLayer from "./CalendarEditLayer";
+import { XIcon } from "./icons";
 
 interface Props {
   today: TodayState;
@@ -84,9 +85,7 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
         <span className="today-col__date">{dayHeading(today.now)}</span>
         {onClose && (
           <button type="button" className="iconbtn today-col__close" aria-label="Close" title="Close" onClick={onClose}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
+            <XIcon size={14} />
           </button>
         )}
       </div>

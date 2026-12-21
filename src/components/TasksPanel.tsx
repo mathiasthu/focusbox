@@ -8,6 +8,7 @@ import { getStoredZoom } from "../lib/zoom";
 import type { TaskList } from "../lib/todoistTasks";
 import TasksTab from "./TasksTab";
 import "./TasksPanel.css";
+import { ExternalLinkIcon } from "./icons";
 
 interface Props {
   revision: number;
@@ -131,9 +132,7 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
         <h2>Tasks</h2>
         <button className="iconbtn" disabled={busy} onClick={() => void popOut()} aria-label="Open Tasks in a separate window"
           title={busy ? "Finish editing before opening another window" : "Open Tasks in a separate window"}>
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5" />
-          </svg>
+          <ExternalLinkIcon size={17} />
         </button>
       </div>
       {error && <p role="alert">Couldn’t open Tasks. Try again.</p>}

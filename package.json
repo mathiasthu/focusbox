@@ -28,6 +28,7 @@
     "@tiptap/react": "^3.35.2",
     "@tiptap/starter-kit": "^3.35.2",
     "libsodium-wrappers-sumo": "^0.8.4",
+    "lucide-react": "1.94.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

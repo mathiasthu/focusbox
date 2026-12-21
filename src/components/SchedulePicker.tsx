@@ -2,13 +2,11 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode }
 import { dayKey } from "../lib/todoistTasks";
 import { monthGrid, parseClock } from "../lib/taskSchedule";
 import { timeOptions } from "./Dropdown";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
 
 function Chevron({ direction }: { direction: "left" | "right" | "down" }) {
-  return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-    strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
-    style={{ transform: "rotate(" + ({ left: 90, right: -90, down: 0 })[direction] + "deg)" }}>
-    <path d="M4 6l4 4 4-4" />
-  </svg>;
+  const Glyph = { left: ChevronLeftIcon, right: ChevronRightIcon, down: ChevronDownIcon }[direction];
+  return <Glyph size={14} />;
 }
 
 interface PickerProps {
