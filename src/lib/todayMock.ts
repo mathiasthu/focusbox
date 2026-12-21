@@ -123,6 +123,9 @@ let listed: ListTask[] = [
   lt("l2", "Send the slides to Sam", "pr4", 4, `${day(-1)}T10:00:00`),
   lt("l3", "Write the pricing page copy", "pr2", 4, `${day(0)}T09:30:00`),
   lt("l4", "Reply to the accountant", "pr5", 3, day(0)),
+  // A title that wraps and a task with a description, to check both in the list.
+  lt("l19", "Prepare the quarterly report: collect the numbers and write the summary for the team", "pr1", 4, day(0)),
+  { ...lt("l20", "Order printer paper", "pr4", 3, day(0)), description: "The office is nearly out. Two boxes of A4 from the usual shop." },
   lt("l5", "Review the onboarding emails", "pr3", 2, `${day(0)}T15:00:00`),
   lt("l6", "Pay the server invoice", "pr5", 2, day(1)),
   lt("l7", "Record the onboarding video", "pr3", 3, `${day(2)}T11:00:00`),

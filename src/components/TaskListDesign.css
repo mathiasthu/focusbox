@@ -1,4 +1,7 @@
+/* Tabs sit at the left at their own width, so the line under the active one is as wide as
+   its word. Stretched to thirds (as the old pill control was) the labels drift apart. */
 .tasks-tab .tasks-views {
+  gap: 20px;
   margin-top: 0;
   padding: 0;
   background: transparent;
@@ -7,8 +10,9 @@
   border-radius: 0;
 }
 .tasks-tab .tasks-views__opt {
-  height: 38px;
-  padding: 0 2px;
+  flex: 0 1 auto;
+  height: 34px;
+  padding: 0;
   border-radius: 0;
   border-bottom: 2px solid transparent;
   font-weight: 600;
@@ -19,26 +23,38 @@
   border-color: var(--accent);
   box-shadow: none;
 }
+.tasks-tab .tasks-group {
+  margin-top: 22px;
+}
 .tasks-tab .tasks-group__title {
   font: 700 var(--text-lg) var(--font-ui);
-  margin: 20px 0 2px;
+  margin: 0 0 4px;
+}
+/* The same small capitals as the app's other quiet labels, so a topic never reads as the
+   project line of the task above it. */
+.tasks-tab .tasks-topic__label {
+  margin: 12px 0 2px;
+  font-size: var(--text-2xs);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.tasks-tab .tasks-topic:first-child .tasks-topic__label {
+  margin-top: 8px;
 }
 .tasks-tab .tasks-row {
-  padding: 12px 6px;
+  padding: 8px 6px;
   gap: 10px;
 }
 .tasks-list__item {
   scroll-margin-bottom: 58px;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
 }
-.tasks-tab .tasks-row__title {
-  font-size: var(--text-lg);
-}
 .tasks-tab .tasks-row__check:hover:not(:disabled)::after {
   background: var(--prio);
   opacity: 0.8;
   transform: none;
 }
+/* The project sits at the right of the date line with its #, as in Todoist. */
 .tasks-row__project {
   margin-left: auto;
   overflow-wrap: anywhere;
@@ -54,14 +70,18 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   color: var(--ink-soft);
-  font-size: var(--text-sm);
-  margin: 3px 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  margin: 2px 0 1px;
 }
+/* The line shows where the list runs under the pinned Add task. */
 .tasks-footer {
   position: sticky;
   bottom: 0;
   background: var(--paper);
-  padding: 6px 0;
+  margin-top: 10px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
   z-index: 2;
 }
 .tasks-compose {
