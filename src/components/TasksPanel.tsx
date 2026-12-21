@@ -5,6 +5,7 @@ import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../lib/store";
 import { fitPanel } from "../lib/taskPanel";
+import type { TaskList } from "../lib/todoistTasks";
 import TasksTab from "./TasksTab";
 import "./TasksPanel.css";
 
@@ -28,6 +29,9 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const child = useRef<Window | null>(null);
+  // The list as last shown, so switching to Today or Habits and back does not start from
+  // "Loading tasks". Gone with this panel when Todoist is disconnected.
+  const kept = useRef<TaskList | null>(null);
   const stopDrag = useRef<() => void>(() => {});
   const latest = useRef({ onDock, changed: list.onChanged });
   latest.current = { onDock, changed: list.onChanged };
@@ -128,6 +132,8 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
       }
       setFloating(false);
       setDetached(true);
+      // The separate window loads and changes its own list; this copy would be out of date.
+      kept.current = null;
       onFloat();
     } catch { setError(true); }
   }
@@ -162,7 +168,7 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
         </button>
       </div>
       {error && <p role="alert">Couldn’t open Tasks. Try again.</p>}
-      <TasksTab {...list} onBusyChange={setBusy} />
+      <TasksTab {...list} onBusyChange={setBusy} kept={kept} />
     </>, host)}
   </>;
 }

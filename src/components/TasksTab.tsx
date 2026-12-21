@@ -21,6 +21,7 @@ import {
   type QuickFallback,
   type QuickPicks,
   type ListTask,
+  type TaskList,
   type ProjectRef,
   type TaskPatch,
   type TasksView,
@@ -50,6 +51,9 @@ interface Props {
   blocked?: string[];
   revision?: number;
   onBusyChange?: (busy: boolean) => void;
+  /** The last list, kept by the panel while this tab is away, so coming back shows it at
+   * once and loads again behind it instead of starting from "Loading tasks". */
+  kept?: { current: TaskList | null };
 }
 
 type RowState = { kind: "pending"; completing: boolean } | { kind: "error"; message: string; retry: () => void };
@@ -67,8 +71,11 @@ function loadView(): TasksView {
 // The Tasks tab of the left column, straight from Todoist, in three views: Upcoming (overdue
 // and the next 7 days), No date, and one project (or all of them). Every change goes out at
 // once; a row shows it is waiting, and on failure it stays as it was with a Retry.
-export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], revision, topics = false }: Props) {
-  const [data, setData] = useState<{ tasks: ListTask[]; projects: ProjectRef[] } | null>(null);
+export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], revision, topics = false, kept }: Props) {
+  const [data, setData] = useState<{ tasks: ListTask[]; projects: ProjectRef[] } | null>(() => kept?.current ?? null);
+  useEffect(() => {
+    if (kept && data) kept.current = data;
+  }, [kept, data]);
   const [view, setViewState] = useState<TasksView>(loadView);
   const setView = (v: TasksView) => {
     setViewState(v);
@@ -161,7 +168,8 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
   // and invalidate any in-flight snapshot before applying local writes.
   const [focus, setFocus] = useState(0);
   const syncKey = JSON.stringify([revision, focus, blocked]);
-  const synced = useRef(syncKey);
+  // Starting from a kept list still loads once: it may have changed while the tab was away.
+  const synced = useRef<string | null>(data ? null : syncKey);
   useEffect(() => {
     const refresh = () => setFocus(f => f + 1);
     window.addEventListener("focus", refresh);
