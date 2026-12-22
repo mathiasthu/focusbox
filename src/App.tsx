@@ -66,7 +66,6 @@ import {
   type ReadyUpdate,
 } from "./lib/updateSchedule";
 import { isTauri, loadState, saveState, type NotesDoc } from "./lib/store";
-import { rememberOut } from "./lib/taskPanel";
 import { getFocusedTask, clearFocused, markFocusedDone, clearDone } from "./lib/focusedLine";
 import type { SyncedTask } from "./lib/syncTypes";
 import { reconcileTasks, visibleTasks, type VisibleTask } from "./lib/taskMap";
@@ -816,8 +815,6 @@ export default function App() {
   );
   useEffect(() => {
     if (isTauri && (!todayOn || todayView.status?.todoist === false)) {
-      // Tasks is off: nothing to bring back at the next start either.
-      rememberOut(false);
       void import("@tauri-apps/api/event").then(({ emitTo }) => emitTo("tasks", "tasks-disabled")).catch(() => {
         // No detached window is open.
       });
