@@ -91,7 +91,7 @@
 .tasks-tab .tasks-row { position: relative; }
 .tasks-row__actions {
   position: absolute;
-  top: 5px;
+  top: 6px;
   right: 4px;
   opacity: 0;
   pointer-events: none;
@@ -103,9 +103,14 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* The picker's own top margin (for the task view) would push the button down onto the
+   project name; here the button stays on the title's line. */
+.tasks-row__actions .schedule-picker {
+  margin: 0;
+}
 .tasks-row__actions .iconbtn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--radius-md);
   background: var(--paper);
   box-shadow: 0 0 0 1px var(--line);
