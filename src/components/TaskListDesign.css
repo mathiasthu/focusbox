@@ -76,6 +76,37 @@
   opacity: 0.8;
   transform: none;
 }
+/* "Overdue" is a button: it opens a calendar that moves every overdue task to one day. */
+.tasks-group__title .schedule-picker {
+  margin: 0;
+}
+.tasks-group__move {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: -3px -7px;
+  padding: 3px 7px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tasks-group__move svg {
+  align-self: center;
+  color: var(--ink-faint);
+}
+.tasks-group__move:hover:not(:disabled) {
+  background: var(--task-fill-hover);
+}
+.tasks-group__move:disabled {
+  cursor: default;
+}
+.tasks-group__move:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 /* The date carries its own colour, as in Todoist: late, today, tomorrow. */
 .tasks-row__due {
   display: inline-flex;

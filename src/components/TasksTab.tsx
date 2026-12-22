@@ -64,6 +64,10 @@ interface Props {
 
 type RowState = { kind: "pending"; completing: boolean } | { kind: "error"; message: string; retry: () => void };
 
+/** The overdue tasks a new date can be given to: all but the repeating ones. */
+const movable = (tasks: ListTask[]) => tasks.filter((t) => !t.due?.recurring);
+const countText = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
 /** The last view, device-local like the left column's tab (not in the synced settings). */
 const VIEW_KEY = "focusbox-tasks-view";
 function loadView(): TasksView {
@@ -474,8 +478,32 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
         groups.map((g) => (
           <section key={g.key} className="tasks-group" aria-label={g.label}>
             <h3 className={`tasks-group__title${g.key === "overdue" ? " tasks-group__title--overdue" : ""}`}>
-              {g.label}
-              <span className="tasks-group__count">{g.tasks.length}</span>
+              {g.key === "overdue" && movable(g.tasks).length > 0 ? (
+                // Overdue is a button: pick a day and every overdue task moves there, each
+                // keeping its time. Repeating tasks keep their rule and stay.
+                <SchedulePicker id="overdue-move" label="New date for overdue tasks" value={countText(movable(g.tasks).length, "task")}
+                  disabled={stale || adding || restoring || composing || g.tasks.some((t) => rows[t.id]?.kind === "pending")}
+                  triggerClass="tasks-group__move" title="Pick a new date for the overdue tasks"
+                  trigger={<>
+                    {g.label}
+                    <span className="tasks-group__count">{g.tasks.length}</span>
+                    <ChevronDownIcon size={12} />
+                  </>}>
+                  {(close) => <>
+                    <p>
+                      Move {countText(movable(g.tasks).length, "overdue task")} to
+                      {movable(g.tasks).length < g.tasks.length && ` (${countText(g.tasks.length - movable(g.tasks).length, "repeating task")} stay as they are)`}
+                    </p>
+                    <Calendar value="" choose={(d) => {
+                      close();
+                      if (d) movable(g.tasks).forEach((t) => reschedule(t, d));
+                    }} />
+                  </>}
+                </SchedulePicker>
+              ) : <>
+                {g.label}
+                <span className="tasks-group__count">{g.tasks.length}</span>
+              </>}
             </h3>
             {showTopics
               ? groupByTopic(g.tasks, (id) => topicCache[id]?.topic ?? null).map((tg) => (
