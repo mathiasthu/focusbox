@@ -16,6 +16,14 @@ export function useSlidingMarker(row: RefObject<HTMLElement | null>, activeSelec
     if (!el) return;
     let frame = 0;
     const place = () => {
+      // Not on screen (the left column is a closed drawer in a narrow window): nothing can be
+      // measured, and a marker "placed" at zero would sweep across when the drawer opens.
+      // Start over, so the first real placement is again made without a transition.
+      if (el.clientWidth === 0) {
+        cancelAnimationFrame(frame);
+        delete el.dataset.marker;
+        return;
+      }
       const tab = el.querySelector<HTMLElement>(activeSelector);
       if (!tab) {
         el.style.setProperty("--marker-w", "0");
