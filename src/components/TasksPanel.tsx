@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "../lib/store";
-import { pulledOut, windowSpot } from "../lib/taskPanel";
+import { pulledOut, rememberOut, wasOut, windowSpot } from "../lib/taskPanel";
 import { getStoredZoom } from "../lib/zoom";
 import type { TaskList } from "../lib/todoistTasks";
 import TasksTab from "./TasksTab";
@@ -56,8 +56,20 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
       };
     }
     let live = true;
-    void WebviewWindow.getByLabel("tasks").then(w => { if (live && w) setDetached(true); });
-    const listeners = [listen("tasks-window-closed", closed), listen("tasks-changed", () => latest.current.changed())];
+    // Still open after a reload of this window, or out when the app last quit: then it
+    // comes back where it was, without changing the left tab or taking the keyboard.
+    void WebviewWindow.getByLabel("tasks").then(w => {
+      if (!live) return;
+      if (w) setDetached(true);
+      else if (wasOut()) void popOut(undefined, true);
+    });
+    const listeners = [
+      listen("tasks-window-closed", closed),
+      listen("tasks-changed", () => latest.current.changed()),
+      // Sent by the Tasks window when it is docked or closed on purpose. Quitting the app
+      // also ends that window, but sends nothing, so the window comes back next time.
+      listen("tasks-docked", () => rememberOut(false)),
+    ];
     return () => {
       live = false;
       listeners.forEach(p => void p.then(stop => stop()));
@@ -100,17 +112,20 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
     window.addEventListener("pointercancel", stop);
     window.addEventListener("blur", stop);
   }
-  async function popOut(at?: { x: number; y: number }) {
+  async function popOut(at?: { x: number; y: number }, again = false) {
     setError(false);
     try {
-      if (isTauri) await invoke("open_tasks_window", at ?? {});
+      if (isTauri) {
+        await invoke("open_tasks_window", again ? { quiet: true } : at ?? {});
+        rememberOut(true);
+      }
       else {
         const place = at ? `,left=${window.screenX + at.x},top=${window.screenY + window.outerHeight - window.innerHeight + at.y}` : "";
         child.current = window.open("?view=tasks", "focusbox-tasks", "popup,width=440,height=690" + place);
         if (!child.current) throw new Error();
       }
       setDetached(true);
-      onFloat();
+      if (!again) onFloat();
     } catch { setError(true); }
   }
   function dock() {

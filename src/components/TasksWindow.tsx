@@ -61,15 +61,27 @@ export default function TasksWindow() {
     const timer = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
+  // Every way of closing this window on purpose (Dock here, "Dock tasks" in the main
+  // window, the close button, Cmd+W) asks first. While something is being edited the
+  // answer is no. Otherwise the main window is told it was docked, so it does not open
+  // this window again at the next start; quitting the app never asks, so it does.
+  const editing = useRef(false);
+  editing.current = busy && !disabled;
+  useEffect(() => { if (!busy || disabled) setWarning(false); }, [busy, disabled]);
   useEffect(() => {
-    if (!busy || disabled) { setWarning(false); return; }
     if (!isTauri) return;
-    const off = getCurrentWindow().onCloseRequested(e => {
-      e.preventDefault();
-      setWarning(true);
+    const off = getCurrentWindow().onCloseRequested(async e => {
+      if (editing.current) {
+        e.preventDefault();
+        setWarning(true);
+        return;
+      }
+      await emitTo("main", "tasks-docked").catch(() => {
+        // The main window is gone: nothing left to tell.
+      });
     });
     return () => { void off.then(stop => stop()); };
-  }, [busy, disabled]);
+  }, []);
   if (disabled) {
     return <div className="tasks-away">
       <p>Tasks is disconnected. Reconnect in Focusbox to see your list.</p>

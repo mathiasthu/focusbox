@@ -180,10 +180,14 @@ pub fn run() {
     // launch and saves it as the window moves/resizes/closes.
     // The focus-guard nudge positions itself over the current monitor every time it opens,
     // so it must not get a remembered position/size restored on top of that.
+    // The Tasks window is tracked (its place and size are saved) but not restored here:
+    // `open_tasks_window` does that itself, because a window pulled out by its header must
+    // land under the pointer, not at its old spot.
     #[cfg(desktop)]
     let builder = builder.plugin(
         tauri_plugin_window_state::Builder::default()
-            .with_denylist(&[focusguard::NUDGE_LABEL, toast::TOAST_LABEL, tasks_window::LABEL])
+            .with_denylist(&[focusguard::NUDGE_LABEL, toast::TOAST_LABEL])
+            .skip_initial_state(tasks_window::LABEL)
             .build(),
     );
 
