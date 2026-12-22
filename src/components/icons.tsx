@@ -1,6 +1,7 @@
 import {
-  ArrowRight, Calendar, ChevronDown, ChevronLeft, ChevronRight, Clock, Crosshair, ExternalLink,
-  List, ListChecks, ListOrdered, MessageSquare, Plus, SendHorizontal, Settings, Shield, Trash, Users, X,
+  ArrowLeftRight, ArrowRight, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Coffee, Crosshair,
+  ExternalLink, List, ListChecks, ListOrdered, MessageSquare, NotebookText, PanelLeftOpen, Pause, Pencil, Play, Plus,
+  SendHorizontal, Settings, Shield, Trash, Users, X,
   type LucideIcon, type LucideProps,
 } from "lucide-react";
 
@@ -12,7 +13,15 @@ function icon(Glyph: LucideIcon) {
   };
 }
 
+export const ArrowLeftRightIcon = icon(ArrowLeftRight);
 export const ArrowRightIcon = icon(ArrowRight);
+export const CheckIcon = icon(Check);
+export const CoffeeIcon = icon(Coffee);
+export const NotebookIcon = icon(NotebookText);
+export const PanelLeftOpenIcon = icon(PanelLeftOpen);
+export const PauseIcon = icon(Pause);
+export const PencilIcon = icon(Pencil);
+export const PlayIcon = icon(Play);
 export const CalendarIcon = icon(Calendar);
 export const ChevronDownIcon = icon(ChevronDown);
 export const ChevronLeftIcon = icon(ChevronLeft);

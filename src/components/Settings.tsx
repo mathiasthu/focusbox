@@ -12,6 +12,7 @@ const zoomKeys = /\bMac/i.test(typeof navigator !== "undefined" ? navigator.user
   : "use Ctrl +, Ctrl − and Ctrl 0";
 import AccountSync from "./AccountSync";
 import FocusGuardSettings from "./FocusGuardSettings";
+import DesignSetting from "./DesignSetting";
 import TodaySettings, { ConnectionsSettings } from "./TodaySettings";
 import {
   resolveSection,
@@ -110,6 +111,10 @@ interface Props {
   demo: boolean;
   /** "Today view" section (desktop only; null hides it, e.g. in the web app). */
   today: ComponentProps<typeof TodaySettings> | null;
+  /** The classic look is showing: some switches only mean something there. */
+  classic: boolean;
+  /** The classic or the new Focusbox; null hides the row (demo, phone). */
+  design: ComponentProps<typeof DesignSetting> | null;
 }
 
 // "Check for updates" next to the version number. Found = already downloaded, so the
@@ -192,6 +197,8 @@ function SettingsDialog({
   sync,
   demo,
   today,
+  classic,
+  design,
 }: Props) {
   const [section, setSection] = useState<SettingsSectionId | undefined>(initialSection);
 
@@ -267,6 +274,7 @@ function SettingsDialog({
 
             {current === "general" && (
               <>
+            {design && <DesignSetting {...design} />}
             <div className="setting">
               <span className="setting__label">Appearance</span>
               <div className="segmented" role="group" aria-label="Theme">
@@ -505,8 +513,9 @@ function SettingsDialog({
               </div>
             )}
 
-            {/* Device-local (localStorage), not synced. */}
-            <div className="setting setting--col">
+            {/* Device-local (localStorage), not synced. The new look opens on its start button, so
+                there is nothing to remind of. */}
+            {classic && <div className="setting setting--col">
               <div className="setting__row">
                 <span className="setting__label">Remind me to start</span>
                 <div className="segmented" role="group" aria-label="Remind me to start">
@@ -533,7 +542,7 @@ function SettingsDialog({
                 seconds, once a day. Never pops up over other apps, and stays quiet during Zoom and
                 Google Meet calls.
               </span>
-            </div>
+            </div>}
 
             {isTrayAvailable && (
               <div className="setting">

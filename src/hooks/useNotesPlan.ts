@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   forgetCrossed,
   matchTask,
-  ownLinesLeft,
+  ownOpenLines,
   planLines,
   readMemory,
   startDay,
@@ -35,9 +35,11 @@ interface Args {
   day: string;
   /** Open tasks a line can stand for. */
   tasks: RankedTask[];
+  /** The new look: the list under today's date is the user's own (see ownOpenLines). */
+  dated?: boolean;
 }
 
-export function useNotesPlan({ ready, doc, day, tasks }: Args) {
+export function useNotesPlan({ ready, doc, day, tasks, dated = false }: Args) {
   const lines = useMemo(() => (ready ? planLines(doc, dateHeadingText(new Date())) : []), [ready, doc, day]); // eslint-disable-line react-hooks/exhaustive-deps
   const [memory, setMemory] = useState<PlanMemory | null>(null);
   const memoryRef = useRef<PlanMemory | null>(null);
@@ -74,9 +76,15 @@ export function useNotesPlan({ ready, doc, day, tasks }: Args) {
     return null;
   }, [current, tasks]);
 
+  const open = useMemo(() => (ready ? ownOpenLines(lines, current, dated) : []), [ready, lines, current, dated]);
+
   return {
+    /** The lines still to do in the user's own list of today, in order (the new look starts there). */
+    open,
+    /** Every top-level list line in the notes. */
+    lines,
     /** Lines left in the user's own list of today; 0 = no such list, or all done. */
-    left: ready ? ownLinesLeft(lines, current) : 0,
+    left: open.length,
     ask: ready ? ask : null,
     /** The question was answered, either way. */
     answered: (key: string) => {

@@ -746,6 +746,16 @@ body.col-resizing * {
   font-size: var(--text-xs);
   color: var(--ink-faint);
 }
+/* "Restart Focusbox to open the new version" (DesignSetting.tsx). */
+.design-restart {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.design-restart .btn {
+  flex: none;
+}
 
 .segmented {
   display: inline-flex;

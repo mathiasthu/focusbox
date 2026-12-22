@@ -201,6 +201,8 @@ pub struct GuardConfig {
     pub paused_until: u64,
     /// The start nudge: Today facts, work hours and its memory, pushed by the main window.
     pub start: StartConfig,
+    /// The new look: going back after a drift is always one press, without a typed reason.
+    pub no_reason: bool,
 }
 
 impl Default for GuardConfig {
@@ -219,6 +221,7 @@ impl Default for GuardConfig {
             idle_after_secs: 180,
             paused_until: 0,
             start: StartConfig::default(),
+            no_reason: false,
         }
     }
 }
@@ -1001,6 +1004,12 @@ pub fn reason_needed(kind: &NudgeKind, action: &str) -> bool {
             _ => false,
         },
     }
+}
+
+/// [`reason_needed`] under this config: with `no_reason` (the new look) every way back out of a
+/// drift is free. Switching to another task still asks, and so does the start nudge.
+pub fn reason_needed_for(cfg: &GuardConfig, kind: &NudgeKind, action: &str) -> bool {
+    reason_needed(kind, action) && !(cfg.no_reason && matches!(kind, NudgeKind::Drift { .. }) && action != "switch")
 }
 
 fn clip(s: &str) -> String {
@@ -2192,7 +2201,7 @@ impl Inner {
                 app_name: Some(app.name.clone()),
                 domain: app.domain.clone(),
                 drift_count: *count,
-                reason_required: *count >= 2,
+                reason_required: *count >= 2 && !self.cfg.no_reason,
                 min_reason_chars: MIN_REASON_CHARS,
                 ..Default::default()
             }),
@@ -3204,7 +3213,7 @@ pub async fn nudge_resolve<R: Runtime>(
     reason: Option<String>,
     text: Option<String>,
 ) -> Result<String, String> {
-    let (kind, task, task_key, back_bundle) = {
+    let (kind, needs_reason, task, task_key, back_bundle) = {
         let inner = state.inner.lock().map_err(|_| "guard state poisoned".to_string())?;
         let Some(kind) = inner.machine.nudge().cloned() else {
             drop(inner);
@@ -3217,8 +3226,10 @@ pub async fn nudge_resolve<R: Runtime>(
             }
             return Err("no nudge is open".into());
         };
+        let needs_reason = reason_needed_for(&inner.cfg, &kind, &action);
         (
             kind,
+            needs_reason,
             inner.cfg.task_text.clone(),
             inner.cfg.task_key.clone(),
             inner.machine.last_on_task_bundle().map(str::to_string),
@@ -3228,7 +3239,7 @@ pub async fn nudge_resolve<R: Runtime>(
     if matches!(kind, NudgeKind::Start { .. }) {
         return resolve_start(&app, &state, &action, reason.as_deref());
     }
-    if reason_needed(&kind, &action) && !valid_reason(reason.as_deref()) {
+    if needs_reason && !valid_reason(reason.as_deref()) {
         return Err(format!("a reason of at least {MIN_REASON_CHARS} characters is required"));
     }
     let mut result = "ok".to_string();
@@ -3392,6 +3403,7 @@ mod tests {
             idle_after_secs: 180,
             paused_until: 0,
             start: StartConfig::default(),
+            no_reason: false,
         }
     }
 
@@ -3796,6 +3808,22 @@ mod tests {
         }
         assert!(reason_needed(&first, "switch"), "switching always needs a reason");
         assert!(reason_needed(&repeat, "switch"));
+    }
+
+    #[test]
+    fn the_new_look_goes_back_without_a_reason() {
+        let off = FrontApp { bundle_id: None, name: "Slack".into(), domain: None, is_self: false, ..Default::default() };
+        let repeat = NudgeKind::Drift { app: off, count: 3 };
+        let classic = cfg();
+        let new = GuardConfig { no_reason: true, ..cfg() };
+        for action in ["back", "park", "allow"] {
+            assert!(reason_needed_for(&classic, &repeat, action));
+            assert!(!reason_needed_for(&new, &repeat, action), "{action} is one press");
+        }
+        assert!(reason_needed_for(&new, &repeat, "switch"), "changing the task still asks");
+        // An older window doesn't send the field: the classic rule applies.
+        let old: GuardConfig = serde_json::from_str("{}").unwrap();
+        assert!(!old.no_reason);
     }
 
     #[test]

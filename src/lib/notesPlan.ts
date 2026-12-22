@@ -14,6 +14,8 @@ export interface PlanLine {
   done: boolean;
   /** In the list the app itself wrote when Today's 3 was confirmed. */
   fromApp: boolean;
+  /** Where it stands in the notes, for as long as they don't change. */
+  path: number[];
 }
 
 export interface PlanMemory {
@@ -32,7 +34,7 @@ export function planLines(doc: NotesDoc, heading: string): PlanLine[] {
   const appList = findTodayBlock(doc, heading)?.listIndexes[0] ?? -1;
   return noteChecklistItems(doc)
     .filter((i) => i.depth === 0)
-    .map((i) => ({ text: i.text, key: norm(i.text), done: i.done, fromApp: i.path[0] === appList }));
+    .map((i) => ({ text: i.text, key: norm(i.text), done: i.done, fromApp: i.path[0] === appList, path: i.path }));
 }
 
 export function startDay(day: string, lines: PlanLine[]): PlanMemory {
@@ -50,12 +52,21 @@ export function readMemory(raw: unknown, day: string): PlanMemory | null {
   return { day, old: m.old, crossed: m.crossed };
 }
 
+/**
+ * The lines still to do in today's own list, in order; empty when there is no such list. In the
+ * classic look the list under today's date is the one the app wrote itself, so it doesn't count.
+ * The new look writes no list, so there (`dated`) it is the user's, whenever it was written.
+ */
+export function ownOpenLines(lines: PlanLine[], memory: PlanMemory | null, dated = false): PlanLine[] {
+  if (!memory) return [];
+  const old = new Set(memory.old);
+  const own = lines.filter((l) => (l.fromApp ? dated : !old.has(l.key)));
+  return own.length >= MIN_LINES ? own.filter((l) => !l.done) : [];
+}
+
 /** Lines still to do in today's own list; 0 when there is no such list. */
 export function ownLinesLeft(lines: PlanLine[], memory: PlanMemory | null): number {
-  if (!memory) return 0;
-  const old = new Set(memory.old);
-  const own = lines.filter((l) => !l.fromApp && !old.has(l.key));
-  return own.length >= MIN_LINES ? own.filter((l) => !l.done).length : 0;
+  return ownOpenLines(lines, memory).length;
 }
 
 /** Bring `crossed` in line with an edit. Only a line seen open and then done counts as crossed off. */

@@ -98,6 +98,15 @@ function weekday(now: number): string {
 
 export interface PendingDone {
   item: RankedTask;
+  /** Look at Todoist first: the task may have been ticked somewhere else since its clock started. */
+  check?: boolean;
+}
+
+/** Whether a task is still the one that was started: open, with the same due date. A repeating task
+ *  that was ticked elsewhere keeps its id and moves on, and must not be closed twice. */
+export function stillOpen(tasks: TodayTask[], task: TodayTask): boolean {
+  const now = tasks.find((t) => t.id === task.id);
+  return !!now && now.due === task.due;
 }
 
 export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items: RankedTask[]) => void) {
@@ -470,7 +479,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
       }
       try {
         const b = await getBridge();
-        await b.closeTask(id, newRequestId());
+        if (!p.check || stillOpen(await b.tasks(), p.item.task)) await b.closeTask(id, newRequestId());
         tasksRef.current = tasksRef.current.filter((t) => t.id !== id);
         const rest = rankedRef.current ? rankedRef.current.filter((x) => x.task.id !== id) : null;
         rankedRef.current = rest;
@@ -491,13 +500,13 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   );
 
   const done = useCallback(
-    (item: RankedTask) => {
+    (item: RankedTask, check = false) => {
       if (pendingRef.current) {
         // A second Done while one is waiting: send the first one now.
         if (doneTimer.current) clearTimeout(doneTimer.current);
         void commitDone(pendingRef.current);
       }
-      const p = { item };
+      const p: PendingDone = { item, check };
       pendingRef.current = p;
       setPendingDone(p);
       doneTimer.current = setTimeout(() => void commitDone(p), UNDO_MS);
@@ -512,6 +521,14 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     setPendingDone(null);
     reconcileTo(rankedRef.current);
   }, [reconcileTo]);
+
+  /** Send a Done that is still in its undo window, and wait for it (before a restart). */
+  const flushDone = useCallback(async () => {
+    const p = pendingRef.current;
+    if (!p) return;
+    if (doneTimer.current) clearTimeout(doneTimer.current);
+    await commitDone(p);
+  }, [commitDone]);
 
   // Closing the window inside the undo window: send it now rather than lose it.
   useEffect(() => {
@@ -635,6 +652,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     refreshEvents: () => refreshEvents(status),
     done,
     undoDone,
+    flushDone,
     three,
     current,
     confirmThree,

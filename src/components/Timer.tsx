@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { nextTickDelay } from "../lib/timerTick";
 
 /** What App can do to the timer from outside: exactly what the Start button does. */
@@ -14,6 +14,31 @@ export interface TimerHandle {
    * `keepTask` true it calls neither, so the notes Focus line stays: it only starts a fresh
    * countdown from the finished state, like the extend buttons after a finish. */
   restart: (minutes: number | null, keepTask: boolean) => boolean;
+  /** A fresh block in place of whatever the clock is doing, running or not, without telling
+   * anyone (no onReset). Null = the current length. */
+  begin: (minutes: number | null) => void;
+  /** Hold the running countdown, like the Pause button. */
+  pause: () => void;
+  /** Back to idle at the set duration, without telling anyone (no onReset): the task it ran on
+   * is finished, so its clock goes with it. */
+  clear: () => void;
+}
+
+/** The countdown as the new look draws it (components/dot). The logic stays in this file. */
+export interface TimerView {
+  status: "set timer" | "focusing" | "paused" | "time's up";
+  /** Length of this block and what is left of it, in milliseconds. */
+  durationMs: number;
+  remainingMs: number;
+  /** A fresh block of `minutes`, from any state. */
+  run: (minutes: number) => void;
+  /** Carry on after a pause. */
+  resume: () => void;
+  pause: () => void;
+  /** More time: longer while it runs, a new block once it ran out. */
+  extend: (minutes: number) => void;
+  /** Back to idle. */
+  clear: () => void;
 }
 
 const PRESETS = [
@@ -70,9 +95,11 @@ interface Props {
   startLabel?: string;
   /** Tooltip on that button. */
   startTitle?: string;
+  /** Draws the timer instead of the dial and its buttons (the new look). */
+  children?: (t: TimerView) => ReactNode;
 }
 
-export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, controlRef, startLabel = "Start", startTitle }: Props) {
+export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, controlRef, startLabel = "Start", startTitle, children }: Props) {
   const [durationSec, setDurationSec] = useState(30 * 60);
   // Remaining time in milliseconds — drives both the readout and the ring.
   const [remainingMs, setRemainingMs] = useState(30 * 60 * 1000);
@@ -132,7 +159,7 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
   const dashOffset = CIRC * (1 - fraction);
   const displaySec = Math.ceil(remainingMs / 1000);
 
-  const status = finished
+  const status: TimerView["status"] = finished
     ? "time's up"
     : running
       ? "focusing"
@@ -215,9 +242,28 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
       start: () => startRef.current(),
       startFor: (m: number) => startForRef.current(m),
       restart: (m: number | null, keepTask: boolean) => restartRef.current(m, keepTask),
+      begin: (m: number | null) => beginRef.current(m),
+      pause: () => pauseRef.current(),
+      clear: () => clearRef.current(),
     }),
     [],
   );
+  const beginRef = useRef<(minutes: number | null) => void>(() => {});
+  beginRef.current = (minutes: number | null) => {
+    const sec = minutes === null ? durationSec : Math.round(Math.min(999, Math.max(1, minutes)) * 60);
+    if (sec > 0) addTime(sec);
+  };
+  const pauseRef = useRef(() => {});
+  pauseRef.current = () => {
+    if (running) pause();
+  };
+  const clearRef = useRef(() => {});
+  clearRef.current = clear;
+  function clear() {
+    setRunning(false);
+    setFinished(false);
+    setRemainingMs(durationMs);
+  }
   function reset() {
     const wasFinished = finished;
     setRunning(false);
@@ -236,6 +282,25 @@ export default function Timer({ onTimeUpReset, onReset, onTick, onFinish, contro
     endRef.current = Date.now() + sec * 1000;
     firedRef.current = false;
     setRunning(true);
+  }
+
+  if (children) {
+    const block = (minutes: number) => Math.round(Math.min(999, Math.max(1, minutes)) * 60);
+    return children({
+      status,
+      durationMs,
+      remainingMs,
+      run: (minutes) => addTime(block(minutes)),
+      resume: start,
+      pause,
+      extend: (minutes) => {
+        if (!running) return addTime(block(minutes));
+        endRef.current += minutes * 60_000;
+        setDurationSec((d) => d + minutes * 60);
+        setRemainingMs(Math.max(0, endRef.current - Date.now()));
+      },
+      clear,
+    });
   }
 
   return (

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadLater } from "./lib/loadLater";
 import { applyZoom, getStoredZoom, storeZoom, zoomForKey, zoomSupported } from "./lib/zoom";
-import { isReloadKey, reloadApp } from "./lib/reload";
+import { isReloadKey, reloadApp, restartApp } from "./lib/reload";
+import { runningDesign } from "./lib/design";
 import { getTaskTopicsOn, storeTaskTopicsOn } from "./lib/taskTopics";
 import type { Editor } from "@tiptap/react";
 import Timer, { type TimerHandle } from "./components/Timer";
@@ -31,7 +32,7 @@ import { useToday } from "./hooks/useToday";
 import { useNotesThree } from "./hooks/useNotesThree";
 import { useNotesPlan } from "./hooks/useNotesPlan";
 import { useMedia } from "./hooks/useMedia";
-import { getBridge } from "./lib/todayBridge";
+import { errorText, getBridge, newRequestId } from "./lib/todayBridge";
 import {
   getLeftTab,
   getTodayEnabled,
@@ -67,8 +68,13 @@ import {
 } from "./lib/updateSchedule";
 import { isTauri, loadState, saveState, type NotesDoc } from "./lib/store";
 import { getFocusedTask, clearFocused, markFocusedDone, clearDone } from "./lib/focusedLine";
+import { addThought, focusedLine, focusLine, setLineDone } from "./lib/notesLater";
+import { clockAfterDone, planTaskStart } from "./lib/timerStart";
+import type { DotTask } from "./lib/dotTasks";
+import type { StartFromOutside } from "./components/dot/DotView";
+import type { Added } from "./components/dot/DotCore";
 import type { SyncedTask } from "./lib/syncTypes";
-import { reconcileTasks, visibleTasks, type VisibleTask } from "./lib/taskMap";
+import { newTaskId, reconcileTasks, visibleTasks, type VisibleTask } from "./lib/taskMap";
 import { appendTaskLines } from "./lib/notesEdit";
 import { addLinesToNotes } from "./lib/notesAsk";
 import { useSync } from "./hooks/useSync";
@@ -155,6 +161,9 @@ import { SettingsIcon } from "./components/icons";
 const Settings = loadLater(() => import("./components/Settings"));
 const GuardStats = loadLater(() => import("./components/GuardStats"));
 const TasksTab = loadLater(() => import("./components/TasksPanel"));
+// The new look. Fetched at once when it is the one that shows, never otherwise.
+const DotView = loadLater(() => import("./components/dot/DotView"));
+if (runningDesign === "dot") void DotView.preload();
 const PRELOAD_AFTER_MS = 3000;
 
 export default function App() {
@@ -163,6 +172,9 @@ export default function App() {
   const [mobileWeb, setMobileWeb] = useState(
     () => !isTauri && window.matchMedia("(max-width: 700px)").matches,
   );
+  // The new look (Settings > General, after a restart). Same data and same plumbing; only what is
+  // drawn differs. The phone page and the demo keep the classic one.
+  const dot = runningDesign === "dot" && !mobileWeb && !demo;
   const [tasks, setTasks] = useState<SyncedTask[]>([]);
   const [notesDoc, setNotesDoc] = useState<NotesDoc>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -223,6 +235,11 @@ export default function App() {
   const [updateError, setUpdateError] = useState(false);
   const editorRef = useRef<Editor | null>(null);
   const [lineDragging, setLineDragging] = useState(false);
+  // The newest notes and tasks for handlers that run a moment after the render they came from.
+  const notesNow = useRef<NotesDoc>(notesDoc);
+  notesNow.current = notesDoc;
+  const tasksNow = useRef<SyncedTask[]>(tasks);
+  tasksNow.current = tasks;
   const focusTask = getFocusedTask(notesDoc);
   // "Start the timer for this task?" (in-app only). Device-local preference.
   const timerRef = useRef<TimerHandle>(null);
@@ -425,7 +442,7 @@ export default function App() {
   // whenever the window regains focus. Same-string updates are no-ops, so this is cheap.
   // Only runs while the tracker is on.
   useEffect(() => {
-    if (!habitsEnabled || demo) return;
+    if ((!habitsEnabled && !dot) || demo) return;
     const refresh = () => setToday(dayKey(new Date()));
     refresh();
     const timer = setInterval(refresh, 60_000);
@@ -434,7 +451,7 @@ export default function App() {
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [habitsEnabled, demo]);
+  }, [habitsEnabled, demo, dot]);
 
   // Persist the "menubar timer" preference.
   useEffect(() => {
@@ -509,7 +526,7 @@ export default function App() {
     setIdleSince((prev) => nextIdleSince(prev, startCardKey, timerStatus, Date.now()));
   }, [startCardKey, timerStatus]);
   const startPromptInput = {
-    enabled: remindStart && !mobileWeb,
+    enabled: remindStart && !mobileWeb && !dot,
     cardKey: startCardKey,
     timerStatus,
     idleSince,
@@ -600,7 +617,8 @@ export default function App() {
 
   // ---- task editing: reconcile the slim UI list into the canonical SyncedTask[] ----
   function updateTasks(next: VisibleTask[]) {
-    const reconciled = reconcileTasks(tasks, next, Date.now());
+    const reconciled = reconcileTasks(tasksNow.current, next, Date.now());
+    tasksNow.current = reconciled;
     setTasks(reconciled);
     saveState({ tasks: reconciled });
     sync.notifyTasksChanged();
@@ -609,6 +627,7 @@ export default function App() {
   function updateNotes(next: NotesDoc) {
     // A step of Today's 3 ticked or unticked here goes on to Todoist (only while Today is on).
     notesThree.noteChanged(next);
+    notesNow.current = next;
     setNotesDoc(next);
     saveState({ notesDoc: next });
     sync.notifyNotesChanged(Date.now());
@@ -783,7 +802,8 @@ export default function App() {
   // jump to a task's line when its timer starts.
   const notesThree = useNotesThree({
     enabled: todayOn,
-    mode: notesMode,
+    // The new look shows the small steps itself, so nothing is copied into the notes.
+    mode: dot ? "off" : notesMode,
     editorRef,
     status: todayView.status,
     tasks: todayView.tasks,
@@ -795,14 +815,26 @@ export default function App() {
     () => (todayView.ranked ?? []).filter((r) => r.task.id !== todayView.pendingDone?.item.task.id),
     [todayView.ranked, todayView.pendingDone],
   );
-  const notesPlan = useNotesPlan({ ready: todayOn && loaded, doc: notesDoc, day: todayView.today, tasks: openTasks });
+  const notesPlan = useNotesPlan({
+    ready: (todayOn || dot) && loaded,
+    doc: notesDoc,
+    day: todayOn ? todayView.today : today,
+    tasks: openTasks,
+    dated: dot,
+  });
+  // The new look works with the line itself, without the points under it.
+  const dotFocus = useMemo(() => (dot ? focusedLine(notesDoc) : null), [dot, notesDoc]);
+  const dotStart = useRef<StartFromOutside | null>(null);
   const crossedOff = notesPlan.ask;
   const todayTaskOnTimer = !!todayView.current && todayView.activeId === todayView.current.task.id;
   // What the guard watches: an unfinished Focus line wins, else the Today task the timer
   // runs on (nothing here changes the config pushed for a notes Focus line alone).
   const timerTodayTitle =
     todayOn && todayView.activeId ? (todayView.ranked?.find((r) => r.task.id === todayView.activeId)?.title ?? null) : null;
-  const guardTaskNow = guardTask(focusText === null ? null : { text: focusText, done: focusDone }, timerTodayTitle);
+  const guardTaskNow = guardTask(
+    focusText === null ? null : { text: dotFocus?.text ?? focusText, done: focusDone },
+    timerTodayTitle,
+  );
   // Start nudge: Today's facts and the remembered answers travel inside the guard config.
   // The push depends on the serialised payload, never on todayView objects (App re-renders
   // on every timer frame).
@@ -832,9 +864,10 @@ export default function App() {
   const startKey = JSON.stringify(startConfig);
   useEffect(() => {
     if (!guardSupported || !loaded) return;
-    void pushGuardConfig(
-      buildGuardConfig(guardPrefs, guardTaskNow, guardTimer, allowOverrides, alwaysAllow, pausedUntil, startConfig),
-    );
+    void pushGuardConfig({
+      ...buildGuardConfig(guardPrefs, guardTaskNow, guardTimer, allowOverrides, alwaysAllow, pausedUntil, startConfig),
+      noReason: dot,
+    });
   }, [guardSupported, loaded, guardPrefs, guardTaskNow?.text, guardTaskNow?.done, guardTimer, allowOverrides, alwaysAllow, pausedUntil, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!guardSupported) return;
@@ -856,6 +889,8 @@ export default function App() {
   guardEventsRef.current = {
     onSwitch: () => {
       setSettingsOpen(false);
+      // The new look picks the next task on its start screen, so the clock stops too.
+      if (dot) timerRef.current?.clear();
       handleTimerReset();
     },
     onAllow: (e) => {
@@ -876,6 +911,11 @@ export default function App() {
     onStartTimer: ({ taskId }) => {
       const plan = planStartTimer(timerStatus, taskId ?? null, [...todayView.three.three, ...(todayView.ranked ?? [])]);
       if (plan.kind === "none") return; // Rust's 5 s timeout brings the window forward
+      if (dot) {
+        // The same road as the round button, so the screen, the guard and the clock agree.
+        if (timerStatus !== "focusing") dotStart.current?.(plan.kind === "task" ? plan.id : null, plan.kind === "task" ? plan.minutes : null);
+        return;
+      }
       if (plan.kind === "plain") {
         if (plan.reset) timerRef.current?.restart(null, true);
         else timerRef.current?.start();
@@ -949,15 +989,129 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [todayOn, reloadToday]);
 
-  /** Start on a task (Up next, or an Ask answer): set the timer to its length if it has one. */
+  /** Start on a task (Up next, or an Ask answer): set the timer to its length if it has one. A
+   *  clock that is already running doesn't make the button do nothing (timerStart.ts). */
   function startTodayTask(minutes: number | null, taskId: string) {
+    if (dot) return dotStart.current?.(taskId || null, minutes);
     const t = timerRef.current;
     if (!t) return;
-    const started = minutes && minutes > 0 ? t.startFor(minutes) : t.start();
+    const onLine = !!focusTask && !focusTask.done;
+    const plan = taskId ? planTaskStart(timerStatus, todayView.activeId, taskId, onLine) : "start";
+    if (plan === "none") return;
+    const length = minutes && minutes > 0 ? minutes : null;
+    let started = true;
+    if (plan === "switch") {
+      if (onLine) updateNotes(clearFocused(notesNow.current)); // the clock leaves that line
+      t.begin(length);
+    } else if (plan === "restart") started = t.restart(length, false);
+    else if (plan === "start") started = length ? t.startFor(length) : t.start();
     if (started && taskId) {
       todayView.setActiveId(taskId);
       notesThree.jump(taskId);
     }
+  }
+
+  // A finished task takes its clock with it. While Undo is possible the clock only holds.
+  const heldFor = useRef<{ id: string; running: boolean } | null>(null);
+  const pendingDoneId = todayView.pendingDone?.item.task.id ?? null;
+  const closingKey = todayView.completingIds.join(",");
+  useEffect(() => {
+    if (dot) return; // the new look stops its own clock
+    const what = clockAfterDone({
+      timerStatus,
+      activeId: todayView.activeId,
+      pendingId: pendingDoneId,
+      heldId: heldFor.current?.id ?? null,
+      closingIds: closingKey.split(",").filter((id) => id && id !== pendingDoneId),
+    });
+    if (what === "hold" && pendingDoneId) {
+      heldFor.current = { id: pendingDoneId, running: timerStatus === "focusing" };
+      timerRef.current?.pause();
+    } else if (what === "clear" || what === "resume") {
+      const held = heldFor.current;
+      heldFor.current = null;
+      if (what === "resume") {
+        if (held?.running) timerRef.current?.start(); // a clock you had paused yourself stays paused
+      } else if (todayView.activeId === null || todayView.activeId === held?.id) timerRef.current?.clear();
+    } else if (heldFor.current && todayView.activeId !== heldFor.current.id) {
+      heldFor.current = null; // another task took the clock in the meantime
+    }
+  }, [dot, timerStatus, todayView.activeId, pendingDoneId, closingKey]);
+
+  // ---- the new look: what its buttons do to the data ------------------------------------
+  function blurNotes() {
+    // Notes only takes changes from outside while it isn't being edited (see handleFocusDone).
+    (document.activeElement as HTMLElement | null)?.blur();
+  }
+  function dotBegin(task: DotTask | null) {
+    todayView.setActiveId(task?.source === "todoist" ? task.id : null);
+    if (task?.source === "todoist" && task.ranked) {
+      // The calendar, Ask and the start reminder read today's first task: keep them in step.
+      if (todayView.three.state === "proposal") todayView.swapRow(0, task.ranked);
+      else todayView.makeCurrent(task.ranked);
+    }
+    // The focus mark in the notes goes with the task on the clock: the focus guard reads it, and a
+    // mark left on another line would make it watch the wrong task.
+    const doc = notesNow.current;
+    const marked = focusedLine(doc);
+    if (task?.source === "line") {
+      if (marked?.key === task.id && !marked.done) return;
+      blurNotes();
+      updateNotes(focusLine(doc, task.id, task.path));
+    } else if (marked) {
+      blurNotes();
+      updateNotes(clearFocused(doc));
+    }
+  }
+  function dotLeave() {
+    todayView.setActiveId(null);
+    if (!focusedLine(notesNow.current)) return;
+    blurNotes();
+    updateNotes(clearFocused(notesNow.current));
+  }
+  function dotSetDone(task: DotTask, done: boolean) {
+    if (task.source === "todoist" && task.ranked) {
+      if (!done) return todayView.undoDone();
+      // Its clock may have run for an hour: look first whether it is still the same open task.
+      todayView.done(task.ranked, true);
+      todayView.setActiveId(null);
+    } else if (task.source === "line") {
+      blurNotes();
+      const next = setLineDone(notesNow.current, task.id, done, task.path);
+      updateNotes(done ? clearFocused(next) : next);
+    } else if (task.source === "own") {
+      updateTasks(visibleTasks(tasksNow.current).map((t) => (t.id === task.id ? { ...t, done } : t)));
+    }
+  }
+  /** A new task: into Todoist for today, or Focusbox's own list. */
+  async function dotAdd(text: string): Promise<Added> {
+    if (!todayOn) {
+      updateTasks([...visibleTasks(tasksNow.current), { id: newTaskId(), text, done: false }]);
+      return { ok: true, note: "" };
+    }
+    const b = await getBridge();
+    let added: { id: string; hasDue: boolean };
+    try {
+      added = await b.quickAddTask(text, newRequestId());
+    } catch (e) {
+      return { ok: false, note: `Not added yet. ${errorText(e, "Todoist")}. Press Enter to try again.` };
+    }
+    // From here on it exists. A date that fails must not look like a task that wasn't added.
+    let dated = added.hasDue;
+    for (let i = 0; i < 2 && !dated; i++) {
+      dated = await b.updateTask(added.id, { dueString: "today" }, newRequestId()).then(
+        () => true,
+        () => false,
+      );
+    }
+    await todayView.reload();
+    return { ok: true, note: dated ? "Added to Todoist." : "Added to Todoist, but without a date, so it doesn't show here." };
+  }
+
+  /** Switching between the two versions. A Done that still waits for Undo goes out first. */
+  async function restartForDesign() {
+    await Promise.race([todayView.flushDone(), new Promise((r) => setTimeout(r, 4000))]);
+    await restartApp();
   }
 
   async function connectCalendar() {
@@ -1019,7 +1173,8 @@ export default function App() {
 
   // Countdown hit zero: ring, if the user turned the sound on.
   function handleTimerFinish() {
-    todayView.setActiveId(null);
+    // The new look asks whether the task is finished, so it stays on the clock until then.
+    if (!dot) todayView.setActiveId(null);
     if (chime) playChime(chimeSound);
   }
 
@@ -1037,6 +1192,7 @@ export default function App() {
     }
   }
 
+  const ownTasks = useMemo(() => visibleTasks(tasks), [tasks]);
   // Column widths (draggable dividers). A hook, so it sits above the loading return.
   const columns = useColumnLayout((habitsEnabled && !mobileWeb && !demo) || todayOn, !mobileWeb);
 
@@ -1059,51 +1215,154 @@ export default function App() {
     />
   );
 
+  const todayColumn = (o: { shown: boolean; onClose?: () => void; onFloat: () => void; onDock: () => void }) => (
+    <TodayColumn
+      today={todayView}
+      habitsOn={showHabits}
+      tasksOn={todayView.status?.todoist === true}
+      tab={leftTab}
+      onTab={setLeftTab}
+      habits={habitTracker}
+      tasks={
+        <TasksTab
+          blocked={todayView.completingIds}
+          revision={todayView.loadedAt()}
+          active={leftTab === "tasks" && o.shown}
+          onFloat={o.onFloat}
+          onDock={o.onDock}
+          now={todayView.now}
+          onChanged={() => void todayView.reload()}
+          topics={taskTopics && todayView.status?.claude === true}
+        />
+      }
+      upNext={todayView.current}
+      nowUntil={nowUntil}
+      onConnectCalendar={() => void connectCalendar()}
+      connecting={calConnecting}
+      onClose={o.onClose}
+    />
+  );
+  const crossedOffPrompt = crossedOff && (
+    <CrossedOffPrompt
+      title={crossedOff.task.title}
+      onDone={() => {
+        notesPlan.answered(crossedOff.key);
+        todayView.done(crossedOff.task);
+      }}
+      onDismiss={() => notesPlan.answered(crossedOff.key)}
+    />
+  );
+  const notesPane = (
+    <Notes
+      doc={notesDoc}
+      onChange={updateNotes}
+      onEditorReady={(ed) => { editorRef.current = ed; }}
+      onLineDragChange={setLineDragging}
+      onFocusLine={focusLineAt}
+      focusDone={!!focusTask?.done}
+      onExternalApplied={notesThree.baseline}
+    />
+  );
+
   return (
     <div
       className={
-        mobileWeb ? "mobile-notes-app" : `app${showLeft ? " app--habits" : ""}`
+        mobileWeb ? "mobile-notes-app" : dot ? "dot-shell" : `app${showLeft ? " app--habits" : ""}`
       }
-      style={mobileWeb ? undefined : { gridTemplateColumns: columns.gridTemplateColumns }}
+      style={mobileWeb || dot ? undefined : { gridTemplateColumns: columns.gridTemplateColumns }}
     >
-      {showLeft &&
+      {dot && (
+        <DotView
+          timerRef={timerRef}
+          startRef={dotStart}
+          onTick={handleTimerTick}
+          onTimeUp={handleTimerFinish}
+          today={todayOn ? todayView : null}
+          model={todayModel}
+          day={todayOn ? todayView.today : today}
+          lines={notesPlan.open}
+          allLines={notesPlan.lines}
+          focus={dotFocus}
+          own={ownTasks}
+          habits={showHabits ? habits : null}
+          onHabits={updateHabits}
+          full={
+            todayOn
+              ? (close, open) =>
+                  todayColumn({ shown: open, onClose: close, onFloat: close, onDock: () => setLeftTab("tasks") })
+              : showHabits
+                ? (close) => (
+                    <div className="dt-full__habits">
+                      <button type="button" className="btn btn--sm" onClick={close}>
+                        Back
+                      </button>
+                      {habitTracker}
+                    </div>
+                  )
+                : null
+          }
+          onFullTab={setLeftTab}
+          notices={<AutomationWarning enabled={guardOn} />}
+          crossed={
+            crossedOff && {
+              task: crossedOff.task,
+              done: () => {
+                notesPlan.answered(crossedOff.key);
+                todayView.done(crossedOff.task);
+              },
+              no: () => notesPlan.answered(crossedOff.key),
+            }
+          }
+          ask={
+            todayOn && askOn
+              ? () => (
+                  <AskBar
+                    today={todayView}
+                    model={todayModel}
+                    onStart={startTodayTask}
+                    onOpenSettings={() => openSettings("connections")}
+                    onChatting={setChatting}
+                    onAddNotes={(lines) => (editorRef.current ? addLinesToNotes(editorRef.current, lines) : null)}
+                  />
+                )
+              : null
+          }
+          onSettings={() => openSettings()}
+          onConnections={() => openSettings("connections")}
+          onConnectCalendar={() => void connectCalendar()}
+          connecting={calConnecting}
+          notes={notesPane}
+          lifted={updatePopup}
+          begin={dotBegin}
+          finish={(t) => dotSetDone(t, true)}
+          undo={(t) => dotSetDone(t, false)}
+          leave={dotLeave}
+          thought={(text) => {
+            blurNotes();
+            updateNotes(addThought(notesNow.current, text));
+          }}
+          add={dotAdd}
+        />
+      )}
+      {!dot && showLeft &&
         (todayOn ? (
           <section className={`app__habits app__today${leftDrawer.open ? " app__today--open" : ""}`} aria-label="Today">
-            <TodayColumn
-              today={todayView}
-              habitsOn={showHabits}
-              tasksOn={todayView.status?.todoist === true}
-              tab={leftTab}
-              onTab={setLeftTab}
-              habits={habitTracker}
-              tasks={
-                <TasksTab
-                  blocked={todayView.completingIds}
-                  revision={todayView.loadedAt()}
-                  active={leftTab === "tasks"}
-                  onFloat={() => { setLeftTab("today"); leftDrawer.close(); }}
-                  onDock={() => {
-                    setLeftTab("tasks");
-                    if (!leftDrawer.open && window.innerWidth < 1100) leftDrawer.toggle();
-                  }}
-                  now={todayView.now}
-                  onChanged={() => void todayView.reload()}
-                  topics={taskTopics && todayView.status?.claude === true}
-                />
-              }
-              upNext={todayView.current}
-              nowUntil={nowUntil}
-              onConnectCalendar={() => void connectCalendar()}
-              connecting={calConnecting}
-              onClose={leftDrawer.open ? leftDrawer.close : undefined}
-            />
+            {todayColumn({
+              shown: true,
+              onClose: leftDrawer.open ? leftDrawer.close : undefined,
+              onFloat: () => { setLeftTab("today"); leftDrawer.close(); },
+              onDock: () => {
+                setLeftTab("tasks");
+                if (!leftDrawer.open && window.innerWidth < 1100) leftDrawer.toggle();
+              },
+            })}
           </section>
         ) : (
           <section className="app__habits" aria-label="Habits">
             {habitTracker}
           </section>
         ))}
-      {mobileWeb ? (
+      {dot ? null : mobileWeb ? (
         <MobileNotesChecklist
           doc={notesDoc}
           onChange={updateNotes}
@@ -1166,16 +1425,7 @@ export default function App() {
             onDismiss={markPromptUsed}
           />
         )}
-        {crossedOff && (
-          <CrossedOffPrompt
-            title={crossedOff.task.title}
-            onDone={() => {
-              notesPlan.answered(crossedOff.key);
-              todayView.done(crossedOff.task);
-            }}
-            onDismiss={() => notesPlan.answered(crossedOff.key)}
-          />
-        )}
+        {crossedOffPrompt}
         <AutomationWarning enabled={guardOn} />
         {(lineDragging || focusTask) && (
           <div
@@ -1218,15 +1468,7 @@ export default function App() {
         )}
       </aside>
       <main className="app__notes">
-        <Notes
-          doc={notesDoc}
-          onChange={updateNotes}
-          onEditorReady={(ed) => { editorRef.current = ed; }}
-          onLineDragChange={setLineDragging}
-          onFocusLine={focusLineAt}
-          focusDone={!!focusTask?.done}
-          onExternalApplied={notesThree.baseline}
-        />
+        {notesPane}
       </main>
       <ColumnDividers layout={columns} />
       </>
@@ -1281,6 +1523,12 @@ export default function App() {
           }}
           sync={sync}
           demo={demo}
+          classic={!dot}
+          design={
+            mobileWeb || demo
+              ? null
+              : { timerBusy: timerStatus === "focusing" || timerStatus === "paused", onRestart: restartForDesign }
+          }
           today={
             todayAvailable && !mobileWeb
               ? {
@@ -1291,6 +1539,7 @@ export default function App() {
                   topicsOn: taskTopics,
                   onTopicsChange: changeTaskTopics,
                   notesMode,
+                  classic: !dot,
                   onNotesModeChange: setNotesMode,
                   askOn,
                   onAskChange: setAskOn,
@@ -1343,7 +1592,7 @@ export default function App() {
           lifted={updatePopup}
         />
       ) : (
-        todayOn && todayView.pendingDone && (
+        todayOn && !dot && todayView.pendingDone && (
           <UndoToast
             message="Task done"
             actionLabel="Undo"

@@ -1,0 +1,1257 @@
+/* The new Focusbox (DotView.tsx). Everything here starts with .dt, so the classic look never
+   sees it. Colours come from the app's theme and accent. */
+.dt {
+  --clay: var(--accent);
+  --clay-deep: var(--accent-deep);
+  --clay-text: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  --on-clay: var(--on-accent);
+  --pale: color-mix(in srgb, var(--accent) 24%, var(--bg));
+  --green: color-mix(in srgb, var(--sage) 84%, var(--ink));
+  --green-pale: color-mix(in srgb, var(--sage) 32%, var(--bg));
+  --drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --L: 250px;
+  --N: clamp(300px, 29vw, 460px);
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  overflow: clip; /* a closed drawer beside the window can never be scrolled into it */
+  background: var(--bg);
+  container: dt / size;
+  animation: fade-in 0.4s ease both;
+}
+:root[data-theme="dark"] .dt {
+  --green: var(--sage);
+}
+.dot-shell {
+  height: 100%;
+}
+.dt:not([data-day]) {
+  --L: 0px;
+}
+.dt[data-full] {
+  --L: 340px;
+}
+/* Only the buttons of this look: the calendar, Ask and the notes bring their own. */
+.dt :where(button[class^="dt-"], .dt-habits button, .dt-sizes button, .dt-more button, .dt-pill button, .dt-note button, .dt-ev--more button) {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.dt :where(.dt-core, .dt-rail) > :where(*, * > *) > :where(ul, ol, p, h2),
+.dt-pane > :where(ol, p, h2),
+.dt-line,
+.dt-note {
+  margin: 0;
+}
+.dt-line,
+.dt-moves,
+.dt-sizes,
+.dt-next ul {
+  padding: 0;
+  list-style: none;
+}
+.dt :where(button[class^="dt-"], .dt-habits button, .dt-sizes button, .dt-more button, .dt-pill button, .dt-note button, .dt-ev--more button):focus-visible {
+  outline: 2px solid var(--clay);
+  outline-offset: 3px;
+}
+
+/* ---- buttons ---- */
+.dt button.dt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 21px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.16s, border-color 0.16s, transform 0.14s var(--ease-out);
+}
+.dt button.dt-btn--go {
+  border-color: transparent;
+  background: var(--clay);
+  color: var(--on-clay);
+}
+.dt button.dt-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  transition: color 0.16s, background-color 0.16s, transform 0.14s var(--ease-out);
+}
+.dt-quiet svg {
+  color: var(--ink-faint);
+}
+.dt button:is(.dt-btn, .dt-quiet):active {
+  transform: scale(0.97);
+}
+@media (hover: hover) {
+  .dt button.dt-btn:hover {
+    border-color: var(--ink-soft);
+  }
+  .dt button.dt-btn--go:hover {
+    border-color: transparent;
+    background: var(--clay-deep);
+  }
+  .dt button.dt-quiet:hover {
+    color: var(--ink);
+    background: var(--task-fill-hover);
+  }
+}
+
+/* ---- the two side columns ---- */
+.dt-col {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  transition: transform 0.44s var(--drawer), box-shadow 0.3s;
+}
+.dt-day {
+  left: 0;
+  width: var(--L);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.dt-day--full {
+  width: 340px;
+  border-right: 1px solid var(--line);
+}
+.dt-notes {
+  right: 0;
+  width: var(--N);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+}
+.dt:not([data-mode="home"]) .dt-day {
+  transform: translateX(-104%);
+}
+.dt:not([data-mode="home"], [data-notes]) .dt-notes {
+  transform: translateX(104%);
+}
+.dt-col__x.iconbtn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+}
+.dt-full {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.dt-full[hidden] {
+  display: none;
+}
+.dt-full__habits > .btn {
+  margin: 14px 16px 0;
+}
+/* The tools show once you are in the notes; until then it is just your page. */
+.dt-notes .toolbar {
+  border-bottom-color: transparent;
+  background: none;
+  transition: opacity 0.18s;
+}
+.dt-notes:not(:hover, :focus-within) .toolbar {
+  opacity: 0;
+}
+
+/* ---- your day ---- */
+.dt-rail {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 20px 14px 16px 24px;
+}
+.dt-rail__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+}
+.dt-rail__head h2 {
+  flex: 1;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-3xl);
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
+}
+.dt-rail__full.iconbtn {
+  color: var(--ink-faint);
+}
+.dt .dt-line {
+  margin-top: 14px;
+}
+.dt-line {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  -webkit-mask: linear-gradient(#000 calc(100% - 22px), transparent);
+  mask: linear-gradient(#000 calc(100% - 22px), transparent);
+}
+.dt-line li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px 14px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 9px;
+}
+.dt-line li::before {
+  content: "";
+  position: absolute;
+  left: 55px;
+  top: -40px;
+  bottom: 0;
+  width: 2px;
+  background: var(--line-strong);
+}
+.dt-line li:first-child::before {
+  top: 50%;
+}
+.dt-line time {
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.dt-did {
+  min-height: 25px;
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+}
+.dt .dt-did::before {
+  background: color-mix(in srgb, var(--green) 45%, var(--bg));
+}
+.dt-did i {
+  position: relative;
+  grid-column: 2;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 0 transparent;
+  outline: 3px solid var(--bg);
+}
+.dt-did--half i {
+  background: linear-gradient(90deg, var(--green) 50%, var(--green-pale) 0);
+}
+.dt-did span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dt-did--more {
+  padding-left: 63px;
+}
+.dt .dt-did--more {
+  display: block;
+}
+.dt-did--hold :is(i, span) {
+  opacity: 0;
+}
+.dt-did span {
+  transition: opacity 0.3s;
+}
+.dt-now {
+  min-height: 30px;
+  font-weight: 600;
+}
+.dt-line .dt-now time {
+  color: var(--clay-text);
+  font-weight: 700;
+}
+.dt-now i {
+  position: relative;
+  justify-self: center;
+  width: 8px;
+  height: 15px;
+  border-radius: 5px;
+  background: var(--clay);
+}
+.dt-ev--more {
+  margin-top: 8px;
+}
+.dt-ev--more > * {
+  grid-column: 3;
+  justify-self: start;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.dt-ev--more button:hover,
+.dt-habits__more:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.dt-ev > div {
+  grid-column: 3;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--paper);
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.dt-ev > div span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.dt-ev small {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink-faint);
+}
+.dt-ev--now > div {
+  background: none;
+  border-style: dashed;
+  color: var(--ink-soft);
+}
+.dt-rail__connect {
+  margin: 8px 0 0 -12px;
+}
+.dt-rail__connect small {
+  display: block;
+  padding: 0 12px;
+  font-size: var(--text-sm);
+  color: var(--ink-faint);
+}
+.dt-habits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 6px;
+  margin: 12px 0 0 -8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.dt-habits button {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+.dt-habits i {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--paper);
+  color: var(--ink-decor);
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s, transform 0.28s var(--spring);
+}
+.dt-habits span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dt .dt-habits .dt-habits__more {
+  display: block;
+  grid-column: 1 / -1;
+  font-weight: 600;
+}
+.dt-habits [aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.dt-habits [aria-pressed="true"] i {
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--on-clay);
+}
+.dt-habits button:active i {
+  transform: scale(0.9);
+}
+
+/* ---- the middle ---- */
+.dt-core {
+  --t: clamp(32px, min(7.4cqh, 5.2cqw), 62px);
+  --d0: clamp(112px, min(24cqh, 15cqw), 214px);
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--L);
+  right: var(--N);
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  padding: 24px clamp(24px, 4.4cqw, 64px) 16px;
+}
+.dt:not([data-mode="home"]) .dt-core {
+  --t: clamp(32px, min(5.6cqw, 11cqh), 72px);
+  left: 0;
+  right: 0;
+  grid-template: minmax(0, 1fr) 50px / minmax(0, 1.16fr) minmax(0, 0.84fr);
+  gap: 14px 4cqw;
+  padding: 24px clamp(28px, 7.2cqw, 110px) 24px;
+}
+.dt[data-notes]:not([data-mode="home"]) .dt-core {
+  --t: clamp(30px, min(4.2cqw, 9cqh), 56px);
+  right: var(--N);
+  padding-inline: clamp(28px, 4.4cqw, 64px);
+}
+.dt-corner {
+  position: absolute;
+  top: 16px;
+  right: 14px;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+}
+.dt:not([data-mode="home"]) .dt-corner {
+  display: none;
+}
+.dt-corner .iconbtn[aria-pressed="true"] {
+  color: var(--clay-text);
+}
+.dt-read {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+/* Room for two lines of big words, so the round button doesn't move when one line becomes two. */
+@container dt (min-height: 600px) {
+  .dt[data-mode="home"] .dt-core:not(.dt-core--compact) .dt-read {
+    min-height: calc(var(--t) * 2.2 + 69px);
+  }
+}
+.dt:not([data-mode="home"]) .dt-read {
+  /* A third down in a tall window, near the top in a low one. */
+  padding-top: clamp(26px, 40cqh - 160px, 22cqh);
+}
+.dt-name {
+  position: relative;
+  min-height: 1.35em;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.dt[data-mode="home"] .dt-name {
+  padding-right: 76px;
+}
+.dt:not([data-mode="home"]) .dt-pane--went .dt-name {
+  top: -30px;
+}
+.dt-big {
+  max-width: 8.8em;
+  font-family: var(--font-display);
+  font-size: var(--t);
+  font-weight: 500;
+  line-height: 1.07;
+  letter-spacing: -0.019em;
+  text-wrap: balance;
+}
+.dt .dt-big {
+  margin-top: 8px;
+}
+.dt-sub {
+  max-width: 30em;
+  font-size: var(--text-xl);
+  line-height: 1.5;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+.dt .dt-sub {
+  margin-top: 13px;
+}
+.dt-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 4px;
+  margin-top: 24px;
+}
+.dt-acts .dt-btn {
+  margin-right: 6px;
+}
+.dt-ask input {
+  width: min(460px, 100%);
+  padding: 6px 0 9px;
+  border: 0;
+  border-bottom: 2px solid var(--clay);
+  border-radius: 0;
+  background: none;
+  font-family: var(--font-display);
+  font-size: clamp(19px, 2.4cqw, 25px);
+  color: var(--ink);
+}
+.dt-ask input:focus {
+  outline: none;
+}
+
+/* The finished move sits above, the current one is big, the next one waits below. */
+.dt .dt-moves {
+  position: relative;
+  margin-top: 8px;
+}
+.dt-moves li {
+  display: flex;
+  align-items: center;
+  font-size: var(--text-xl);
+  line-height: 1.35;
+  color: var(--ink-soft);
+}
+.dt-moves b {
+  min-width: 0;
+  font-weight: inherit;
+}
+.dt-moves b i {
+  font-style: inherit;
+  background: linear-gradient(currentColor, currentColor) 0 57% / 0 0.055em no-repeat;
+  transition: background-size 0.24s var(--ease-out), color 0.24s;
+}
+.dt-moves li > svg {
+  flex: none;
+  margin-right: 9px;
+  color: var(--green);
+}
+.dt-moves li[data-s="done"] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 5px);
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  line-height: 1.3;
+}
+.dt-moves li[data-s="done"] b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dt-moves li[data-s="done"] b i {
+  background-size: 100% 0.055em;
+  transition: color 0.24s;
+}
+.dt-moves li[data-s="now"] {
+  color: var(--ink);
+}
+.dt-moves li[data-s="now"] b,
+.dt-edit {
+  font-family: var(--font-display);
+  font-size: calc(var(--t) * var(--fit, 1));
+  font-weight: 500;
+  line-height: 1.09;
+  letter-spacing: -0.019em;
+}
+.dt-moves li[data-s="now"] b {
+  max-width: calc(8.8em / var(--fit, 1));
+  margin-bottom: -0.13em;
+  padding-bottom: 0.13em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.dt[data-mode="home"] .dt-moves li[data-s="now"] b {
+  max-width: calc(11.5em / var(--fit, 1));
+}
+.dt-moves li[data-s="next"] {
+  padding-top: 12px;
+  overflow-wrap: anywhere;
+}
+.dt-moves li.is-ticked b i {
+  background-size: 100% 0.055em;
+  color: var(--green);
+}
+.dt button.dt-pencil {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 8px;
+  border-radius: var(--radius-md);
+  vertical-align: 0.14em;
+  letter-spacing: 0;
+  color: var(--ink-decor);
+  transition: color 0.16s, background-color 0.16s;
+}
+@media (hover: hover) {
+  .dt button.dt-pencil:hover {
+    color: var(--ink);
+    background: var(--task-fill-hover);
+  }
+}
+.dt-edit {
+  width: 100%;
+  max-width: 11.5em;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid var(--clay);
+  background: none;
+  color: var(--ink);
+  resize: none;
+  overflow: hidden;
+}
+.dt .dt-edit:focus-visible {
+  outline: none;
+}
+
+/* ---- the dot ---- */
+.dt-hold {
+  grid-area: 2 / 1;
+  display: grid;
+  grid-template-columns: calc(var(--d0) * 1.33) minmax(0, auto);
+  align-items: center;
+  justify-content: start;
+  gap: clamp(10px, 2cqw, 24px);
+  height: calc(var(--d0) * 1.33);
+  margin: clamp(4px, 1.8cqh, 18px) 0 clamp(2px, 1cqh, 12px) calc(var(--d0) * -0.165);
+}
+.dt-hold > .dt-dot {
+  --d: calc(var(--d0) * var(--k, 1));
+  justify-self: center;
+}
+.dt:not([data-mode="home"]) .dt-hold {
+  --d: min(33cqw, 58cqh, 420px);
+  grid-area: 1 / 2;
+  display: grid;
+  grid-template-columns: auto;
+  justify-content: center;
+  height: auto;
+  margin: 0;
+}
+.dt[data-notes]:not([data-mode="home"]) .dt-hold {
+  --d: min(25cqw, 48cqh, 320px);
+}
+.dt:not([data-mode="home"]) .dt-hold > .dt-dot {
+  --d: inherit;
+}
+.dt button.dt-dot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--d);
+  height: var(--d);
+  border-radius: 50%;
+  color: var(--on-clay);
+  text-align: center;
+  touch-action: none;
+}
+.dt button.dt-dot[aria-disabled="true"] {
+  cursor: default;
+}
+.dt[data-mode="home"] .dt-dot[aria-disabled="true"] {
+  opacity: 0.55;
+}
+.dt[data-mode="home"] .dt-dot:not(.dt-dot--pulled) {
+  transition: width 0.36s var(--spring), height 0.36s var(--spring), box-shadow 0.3s, transform 0.16s var(--ease-out);
+}
+.dt-dot svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.dt-dot__full {
+  fill: var(--clay);
+  transition: fill 0.3s;
+}
+.dt-dot__gone {
+  fill: var(--pale);
+  transition: fill 0.3s;
+}
+.dt-dot__edge {
+  fill: none;
+  stroke: var(--clay);
+  stroke-width: 2;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+.dt-dot--over .dt-dot__edge {
+  opacity: 0.55;
+}
+.dt-dot__over {
+  fill: none;
+  stroke: var(--clay);
+  stroke-width: 5;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: 100px 100px;
+}
+.dt-dot__tick,
+.dt-fly path {
+  fill: none;
+  stroke: var(--on-clay);
+  stroke-width: 11;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dt-dot__tick {
+  stroke-dasharray: 120;
+  stroke-dashoffset: 120;
+}
+.dt-dot--ticked .dt-dot__tick {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.32s var(--ease-out) 0.2s;
+}
+.dt-dot--green .dt-dot__full {
+  fill: var(--green);
+}
+.dt-dot--green .dt-dot__gone {
+  fill: var(--green-pale);
+}
+.dt-dot__text {
+  grid-area: 1 / 1;
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.dt-dot__text--on {
+  -webkit-mask: conic-gradient(transparent calc(var(--m, 0) * 1turn), #000 0);
+  mask: conic-gradient(transparent calc(var(--m, 0) * 1turn), #000 0);
+}
+.dt-dot__text--off {
+  color: var(--ink);
+  -webkit-mask: conic-gradient(#000 calc(var(--m, 0) * 1turn), transparent 0);
+  mask: conic-gradient(#000 calc(var(--m, 0) * 1turn), transparent 0);
+}
+.dt-dot__text b {
+  font-family: var(--font-display);
+  font-size: calc(var(--d) * 0.34);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+}
+.dt-dot__text b.dt-word {
+  font-size: calc(var(--d) * 0.235);
+}
+.dt-dot__text span {
+  margin-top: 0.35em;
+  font-size: calc(9.5px + var(--d) * 0.032);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.dt-dot__text small {
+  font-size: calc(9px + var(--d) * 0.02);
+  font-weight: 500;
+}
+.dt[data-mode="home"] .dt-dot {
+  box-shadow: 0 20px 34px -16px color-mix(in srgb, var(--clay) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+.dt[data-mode="home"] .dt-dot:active:not(.dt-dot--pulled) {
+  transform: scale(0.965);
+  box-shadow: 0 8px 14px -8px color-mix(in srgb, var(--clay) 70%, transparent);
+}
+.dt:is([data-mode="focus"], [data-mode="break"]) .dt-dot:active {
+  transform: scale(0.985);
+}
+@media (hover: hover) {
+  .dt[data-mode="home"] .dt-dot:not(.dt-dot--pulled):hover .dt-dot__full {
+    fill: var(--clay-deep);
+  }
+}
+.dt button.dt-dot[data-rim],
+.dt button.dt-dot--pulled {
+  cursor: nwse-resize;
+}
+.dt-sizes {
+  margin: 0;
+  display: flex;
+  align-items: end;
+  gap: 2px;
+}
+.dt-sizes button {
+  display: grid;
+  align-content: end;
+  justify-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 68px;
+  border-radius: var(--radius-lg);
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink-soft);
+  transition: background-color 0.16s, color 0.16s;
+}
+.dt .dt-sizes button {
+  padding-bottom: 5px;
+}
+.dt-sizes li {
+  flex: 0 1 52px;
+  min-width: 40px;
+}
+.dt[data-full] .dt-core {
+  --d0: clamp(104px, min(20cqh, 11cqw), 170px);
+}
+.dt-sizes i {
+  border: 1.5px solid color-mix(in srgb, var(--clay) 60%, transparent);
+  border-radius: 50%;
+  background: var(--pale);
+  transition: background-color 0.18s, border-color 0.18s, transform 0.28s var(--spring);
+}
+.dt-sizes [aria-pressed="true"] {
+  color: var(--ink);
+}
+.dt-sizes [aria-pressed="true"] i {
+  border-color: var(--clay);
+  background: var(--clay);
+}
+.dt-sizes button:active i {
+  transform: scale(0.86);
+}
+@media (hover: hover) {
+  .dt .dt-sizes button:hover {
+    background: var(--task-fill-hover);
+  }
+}
+
+/* ---- under the dot ---- */
+.dt-links {
+  grid-area: 3 / 1;
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: -12px;
+}
+.dt-narrow,
+.dt-slim {
+  display: none !important;
+}
+.dt-next {
+  grid-area: 4 / 1;
+  align-self: end;
+  min-height: 0;
+  max-height: 100%;
+  margin-top: 10px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.dt-next::-webkit-scrollbar {
+  display: none;
+}
+.dt-next--more {
+  scrollbar-width: thin;
+}
+.dt-next--more::-webkit-scrollbar {
+  display: block;
+}
+/* Ask, and the whole list in a low window: the dot moves up beside the title, still in view, and
+   the rest of the column is theirs. */
+.dt[data-mode="home"] .dt-core--compact {
+  --t: clamp(22px, 4.4cqh, 32px);
+  --d0: clamp(74px, 13cqh, 104px);
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto;
+  column-gap: 18px;
+}
+.dt-core--compact .dt-read {
+  align-self: center;
+}
+.dt-core--compact .dt-hold {
+  grid-area: 1 / 2;
+  grid-template-columns: auto;
+  height: auto;
+  margin: 26px 0 6px;
+}
+.dt-core--compact .dt-hold > .dt-dot {
+  --k: 1 !important;
+}
+.dt-core--compact :is(.dt-links, .dt-sizes, .dt-sub:not(.dt-ask)) {
+  display: none;
+}
+.dt-core--compact .dt-next {
+  grid-area: 2 / 1 / 3 / 3;
+}
+.dt .dt-core--compact .dt-name {
+  padding-right: 0;
+}
+.dt-next--ask {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-self: stretch;
+  overflow: visible;
+}
+.dt-next--ask .ask {
+  width: 100%;
+  max-width: none;
+  bottom: 0;
+}
+.dt-next--ask .ask--chat {
+  flex: 1 1 auto;
+}
+.dt-next > ul {
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.dt-next > ul:empty {
+  border: 0;
+}
+.dt-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.dt button.dt-row__tick {
+  display: grid;
+  align-items: center;
+  width: 32px;
+  height: 42px;
+  padding-left: 2px;
+}
+.dt-row__tick span {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border: 1.75px solid var(--ink-decor);
+  border-radius: 50%;
+  color: transparent;
+  transition: background-color 0.16s, border-color 0.16s, color 0.16s;
+}
+.dt-row__tick .is-on {
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--on-clay);
+}
+.dt button.dt-row__pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding-left: 4px;
+  font-size: var(--text-lg);
+  text-align: left;
+}
+.dt-row__pick > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dt-row__pick small {
+  font-size: var(--text-md);
+  color: var(--ink-faint);
+}
+.dt-row__pick em {
+  display: none;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--clay-text);
+}
+.dt-row__pick:focus-visible :is(em) {
+  display: inline;
+}
+.dt-row__pick:focus-visible small span {
+  display: none;
+}
+@media (hover: hover) {
+  .dt-row__tick:hover span {
+    border-color: var(--green);
+  }
+  .dt-row__pick:hover em {
+    display: inline;
+  }
+  .dt-row__pick:hover small span {
+    display: none;
+  }
+}
+.dt-next :where(button[class^="dt-"]):focus-visible {
+  outline-offset: -2px;
+}
+.dt-next__foot {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+  background: var(--bg);
+}
+.dt-next--more .dt-next__foot::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 24px;
+  background: linear-gradient(transparent, var(--bg));
+  pointer-events: none;
+}
+.dt-next__foot .dt-quiet:first-child {
+  margin-left: -12px;
+}
+.dt-next__foot .dt-quiet:last-child {
+  margin-right: -12px;
+}
+.dt-next__foot form {
+  flex: 1;
+}
+.dt-next__foot input {
+  width: 100%;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1.5px solid var(--clay);
+  background: none;
+  font: inherit;
+  font-size: var(--text-lg);
+  color: var(--ink);
+}
+.dt-next__foot input:focus {
+  outline: none;
+}
+.dt-note {
+  padding: 8px 0;
+  line-height: 1.4;
+  font-size: var(--text-md);
+  color: var(--ink-soft);
+}
+.dt .dt-note button {
+  font-weight: 600;
+  color: var(--clay-text);
+  text-decoration: underline;
+}
+.dt-next .start-prompt {
+  margin-bottom: 10px;
+}
+
+/* ---- the line at the bottom while the clock runs ---- */
+.dt-foot {
+  grid-area: 2 / 1 / 3 / 3;
+  display: flex;
+  align-items: center;
+  gap: 12px 22px;
+}
+.dt-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  transition: border-color 0.2s, background-color 0.2s;
+}
+.dt-pill:focus-within {
+  border-color: var(--clay);
+  background: var(--paper);
+}
+.dt-pill svg {
+  position: absolute;
+  left: 18px;
+  color: var(--ink-faint);
+  pointer-events: none;
+}
+.dt-pill input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 20px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  font: inherit;
+  font-size: var(--text-xl);
+  color: var(--ink);
+}
+.dt-pill input:focus {
+  outline: none;
+}
+.dt-pill input::placeholder,
+.dt-ask input::placeholder,
+.dt-next__foot input::placeholder,
+.dt-edit::placeholder {
+  color: var(--ink-faint);
+  opacity: 1;
+}
+.dt .dt-pill button {
+  min-height: 36px;
+  margin-right: 6px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.dt-pill--more {
+  width: min(340px, 100%);
+  margin-right: 6px;
+}
+.dt-thought {
+  flex: 1;
+  max-width: 500px;
+}
+.dt-thought input {
+  padding-left: 47px;
+}
+.dt-foot__free {
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-lg);
+  color: var(--ink-faint);
+}
+.dt-foot__free b {
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.dt-foot > .dt-quiet:last-child {
+  margin: 0 -12px 0 auto;
+}
+.dt-foot__free + .dt-quiet:last-child {
+  margin-left: 0;
+}
+.dt-more {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.dt .dt-more button {
+  min-width: 46px;
+  min-height: 40px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+  text-align: center;
+  font-weight: 600;
+  transition: border-color 0.16s, transform 0.14s var(--ease-out);
+}
+.dt .dt-more button:hover {
+  border-color: var(--ink-soft);
+}
+.dt .dt-more button:active {
+  transform: scale(0.95);
+}
+
+/* ---- things on the move ---- */
+.dt-ghosts {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.dt-air {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+}
+.dt-fly {
+  position: absolute;
+  border-radius: 50%;
+  background: var(--green);
+}
+.dt-fly--half {
+  background: linear-gradient(90deg, var(--green) 50%, var(--green-pale) 0);
+}
+.dt-fly svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---- narrower windows: the day, then the notes, become drawers ---- */
+@container dt (max-width: 1130px) {
+  .dt-core {
+    padding-inline: 34px;
+  }
+}
+@container dt (max-width: 999px) {
+  .dt[data-day] .dt-core {
+    left: 0;
+  }
+  .dt-day,
+  .dt-day--full {
+    width: min(340px, 88cqw);
+    transform: translateX(-104%);
+  }
+  .dt-day.is-open {
+    transform: none;
+    box-shadow: 0 0 50px -10px rgba(0, 0, 0, 0.35);
+  }
+  .dt-foot__free {
+    display: none;
+  }
+  .dt-foot > .dt-quiet:last-child {
+    margin-left: auto;
+  }
+  .dt button.dt-narrow {
+    display: inline-flex !important;
+  }
+}
+@container dt (max-width: 779px) {
+  .dt .dt-core,
+  .dt[data-notes]:not([data-mode="home"]) .dt-core {
+    right: 0;
+    --t: clamp(30px, min(5.6cqw, 11cqh), 60px);
+  }
+  .dt[data-mode="home"] .dt-core--compact {
+    --t: clamp(22px, 4.4cqh, 32px);
+  }
+  .dt[data-notes]:not([data-mode="home"]) .dt-hold {
+    --d: min(33cqw, 58cqh, 420px);
+  }
+  .dt-notes {
+    width: min(360px, 90cqw);
+    transform: translateX(104%);
+  }
+  .dt-notes.is-open {
+    transform: none;
+    box-shadow: 0 0 50px -10px rgba(0, 0, 0, 0.35);
+  }
+  .dt button.dt-slim {
+    display: inline-flex !important;
+  }
+}
+
+/* ---- calmer for people who turned motion off ---- */
+@media (prefers-reduced-motion: reduce) {
+  .dt,
+  .dt *,
+  .dt *::before,
+  .dt *::after {
+    animation: none !important;
+    transition-property: opacity, color, background-color, border-color, fill !important;
+    transition-duration: 0.15s !important;
+  }
+}

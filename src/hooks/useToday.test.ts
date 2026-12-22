@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { taskSignature } from "./useToday";
+import { stillOpen, taskSignature } from "./useToday";
 import type { TodayTask } from "../lib/todayRank";
 
 const t = (id: string, p: Partial<TodayTask> = {}): TodayTask => ({
@@ -13,6 +13,14 @@ const t = (id: string, p: Partial<TodayTask> = {}): TodayTask => ({
   minutes: null,
   parentId: null,
   ...p,
+});
+
+describe("a Done that comes after an hour of work", () => {
+  it("goes out only for the task that was started", () => {
+    expect(stillOpen([t("a"), t("b")], t("a"))).toBe(true);
+    expect(stillOpen([t("b")], t("a"))).toBe(false); // ticked on the phone
+    expect(stillOpen([t("a", { due: "2026-12-15" })], t("a"))).toBe(false); // repeats: already moved on to tomorrow
+  });
 });
 
 describe("taskSignature: re-rank only when the list changed", () => {

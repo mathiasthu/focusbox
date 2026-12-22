@@ -12,6 +12,8 @@ interface Props {
   topicsOn: boolean;
   onTopicsChange: (on: boolean) => void;
   notesMode: NotesMode;
+  /** "Looks right" exists only in the classic look. */
+  classic: boolean;
   onNotesModeChange: (m: NotesMode) => void;
   askOn: boolean;
   onAskChange: (on: boolean) => void;
@@ -249,6 +251,7 @@ export default function TodaySettings({
   topicsOn,
   onTopicsChange,
   notesMode,
+  classic,
   onNotesModeChange,
   askOn,
   onAskChange,
@@ -269,12 +272,14 @@ export default function TodaySettings({
           />
         </div>
         <span className="setting__hint">
-          Three suggested tasks from Todoist under the timer, today's calendar on the left, and Ask Focusbox.
+          {classic
+            ? "Three suggested tasks from Todoist under the timer, today's calendar on the left, and Ask Focusbox."
+            : "Your next task from Todoist beside the button, today's calendar on the left, and Ask Focusbox."}
         </span>
       </div>
       {enabled && (
         <>
-          <div className="setting setting--col">
+          {classic && <div className="setting setting--col">
             <div className="setting__row">
               <span className="setting__label">"Looks right" adds to notes</span>
               <Segmented
@@ -292,7 +297,7 @@ export default function TodaySettings({
               Steps are written by Claude and also become subtasks in Todoist. With the other two, nothing is added
               to Todoist.
             </span>
-          </div>
+          </div>}
           <div className="setting setting--col">
             <div className="setting__row">
               <span className="setting__label">Ask Focusbox</span>
@@ -306,7 +311,7 @@ export default function TodaySettings({
                 onChange={(v) => onAskChange(v === "on")}
               />
             </div>
-            <span className="setting__hint">The chat bar under the timer. Off hides it completely.</span>
+            <span className="setting__hint">{classic ? "The chat bar under the timer." : "The speech bubble at the top."} Off hides it completely.</span>
           </div>
           <div className="setting">
             <span className="setting__label">Claude model</span>

@@ -575,6 +575,8 @@ export interface GuardConfigPayload {
   idleAfterSecs: number;
   pausedUntil: number;
   start: StartConfigPayload;
+  /** The new look: going back after a drift never asks for a typed reason. */
+  noReason?: boolean;
 }
 
 /** The task the guard watches: an unfinished Focus line wins, else the title of the Today
