@@ -35,8 +35,16 @@ function repaintScrollbar(el: Element): void {
   if (typeof HTMLElement === "undefined" || !(el instanceof HTMLElement)) return;
   const top = el.scrollTop;
   const prev = el.style.overflowY;
+  const prevPadding = el.style.paddingRight;
+  const inner = el.clientWidth;
   el.style.overflowY = "hidden";
+  // Without its bar the box is one scrollbar wider inside. Matching padding keeps the
+  // content exactly as wide as it was: WebKit does not always lay the content out again
+  // when the bar comes back, and it then stayed too wide, cut off on the right.
+  const gained = el.clientWidth - inner;
+  if (gained > 0) el.style.paddingRight = `calc(${getComputedStyle(el).paddingRight} + ${gained}px)`;
   void el.offsetHeight;
   el.style.overflowY = prev;
+  el.style.paddingRight = prevPadding;
   el.scrollTop = top;
 }

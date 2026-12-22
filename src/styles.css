@@ -598,7 +598,10 @@ body.col-resizing * {
 .settings__pane {
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
+  /* scroll, not auto: the bar's 10 px are there from the first layout. With auto, WebKit
+     laid the page out before the bar existed and did not lay it out again, so every control
+     on the right was cut off by one scrollbar until something else redrew it. */
+  overflow-y: scroll;
   overscroll-behavior: contain;
   /* More below fades out at the edge instead of being cut through a line of text. */
   padding: 0 4px 28px 0;
