@@ -101,7 +101,7 @@ describe("left column tabs", () => {
     expect(leftTabs(false, false)).toEqual(["today"]);
     expect(leftTabs(true, false)).toEqual(["today", "tasks"]);
     expect(leftTabs(false, true)).toEqual(["today", "habits"]);
-    expect(leftTabs(true, true)).toEqual(["today", "tasks", "habits"]);
+    expect(leftTabs(true, true)).toEqual(["today", "habits", "tasks"]);
   });
   it("falls back to Today when the stored tab is off", () => {
     expect(effectiveLeftTab("tasks", leftTabs(false, true))).toBe("today");

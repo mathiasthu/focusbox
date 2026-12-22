@@ -95,9 +95,10 @@ export function storeLeftTab(t: LeftTab): void {
   write(K_TAB, t);
 }
 
-/** The left column's tabs, in order: Today always, Tasks and Habits when they are on. */
+/** The left column's tabs, in order: Today always, then Habits and Tasks when they are on. */
 export function leftTabs(tasksOn: boolean, habitsOn: boolean): LeftTab[] {
-  return ["today", ...(tasksOn ? (["tasks"] as const) : []), ...(habitsOn ? (["habits"] as const) : [])];
+  // Tasks sits at the far right (Mathias, 2026-12-22).
+  return ["today", ...(habitsOn ? (["habits"] as const) : []), ...(tasksOn ? (["tasks"] as const) : [])];
 }
 
 /** The stored tab, or Today when that tab isn't available right now. */
