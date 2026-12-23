@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { SINK_MS, sink } from "./motion";
 
 interface Props {
   open: boolean;
@@ -17,7 +18,21 @@ const OWN_ESCAPE = "input, textarea, select, [contenteditable='true'], .cal-card
 // The whole day on one page, for planning: calendar, all tasks and the habits. The start screen is
 // for doing, so there is one way back.
 export default function DayPage({ open, onClose, from, calendar, tasks, habits }: Props) {
+  const page = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
+  // Closed is closed at once, for the keyboard and for what lies behind. Only the picture takes a
+  // moment to go; a timer ends it, because a hidden window never finishes an animation.
+  const [shown, setShown] = useState(open);
+  if (open && !shown) setShown(true);
+  useLayoutEffect(() => {
+    if (open || !shown) return;
+    const run = sink(page.current);
+    const end = window.setTimeout(() => setShown(false), SINK_MS);
+    return () => {
+      window.clearTimeout(end);
+      run?.cancel();
+    };
+  }, [open, shown]);
   useEffect(() => {
     if (!open) return;
     back.current?.focus({ preventScroll: true });
@@ -31,13 +46,14 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits }
       window.removeEventListener("keydown", key);
       const was = from.current;
       requestAnimationFrame(() => {
-        if (was?.isConnected && (!document.activeElement || document.activeElement === document.body)) was.focus({ preventScroll: true });
+        const at = document.activeElement;
+        if (was?.isConnected && (!at || at === document.body || page.current?.contains(at))) was.focus({ preventScroll: true });
       });
     };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     // Not a dialog: what lies behind is inert already, and the Q key for a new task skips dialogs.
-    <div className="dt-page" role="region" aria-label="Your whole day" hidden={!open}>
+    <div className="dt-page" role="region" aria-label="Your whole day" hidden={!shown} inert={!open} ref={page}>
       <header>
         <h2>Your whole day</h2>
         <button type="button" className="dt-btn dt-btn--go" ref={back} onClick={onClose}>
@@ -47,7 +63,7 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits }
       {calendar && (
         <section className="dt-page__cal" aria-label="Calendar">
           {/* The calendar measures .today-col and its parent to fill the height. */}
-          {open && <div className="today-col">{calendar()}</div>}
+          {shown && <div className="today-col">{calendar()}</div>}
         </section>
       )}
       {tasks && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMove, bringBack, emptyDay, forget, logDid, moveLines, nextMove, oldLines, placeFor, placeOf, readDay, rewrite, setPlace, settle, takeMoves } from "./dotDay";
+import { addMove, bringBack, cancelled, emptyDay, forget, logDid, moveLines, nextMove, oldLines, placeFor, placeOf, readDay, rewrite, setPlace, settle, takeMoves } from "./dotDay";
 
 const day = "2026-12-22";
 const now = 1_800_000_000_000;
@@ -98,6 +98,10 @@ describe("the clock stops without a word", () => {
     const next = settle(readDay(stored, "2026-12-23", now));
     expect(next.did).toEqual([]);
     expect(next.places["l:a"].spentMs).toBe(110 * 60_000);
+  });
+  it("cancelled: no time, no dot, and what was there before stays", () => {
+    const before = logDid(setPlace(emptyDay(day), "a", place(["one", "two"], { step: 1, spentMs: 120_000 }), now), { key: "a", title: "A", at: now, minutes: 2, half: true });
+    expect(settle(cancelled({ ...before, live: { key: "a", title: "A", spentMs: 160_000, at: now } }))).toEqual(before);
   });
   it("rubbish is not a running task", () => {
     expect(readDay({ day, live: { key: 3 } }, day, now).live).toBeUndefined();

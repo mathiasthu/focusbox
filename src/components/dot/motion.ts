@@ -112,13 +112,27 @@ export function fadeCopy(layer: HTMLElement | null, n: HTMLElement | null, root:
   copy.setAttribute("aria-hidden", "true");
   copy.inert = true;
   const css = getComputedStyle(n);
-  copy.style.cssText += `;position:absolute;margin:0;left:${a.left - r.left}px;top:${a.top - r.top}px;width:${a.width}px;--t:${css.getPropertyValue("--t")};--d:${css.getPropertyValue("--d")}`;
+  // A copy starts at the top of its scrollers: put them where they were.
+  const from = [n, ...n.querySelectorAll("*")];
+  const to = [copy, ...copy.querySelectorAll("*")];
+  const scrolled = from.flatMap((e, i) => (e.scrollTop ? [[to[i], e.scrollTop] as const] : []));
+  copy.style.cssText += `;position:absolute;margin:0;left:${a.left - r.left}px;top:${a.top - r.top}px;width:${a.width}px;height:${a.height}px;--t:${css.getPropertyValue("--t")};--d:${css.getPropertyValue("--d")}`;
   return () => {
     layer.append(copy);
+    for (const [e, top] of scrolled) e.scrollTop = top;
     const run = copy.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 130, easing: "ease-out", fill: "forwards" });
     run.onfinish = () => copy.remove();
     window.setTimeout(() => copy.remove(), 600); // a hidden window never finishes it
   };
+}
+
+/** How long a page takes to go. */
+export const SINK_MS = 240;
+/** A whole page goes: it sinks a little and fades, and what lies behind it is there. */
+export function sink(n: HTMLElement | null): Animation | null {
+  if (!n || typeof n.animate !== "function") return null;
+  const end = calm() ? { opacity: 0 } : { opacity: 0, transform: "translateY(14px)" };
+  return n.animate([{ opacity: 1, ...(calm() ? {} : { transform: "none" }) }, end], { duration: calm() ? 150 : SINK_MS, easing: "cubic-bezier(0.4, 0, 0.2, 1)", fill: "forwards" });
 }
 
 /** One thing to follow with the eye: from where the task was finished to its place on the day. */

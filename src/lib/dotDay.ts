@@ -89,6 +89,12 @@ export function settle(d: DotDay): DotDay {
   return logDid(next, { key: live.key, title: live.title, at: live.at, minutes: Math.max(1, Math.round(live.spentMs / 60_000)), half: true });
 }
 
+/** "Cancel": started by accident. The time doesn't count and nothing goes on the day. */
+export function cancelled(d: DotDay): DotDay {
+  const { live: _live, ...rest } = d;
+  return rest;
+}
+
 /** Stored data for `day`. From another day only the places (and typed things) come along. */
 export function readDay(raw: unknown, day: string, now: number): DotDay {
   if (!raw || typeof raw !== "object") return emptyDay(day);

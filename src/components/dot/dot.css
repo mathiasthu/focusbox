@@ -1494,6 +1494,10 @@
   overflow: hidden;
   pointer-events: none;
 }
+/* A copy that fades out must not play its entrance again. */
+.dt-ghosts * {
+  animation: none !important;
+}
 .dt-air {
   position: fixed;
   inset: 0;

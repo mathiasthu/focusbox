@@ -120,6 +120,8 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
   useEffect(() => {
     if (!open || chatting) return;
     const onDown = (e: PointerEvent) => {
+      // The button that opened it closes it as a whole; folding the box first would be a jump.
+      if ((e.target as Element).closest?.("[data-ask]")) return;
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("pointerdown", onDown);

@@ -3,6 +3,7 @@ import type { TimerView } from "../Timer";
 import { lengthWord, lowerFirst, minuteWord, timeWord } from "../../lib/dotDial";
 import {
   addMove,
+  cancelled,
   forget,
   logDid,
   nextMove,
@@ -110,6 +111,8 @@ const BREAK_MINUTES = 5;
 const TICK_MS = 380;
 const DONE_MS = 1500;
 const STOP_MS = 2300;
+/** Before this a start was a slip: "Cancel" goes back as if nothing happened. */
+const SLIP_MS = 60_000;
 /** Time after the block still counts, but a forgotten clock doesn't become a day of work. */
 const MOST_EXTRA_MS = 60 * 60_000;
 
@@ -119,6 +122,9 @@ interface Run {
   /** Worked in earlier blocks of this same run. */
   beforeMs: number;
 }
+
+/** What makes room for Ask, and what comes back after it. */
+const AROUND = [".dt-next", ".dt-links", ".dt-long", ".dt-read .dt-sub"];
 
 export default function DotCore(props: Props) {
   const { t, root, layer, tasks, day, update } = props;
@@ -349,6 +355,13 @@ export default function DotCore(props: Props) {
       setEnded(null);
     }, whole ? DONE_MS : STOP_MS);
   }
+  function cancel() {
+    if (ended || mode !== "focus") return;
+    setTicked(false);
+    update(cancelled); // before the clock stops, or the time would be counted after all
+    props.onLeave();
+    t.clear();
+  }
   function moreTime(m: number) {
     setRun({ task, kind: "task", beforeMs: workedMs });
     t.run(m);
@@ -405,14 +418,17 @@ export default function DotCore(props: Props) {
 
   // ---- movement: remember where things are, let React draw, glide ------------------------
   const pane = mode === "home" || mode === "focus" ? "work" : mode;
-  const seen = useRef<{ mode: Mode | null; pane: string; at: string }>({ mode: null, pane: "", at: "" });
-  const moment = `${mode}|${mode === "focus" ? `${at}${big}` : ""}|${props.notesOpen}`;
+  const chat = mode === "home" && !!props.ask;
+  const seen = useRef<{ mode: Mode | null; pane: string; at: string; chat: boolean }>({ mode: null, pane: "", at: "", chat: false });
+  const moment = `${mode}|${mode === "focus" ? `${at}${big}` : ""}|${props.notesOpen}|${chat}`;
   const before = useRef<{ shots: Map<string, Shot>; copies: ((() => void) | null)[] } | null>(null);
   if (seen.current.mode !== null && seen.current.at !== moment) {
     const r = root.current;
+    // Ask comes or goes: it swaps places with the list and the small things around the dot.
+    const leaves = pane !== seen.current.pane ? [".dt-pane"] : mode === "home" && chat !== seen.current.chat ? AROUND : [];
     before.current = {
       shots: shoot(r),
-      copies: pane === seen.current.pane ? [] : [fadeCopy(layer.current, r?.querySelector<HTMLElement>(".dt-pane") ?? null, r)],
+      copies: leaves.map((s) => fadeCopy(layer.current, r?.querySelector<HTMLElement>(`.dt-core ${s}`) ?? null, r)),
     };
   }
   const { onMode, onLand } = props;
@@ -421,14 +437,28 @@ export default function DotCore(props: Props) {
     const was = seen.current;
     const b = before.current;
     before.current = null;
-    seen.current = { mode, pane, at: moment };
+    seen.current = { mode, pane, at: moment, chat };
     if (r) r.dataset.mode = mode;
     if (was.mode === null) return onMode(mode);
     if (!r || !b) return;
     b.copies.forEach((show) => show?.());
     const lands = was.mode === "done" && mode === "home";
-    glide(r, b.shots, lands);
     const q = <T extends Element = Element>(s: string) => r.querySelector<T>(s);
+    const swaps = was.mode === mode && mode === "home" && was.chat !== chat;
+    // The dot has its own spring for a new length. Here it glides as one with the words.
+    const dot = swaps ? q<HTMLElement>(".dt-dot") : null;
+    if (dot) dot.style.transition = "none";
+    glide(r, b.shots, lands);
+    if (dot) {
+      dot.getBoundingClientRect();
+      dot.style.transition = "";
+    }
+    if (swaps) {
+      rise(q(".dt-next"), chat ? 60 : 140);
+      rise(q(".dt-links"), 120);
+      rise(q(".dt-long"), 160, 0);
+      rise(q(".dt-read .dt-sub"), 120, 6);
+    }
     if (was.mode !== mode) {
       onMode(mode);
       const wait = lands ? 640 : 0;
@@ -606,14 +636,20 @@ export default function DotCore(props: Props) {
                   {t.status === "paused" ? <PlayIcon size={17} /> : <PauseIcon size={17} />}
                   {t.status === "paused" ? "Carry on" : "Pause"}
                 </button>
-                {!(last && task) && (
+                {/* One button for done: "Did it" goes from move to move. All of it at once only when
+                    there is no move left, or behind Pause when several are. */}
+                {task && (keepGoing || (t.status === "paused" && moves.length > 1 && !last)) && (
                   <button type="button" className="dt-quiet" onClick={() => finish(true)}>
-                    {task ? "Finish the task" : "I'm done"}
+                    {keepGoing ? "Finish the task" : "Finish the whole task"}
                   </button>
                 )}
-                {t.status === "paused" && task && (
-                  <button type="button" className="dt-quiet" onClick={() => finish(false)}>
-                    Stop here
+                {workedMs < SLIP_MS ? (
+                  <button type="button" className="dt-quiet" title="Back to the start screen. This start won't count" onClick={cancel}>
+                    Cancel
+                  </button>
+                ) : (
+                  <button type="button" className="dt-quiet" onClick={() => finish(!task)}>
+                    {task ? "Stop here" : "I'm done"}
                   </button>
                 )}
               </div>
