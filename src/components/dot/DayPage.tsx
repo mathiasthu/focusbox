@@ -8,7 +8,7 @@ interface Props {
   from: RefObject<HTMLElement | null>;
   calendar: (() => ReactNode) | null;
   /** Stays mounted while the page is closed: it also looks after the separate Tasks window. */
-  tasks: ((open: boolean) => ReactNode) | null;
+  tasks: ((shown: boolean) => ReactNode) | null;
   habits: ReactNode;
 }
 
@@ -68,7 +68,7 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits }
       )}
       {tasks && (
         <section className="dt-page__tasks" aria-label="Tasks">
-          {tasks(open)}
+          {tasks(shown)}
         </section>
       )}
       {habits && <section className="dt-page__habits habits">{habits}</section>}
