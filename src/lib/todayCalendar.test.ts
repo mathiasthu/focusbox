@@ -77,6 +77,12 @@ describe("layoutEvents", () => {
     expect(by.d).toMatchObject({ col: 0, cols: 1 });
   });
 
+  it("only when asked: a short event keeps room for its name", () => {
+    const day = [ev("short", 12, 0, 12, 10), ev("next", 12, 10, 13, 0)];
+    expect(layoutEvents(day, NOW).map((p) => p.cols)).toEqual([1, 1]);
+    expect(layoutEvents(day, NOW, 24).map((p) => [p.col, p.cols])).toEqual([[0, 2], [1, 2]]);
+  });
+
   it("ignores all-day and broken events, and tints by calendar", () => {
     const out = layoutEvents(
       [

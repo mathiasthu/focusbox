@@ -1,22 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode, type Ref } from "react";
 import type { TodayState } from "../../hooks/useToday";
 import { useDotDay } from "../../hooks/useDotDay";
-import { agenda } from "../../lib/dotAgenda";
-import { arrange, buildDotTasks, type DotTask } from "../../lib/dotTasks";
+import { agenda, runsInto } from "../../lib/dotAgenda";
+import { arrange, buildDotTasks, toFront, type DotTask } from "../../lib/dotTasks";
 import { bringBack, keepLine } from "../../lib/dotDay";
 import type { Habit } from "../../lib/habits";
-import { toggleDay } from "../../lib/habits";
 import type { NoteLine } from "../../lib/notesLater";
 import type { PlanLine } from "../../lib/notesPlan";
 import type { VisibleTask } from "../../lib/taskMap";
 import type { RankedTask } from "../../lib/todayRank";
-import type { LeftTab, TodayModel } from "../../lib/todaySettings";
+import type { TodayModel } from "../../lib/todaySettings";
 import CrossedOffPrompt from "../CrossedOffPrompt";
 import Timer, { type TimerHandle } from "../Timer";
 import UndoToast from "../UndoToast";
 import { cleanReason } from "../UpNextCard";
 import { XIcon } from "../icons";
+import DayHabits from "./DayHabits";
+import DayPage from "./DayPage";
 import DayRail from "./DayRail";
+import DoThis from "./DoThis";
 import DotCore, { type Added, type Finished, type Mode, type StartTask } from "./DotCore";
 import { flyTo } from "./motion";
 import "./dot.css";
@@ -34,16 +36,16 @@ interface Props {
   model: TodayModel;
   /** Local day key. */
   day: string;
-  /** Today's own list in the notes, every line of the notes, and the line that is the focus task. */
-  lines: PlanLine[];
+  /** Every line of a list in the notes, and the line that is the focus task. */
   allLines: PlanLine[];
   focus: NoteLine | null;
   own: VisibleTask[];
   habits: Habit[] | null;
   onHabits: (next: Habit[]) => void;
-  /** The classic left column (calendar to edit, habits, tasks), for "open in full". */
-  full: ((close: () => void, open: boolean) => ReactNode) | null;
-  onFullTab: (tab: LeftTab) => void;
+  /** Deleted habits whose Undo is still on screen. */
+  goneHabits: ReadonlySet<string>;
+  /** The page with the whole day; null when there is nothing to show on it. */
+  whole: { calendar: ((next: RankedTask | null) => ReactNode) | null; tasks: ((open: boolean) => ReactNode) | null; habits: ReactNode } | null;
   notices: ReactNode;
   /** A line was crossed off that looks like a Todoist task that is still open. */
   crossed: { task: RankedTask; done: () => void; no: () => void } | null;
@@ -53,6 +55,11 @@ interface Props {
   onConnectCalendar: () => void;
   connecting: boolean;
   notes: ReactNode;
+  /** The place of an open line in the notes that can be picked, and marking it: gives its key. */
+  findLine: (line: Element) => number | null;
+  markLine: (pos: number) => string | null;
+  /** Picks a line from outside (the button in the notes toolbar). */
+  takeRef: MutableRefObject<((pos: number) => void) | null>;
   /** Something else sits at the bottom of the window. */
   lifted: boolean;
   begin: (t: DotTask | null) => void;
@@ -64,11 +71,12 @@ interface Props {
 }
 
 const UNDO_MS = 6000;
-/** Below these sizes the day, then the notes, are drawers, and the list shows one row. Same numbers
- *  as the container queries in dot.css. */
+/** Below these sizes the day, then the notes, are drawers, and the list shows one row; from `TALL` on
+ *  it shows two more. Same numbers as the container queries in dot.css. */
 const DAY_FITS = 1000;
 const NOTES_FIT = 780;
 const LOW = 600;
+const TALL = 800;
 
 // The new Focusbox: one round button that starts, counts and ticks off. The day is on the left,
 // the notes on the right, and both slide away while the clock runs. App.tsx still owns the data;
@@ -83,11 +91,12 @@ export default function DotView(p: Props) {
   const [mode, setMode] = useState<Mode>("home");
   const [notesOpen, setNotesOpen] = useState(false);
   const [drawer, setDrawer] = useState<"day" | "notes" | null>(null);
-  const [full, setFull] = useState(false);
+  const [whole, setWhole] = useState(false);
   const [asking, setAsking] = useState(false);
   const [hold, setHold] = useState<string | null>(null);
   const [toast, setToast] = useState<Finished | null>(null);
-  const [room, setRoom] = useState({ day: true, notes: true, low: false });
+  const [room, setRoom] = useState({ day: true, notes: true, low: false, tall: false });
+  const notesCol = useRef<HTMLElement>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const tick = () => setNow(Date.now());
@@ -102,8 +111,8 @@ export default function DotView(p: Props) {
     const n = root.current;
     if (!n) return;
     const measure = () => {
-      const next = { day: n.clientWidth >= DAY_FITS, notes: n.clientWidth >= NOTES_FIT, low: n.clientHeight < LOW };
-      setRoom((r) => (r.day === next.day && r.notes === next.notes && r.low === next.low ? r : next));
+      const next = { day: n.clientWidth >= DAY_FITS, notes: n.clientWidth >= NOTES_FIT, low: n.clientHeight < LOW, tall: n.clientHeight >= TALL };
+      setRoom((r) => (r.day === next.day && r.notes === next.notes && r.low === next.low && r.tall === next.tall ? r : next));
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -122,7 +131,6 @@ export default function DotView(p: Props) {
     const kept = p.allLines.filter((l) => !l.done && day.kept.includes(l.key));
     return buildDotTasks({
       focus: p.focus && !p.focus.done ? p.focus : null,
-      lines: p.lines,
       kept,
       ranked: ranked ?? [],
       three: threeIds ? threeIds.split(",") : [],
@@ -133,7 +141,7 @@ export default function DotView(p: Props) {
       why: (r) => cleanReason(r.reason) || r.task.project,
       firstStep: (r) => r.firstStep,
     });
-  }, [p.focus?.key, p.focus?.done, p.focus?.path.join(), p.lines, p.allLines, rankedKey, threeIds, raw, today === null, p.own, day.typed, day.kept, day.asleep]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.focus?.key, p.focus?.done, p.focus?.path.join(), p.allLines, rankedKey, threeIds, raw, today === null, p.own, day.typed, day.kept, day.asleep]); // eslint-disable-line react-hooks/exhaustive-deps
   // The task on top stays there when Claude's order comes in: nothing changes under your hand.
   const pinned = useRef<string | null>(null);
   if (waitingForClaude && !pinned.current && base[0]?.source === "todoist") pinned.current = base[0].key;
@@ -147,6 +155,15 @@ export default function DotView(p: Props) {
   useEffect(() => {
     if (focusKey) update((d) => keepLine(d, focusKey));
   }, [focusKey, update]);
+
+  /** "Do this" on a line of the notes: it is the next task from now on. */
+  const take = (pos: number) => {
+    const key = p.markLine(pos);
+    if (!key) return;
+    update((d) => keepLine({ ...d, order: toFront(d.order.length ? d.order : tasks.map((t) => t.key), `l:${key}`) }, key));
+    if (drawer === "notes") closeDrawer();
+  };
+  p.takeRef.current = take;
 
   p.startRef.current = (id, minutes) => {
     if (id === null) {
@@ -183,13 +200,13 @@ export default function DotView(p: Props) {
     ) : null;
 
   const quiet = mode !== "home";
-  const showDay = !!today || !!p.habits?.length || day.did.length > 0;
+  const showDay = !!today || !!p.habits || day.did.length > 0;
   const dayShown = !quiet && (room.day || drawer === "day");
   const notesShown = quiet ? notesOpen : room.notes || drawer === "notes";
 
   useEffect(() => {
     if (!quiet) return;
-    setFull(false);
+    setWhole(false);
     setDrawer(null);
     setAsking(false);
   }, [quiet]);
@@ -201,7 +218,6 @@ export default function DotView(p: Props) {
   };
   const closeDrawer = useCallback(() => {
     setDrawer(null);
-    setFull(false);
     setNotesOpen(false);
     const from = opener.current;
     opener.current = null;
@@ -228,11 +244,19 @@ export default function DotView(p: Props) {
       document.removeEventListener("pointerdown", down);
     };
   }, [floating, over, drawer, closeDrawer]);
-  const openFull = (tab?: LeftTab) => {
-    if (tab) p.onFullTab(tab);
-    setFull(true);
-    if (!room.day) openDrawer("day");
-  };
+  const openWhole = p.whole
+    ? () => {
+        setDrawer(null);
+        setAsking(false);
+        setWhole(true);
+      }
+    : undefined;
+  // Ask is for typing: the words go in at once.
+  useEffect(() => {
+    if (!asking) return;
+    const f = requestAnimationFrame(() => root.current?.querySelector<HTMLElement>("#ask-input")?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(f);
+  }, [asking]);
 
   // ---- finished: one dot flies to its place on the day ---------------------------------
   const land = useCallback((f: Finished, from: DOMRect) => {
@@ -350,29 +374,19 @@ export default function DotView(p: Props) {
       data-mode="home"
       data-notes={quiet && notesOpen ? "" : undefined}
       data-day={showDay ? "" : undefined}
-      data-full={full ? "" : undefined}
     >
       {showDay && (
-        <section className={`dt-col dt-day${drawer === "day" ? " is-open" : ""}${full ? " dt-day--full" : ""}`} aria-label="Your day" inert={!dayShown}>
-          {!full && (
-            <DayRail
-              agenda={plan}
-              now={now}
-              did={day.did}
-              hold={hold}
-              connect={connect}
-              habits={p.habits}
-              today={p.day}
-              onHabit={(h) => p.onHabits((p.habits ?? []).map((x) => (x.id === h.id ? toggleDay(x, p.day, Date.now()) : x)))}
-              onFull={p.full ? openFull : undefined}
-              onClose={drawer === "day" ? closeDrawer : undefined}
-            />
-          )}
-          {p.full && (
-            <div className="dt-full" hidden={!full}>
-              {p.full(() => (drawer === "day" ? closeDrawer() : setFull(false)), full)}
-            </div>
-          )}
+        <section className={`dt-col dt-day${drawer === "day" ? " is-open" : ""}`} aria-label="Your day" inert={!dayShown || whole}>
+          <DayRail
+            agenda={plan}
+            now={now}
+            did={day.did}
+            hold={hold}
+            connect={connect}
+            habits={p.habits && <DayHabits habits={p.habits} onChange={p.onHabits} today={p.day} pendingIds={p.goneHabits} />}
+            onWhole={openWhole}
+            onClose={drawer === "day" ? closeDrawer : undefined}
+          />
         </section>
       )}
       <Timer controlRef={p.timerRef} onTick={p.onTick} onFinish={p.onTimeUp}>
@@ -388,7 +402,9 @@ export default function DotView(p: Props) {
             free={plan?.head ?? ""}
             then={plan?.then ?? ""}
             loading={loading}
-            low={room.low}
+            runsInto={(minutes) => runsInto(plan, now, minutes)}
+            room={room}
+            behind={whole}
             notices={
               <>
                 {p.notices}
@@ -418,7 +434,7 @@ export default function DotView(p: Props) {
             notesOpen={notesOpen}
             onNotes={toggleNotes}
             onDay={showDay ? () => openDrawer("day") : null}
-            onAllTasks={p.full && today?.status?.todoist ? () => openFull("tasks") : null}
+            onAllTasks={p.whole?.tasks ? (openWhole ?? null) : null}
             moves={{ on: today?.status?.claude === true, model: p.model }}
             onBegin={p.begin}
             onFinish={finished}
@@ -439,14 +455,16 @@ export default function DotView(p: Props) {
           />
         )}
       </Timer>
-      <aside className={`dt-col dt-notes${notesShown ? " is-open" : ""}`} aria-label="Notes" inert={!notesShown}>
+      <aside className={`dt-col dt-notes${notesShown ? " is-open" : ""}`} aria-label="Notes" inert={!notesShown || whole} ref={notesCol}>
         {(quiet || drawer === "notes") && (
           <button type="button" className="iconbtn dt-col__x" aria-label="Close notes" onClick={toggleNotes}>
             <XIcon size={16} />
           </button>
         )}
         {p.notes}
+        {!quiet && <DoThis host={notesCol} find={p.findLine} onTake={take} />}
       </aside>
+      {p.whole && <DayPage open={whole} onClose={() => setWhole(false)} {...p.whole} calendar={p.whole.calendar && (() => p.whole!.calendar!(tasks[0]?.ranked ?? null))} />}
       <div className="dt-ghosts" ref={layer} aria-hidden="true" />
       <div className="dt-air" ref={air} aria-hidden="true" />
       {toast && <UndoToast message={`${toast.title.length > 40 ? `${toast.title.slice(0, 38)}…` : toast.title}: done`} actionLabel="Undo" onAction={undo} lifted={p.lifted} />}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dotScale, heartRadius, lowerFirst, maskShare, minutesForScale, minuteWord, slicePath } from "./dotDial";
+import { dotScale, heartRadius, lowerFirst, maskShare, minutesForScale, minuteWord, slicePath, lengthWord, readMinutes } from "./dotDial";
 
 describe("the slice", () => {
   it("nothing at the start, the whole disc at the end", () => {
@@ -29,6 +29,18 @@ describe("pulling the edge", () => {
   it("stops at the ends", () => {
     expect(minutesForScale(0, 5, 60)).toBe(5);
     expect(minutesForScale(9, 5, 60)).toBe(60);
+  });
+});
+
+describe("a length typed by hand", () => {
+  it.each([
+    ["90", 90], [" 90 min ", 90], ["1.5", 90], ["1,5", 90], ["2h", 120], ["2 hours", 120], ["1h30", 90], ["1.5h", 90], ["1 u 15", 75], ["100", 100],
+    ["7.5 min", 8], ["", 0], ["soon", 0], ["-5", 0], ["0", 0], ["2h61x", 0],
+  ])("%s is %s minutes", (raw, want) => {
+    expect(readMinutes(raw)).toBe(want);
+  });
+  it("on a button", () => {
+    expect([25, 60, 90, 100, 120].map(lengthWord)).toEqual(["25", "1 h", "1.5 h", "1 h 40", "2 h"]);
   });
 });
 

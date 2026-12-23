@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { TimerView } from "../Timer";
-import { lowerFirst, minuteWord } from "../../lib/dotDial";
+import { lengthWord, lowerFirst, minuteWord } from "../../lib/dotDial";
 import {
   addMove,
   forget,
@@ -36,6 +36,7 @@ import {
   SettingsIcon,
 } from "../icons";
 import DotDial from "./DotDial";
+import Lengths from "./Lengths";
 import { fadeCopy, glide, rise, rowTops, shoot, shuffle, type Shot } from "./motion";
 
 export type Mode = "home" | "focus" | "timeup" | "done" | "break";
@@ -64,6 +65,8 @@ interface Props {
   day: DotDay;
   update: (change: (d: DotDay) => DotDay) => void;
   start: RefObject<StartTask | null>;
+  /** The next thing to be at starts before a block of this length is over. */
+  runsInto: (minutes: number) => { title: string; minutes: number } | null;
   /** "Free until 4:00" and "then Call with Sam", for the line at the bottom. */
   free: string;
   then: string;
@@ -73,8 +76,10 @@ interface Props {
   ask: ReactNode;
   onAsk: (() => void) | null;
   onSettings: () => void;
-  /** A low window: one row in the list, and the open list takes the dot's room. */
-  low: boolean;
+  /** A low window shows one row less, a tall one more; the open list takes the dot's room unless it's tall. */
+  room: { low: boolean; tall: boolean };
+  /** The page with the whole day lies over it. */
+  behind: boolean;
   notesOpen: boolean;
   onNotes: () => void;
   /** Narrow windows: the day and the notes are drawers. */
@@ -100,12 +105,6 @@ export interface Added {
   note: string;
 }
 
-const SIZES: [number, number][] = [
-  [5, 18],
-  [10, 22],
-  [25, 29],
-  [45, 36],
-];
 const BREAK_MINUTES = 5;
 /** How long a move shows as ticked before the next one takes its place. */
 const TICK_MS = 380;
@@ -229,7 +228,7 @@ export default function DotCore(props: Props) {
         : "Good. Keep going."
       : (moves[at] ?? task.title);
   const own = !!task && !small && !keepGoing && moves.length > 0 && moves[at] !== task.title;
-  const name = !task || asking ? "" : own || keepGoing ? task.title : mode === "focus" ? "Right now" : "Next up";
+  const name = !task || asking ? "" : own || keepGoing ? task.title : mode === "focus" ? "Right now" : task.source === "line" ? "Next up, from your notes" : "Next up";
   /** Moves are still on their way: the button must not change its meaning when they arrive. */
   const wanted = !!task && !!place && !place.asked && task.steps.length === 0 && task.source !== "typed" && moves.length < 2;
   const pending = wanted && props.moves.on;
@@ -419,7 +418,7 @@ export default function DotCore(props: Props) {
       const wait = lands ? 640 : 0;
       if (pane !== was.pane) rise(q(".dt-pane"), lands ? 700 : 110);
       if (mode === "home") {
-        rise(q(".dt-sizes"), 160 + wait, 0);
+        rise(q(".dt-long"), 160 + wait, 0);
         rise(q(".dt-links"), 160 + wait);
         rise(q(".dt-next"), 220 + wait);
         if (lands) q(".dt-dot")?.animate([{ transform: "scale(0.6)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 320, delay: 700, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "backwards" });
@@ -474,7 +473,7 @@ export default function DotCore(props: Props) {
   const share = t.durationMs > 0 ? 1 - t.remainingMs / t.durationMs : 0;
   const dial =
     mode === "home"
-      ? { gone: 0, label: `Start ${minuteWord(plan)}`, text: <><b className="dt-word">Start</b><span>{minuteWord(plan)}</span></> }
+      ? { gone: 0, label: `Start ${minuteWord(plan)}`, text: <><b className="dt-word">Start</b><span>{plan > 60 ? lengthWord(plan) : minuteWord(plan)}</span></> }
       : mode === "focus"
         ? t.status === "paused"
           ? { gone: share, label: `${minuteWord(left)} left. Carry on`, text: <><b>{left}</b><span>Paused</span><small>press to carry on</small></> }
@@ -488,14 +487,16 @@ export default function DotCore(props: Props) {
             : { gone: ended?.whole ? 0 : 0.5, label: "Done", text: null };
 
   const fit = big.length > 70 ? 0.5 : big.length > 34 ? 0.68 : 1;
-  const shown = props.low ? 2 : 3;
+  const shown = props.room.low ? 2 : props.room.tall ? 5 : 3;
   const rows = tasks.slice(1, shown);
   const rest2 = tasks.slice(shown);
-  // Ask, or the whole list in a low window, takes the dot's room: the dot moves up beside the title.
-  const compact = mode === "home" && (!!props.ask || (more && props.low));
+  // Ask, or the whole list, takes the dot's room when there isn't enough for both: the dot moves up
+  // beside the title.
+  const compact = mode === "home" && (!!props.ask || (more && !props.room.tall));
+  const into = mode === "home" ? props.runsInto(plan) : null;
 
   return (
-    <section className={`dt-core${compact ? " dt-core--compact" : ""}`} aria-label="Focus" ref={core}>
+    <section className={`dt-core${compact ? " dt-core--compact" : ""}`} aria-label="Focus" ref={core} inert={props.behind}>
       <div className="dt-corner">
         {props.onAsk && (
           <button type="button" className="iconbtn" aria-label="Ask Focusbox" title="Ask Focusbox" aria-pressed={!!props.ask} onClick={props.onAsk}>
@@ -674,16 +675,14 @@ export default function DotCore(props: Props) {
           {dial.text}
         </DotDial>
         {mode === "home" && (
-          <ul className="dt-sizes" aria-label="How long">
-            {SIZES.map(([m, d]) => (
-              <li key={m}>
-                <button type="button" aria-pressed={plan === m} aria-label={minuteWord(m)} onClick={() => choose(m)}>
-                  <i style={{ width: d, height: d }} />
-                  {m === 5 ? "Just 5" : m}
-                </button>
-              </li>
-            ))}
-          </ul>
+          <div className="dt-long">
+            <Lengths plan={plan} onChoose={choose} />
+            {into && (
+              <p className="dt-soon">
+                <CalendarIcon size={15} /> {into.title} starts in {minuteWord(into.minutes)}
+              </p>
+            )}
+          </div>
         )}
       </div>
 

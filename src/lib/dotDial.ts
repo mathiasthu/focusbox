@@ -41,6 +41,24 @@ export function minutesForScale(scale: number, min: number, max: number): number
   return clamp(Math.round(((s - 0.72) / 0.0826) ** 2 / 5) * 5, min, max);
 }
 
+/** What fits on a button: "45", "1 h", "1.5 h", "1 h 40". */
+export function lengthWord(m: number): string {
+  if (m < 60) return String(m);
+  const h = Math.floor(m / 60);
+  return m % 60 === 0 ? `${h} h` : m % 60 === 30 ? `${h}.5 h` : `${h} h ${m % 60}`;
+}
+
+/** A length typed by hand, in minutes: "90", "90 min", "1.5", "2h", "1h30". 0 = not a length. */
+export function readMinutes(raw: string): number {
+  const s = raw.toLowerCase().replace(",", ".").replace(/\s+/g, "");
+  const hours = /^(\d+(?:\.\d+)?)(?:h|hr|hrs|hour|hours|u|uur)(\d{1,2})?(?:m|min)?$/.exec(s);
+  if (hours) return Math.round(Number(hours[1]) * 60 + Number(hours[2] ?? 0));
+  const plain = /^(\d+)(\.\d+)?(m|min|mins|minutes)?$/.exec(s);
+  if (!plain) return 0;
+  // "1.5" next to buttons that say 1.5 h means hours.
+  return plain[2] && !plain[3] ? Math.round(Number(plain[1] + plain[2]) * 60) : Math.round(Number(plain[1] + (plain[2] ?? "")));
+}
+
 export function minuteWord(n: number): string {
   return `${n} minute${n === 1 ? "" : "s"}`;
 }

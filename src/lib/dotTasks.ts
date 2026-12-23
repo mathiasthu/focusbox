@@ -1,7 +1,8 @@
 // The new look shows one task at a time. This decides which ones there are and in what order:
-// 1. the line in the notes that is the focus task, 2. the user's own list in the notes, 3. Todoist
-// (Today's 3 first), 4. Focusbox's own list when the Today view is off. Pure logic.
-import { matchTask, type PlanLine } from "./notesPlan";
+// 1. the line in the notes that is the focus task, 2. lines of the notes picked with "Do this" that
+// aren't done yet, 3. Todoist (Today's 3 first), 4. Focusbox's own list when the Today view is off.
+// The rest of the notes stays notes. Pure logic.
+import { matchTask } from "./notesPlan";
 import { norm } from "./notesThree";
 import type { RankedTask, TodayTask } from "./todayRank";
 
@@ -28,8 +29,7 @@ type Line = { text: string; path: number[] };
 interface Sources {
   /** The focus line, while it isn't done. */
   focus: Line | null;
-  lines: PlanLine[];
-  /** Lines the user worked on before that are not in today's own list, still open. */
+  /** Lines the user picked before, still open. */
   kept: Line[];
   ranked: RankedTask[];
   /** Ids of Today's 3, in order. */
@@ -66,7 +66,7 @@ export function buildDotTasks(s: Sources): DotTask[] {
   for (const text of s.typed) {
     out.push({ key: `x:${norm(text)}`, source: "typed", id: norm(text), title: text, ...from(null) });
   }
-  for (const l of [...s.lines, ...s.kept]) line(l);
+  for (const l of s.kept) line(l);
   const byId = new Map(s.ranked.map((r) => [r.task.id, r]));
   const first = s.three.map((id) => byId.get(id)).filter((r): r is RankedTask => !!r);
   for (const r of [...first, ...s.ranked]) {
@@ -108,10 +108,13 @@ export function toFront(keys: string[], key: string): string[] {
 }
 
 export const SHORTEST = 5;
+/** The biggest the dot gets, also by pulling it. */
 export const LONGEST = 60;
+/** The longest block: four hours. */
+export const MOST = 240;
 
 /** The length the dot starts with: the task's own estimate in steps of five, else ten minutes. */
 export function planMinutes(minutes: number | null): number {
   if (!minutes || minutes <= 0) return 10;
-  return Math.min(LONGEST, Math.max(SHORTEST, Math.round(minutes / 5) * 5));
+  return Math.min(MOST, Math.max(SHORTEST, Math.round(minutes / 5) * 5));
 }

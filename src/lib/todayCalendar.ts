@@ -55,6 +55,8 @@ export interface Placed {
   time: string;
   /** Other people on it: moving or deleting emails them. */
   guests?: number;
+  /** A work block that lies behind the appointments (the page with the whole day). */
+  behind?: boolean;
 }
 
 export const TINTS = 4;
@@ -126,9 +128,10 @@ export function hourLabels(): { label: string; top: number }[] {
 /**
  * Timed events placed in the 8 AM–10 PM column. Events outside the window are dropped,
  * events that cross its edges are clipped, and overlapping events share the width
- * (each cluster of overlaps gets as many columns as it needs).
+ * (each cluster of overlaps gets as many columns as it needs). An event shorter than `least`
+ * minutes keeps that much room, so the next one doesn't cover its name.
  */
-export function layoutEvents(events: CalEvent[], now: number): Placed[] {
+export function layoutEvents(events: CalEvent[], now: number, least = 0): Placed[] {
   const items = events
     .filter((e) => !e.allDay)
     .map((e) => {
@@ -169,11 +172,11 @@ export function layoutEvents(events: CalEvent[], now: number): Placed[] {
       clusterEnd = -Infinity;
     }
     // First column whose last event has ended.
-    const used = new Set(cluster.filter((c) => c.item.b > item.a).map((c) => c.col));
+    const used = new Set(cluster.filter((c) => Math.max(c.item.b, c.item.a + least) > item.a).map((c) => c.col));
     let col = 0;
     while (used.has(col)) col++;
     cluster.push({ item, col });
-    clusterEnd = Math.max(clusterEnd, item.b);
+    clusterEnd = Math.max(clusterEnd, item.b, item.a + least);
   }
   if (cluster.length) flush();
   return placed;

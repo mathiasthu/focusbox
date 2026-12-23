@@ -24,7 +24,7 @@ import HabitTracker from "./components/HabitTracker";
 import HabitsPill from "./components/HabitsPill";
 import UndoToast from "./components/UndoToast";
 import { useHabitDelete } from "./hooks/useHabitDelete";
-import TodayColumn from "./components/TodayColumn";
+import TodayColumn, { DayCalendar } from "./components/TodayColumn";
 import UpNextCard from "./components/UpNextCard";
 import AskBar from "./components/AskBar";
 import { useLeftDrawer } from "./hooks/useLeftDrawer";
@@ -820,11 +820,11 @@ export default function App() {
     doc: notesDoc,
     day: todayOn ? todayView.today : today,
     tasks: openTasks,
-    dated: dot,
   });
   // The new look works with the line itself, without the points under it.
   const dotFocus = useMemo(() => (dot ? focusedLine(notesDoc) : null), [dot, notesDoc]);
   const dotStart = useRef<StartFromOutside | null>(null);
+  const dotTake = useRef<((pos: number) => void) | null>(null);
   const crossedOff = notesPlan.ask;
   const todayTaskOnTimer = !!todayView.current && todayView.activeId === todayView.current.task.id;
   // What the guard watches: an unfinished Focus line wins, else the Today task the timer
@@ -1063,6 +1063,28 @@ export default function App() {
       updateNotes(clearFocused(doc));
     }
   }
+  /** The line of a list this element stands for, when it can be picked: open, and not empty. */
+  function dotFindLine(line: Element): number | null {
+    const editor = editorRef.current;
+    if (!editor) return null;
+    const $at = editor.state.doc.resolve(editor.view.posAtDOM(line, 0));
+    for (let d = 1; d <= $at.depth; d++) {
+      const kind = $at.node(d).type.name;
+      if (kind !== "listItem" && kind !== "taskItem") continue;
+      const path = Array.from({ length: d }, (_, i) => $at.index(i)).join();
+      const found = notesPlan.lines.find((l) => l.path.join() === path);
+      return found && !found.done ? $at.before(d) : null;
+    }
+    return null;
+  }
+  /** "Do this": the focus mark goes to that line, and the start screen shows it. Gives its key. */
+  function dotMarkLine(pos: number): string | null {
+    const editor = editorRef.current;
+    if (!editor || !editor.commands.setFocusedLineAt(pos)) return null;
+    const line = focusedLine(editor.getJSON() as NotesDoc);
+    blurNotes();
+    return line && !line.done ? line.key : null;
+  }
   function dotLeave() {
     todayView.setActiveId(null);
     if (!focusedLine(notesNow.current)) return;
@@ -1258,7 +1280,8 @@ export default function App() {
       onChange={updateNotes}
       onEditorReady={(ed) => { editorRef.current = ed; }}
       onLineDragChange={setLineDragging}
-      onFocusLine={focusLineAt}
+      // On the start screen of the new look this is "Do this": nothing is running, so nothing to ask.
+      onFocusLine={(pos) => (dot && timerStatus === "set timer" && dotTake.current ? dotTake.current(pos) : focusLineAt(pos))}
       focusDone={!!focusTask?.done}
       onExternalApplied={notesThree.baseline}
     />
@@ -1280,28 +1303,49 @@ export default function App() {
           today={todayOn ? todayView : null}
           model={todayModel}
           day={todayOn ? todayView.today : today}
-          lines={notesPlan.open}
           allLines={notesPlan.lines}
           focus={dotFocus}
           own={ownTasks}
           habits={showHabits ? habits : null}
           onHabits={updateHabits}
-          full={
-            todayOn
-              ? (close, open) =>
-                  todayColumn({ shown: open, onClose: close, onFloat: close, onDock: () => setLeftTab("tasks") })
-              : showHabits
-                ? (close) => (
-                    <div className="dt-full__habits">
-                      <button type="button" className="btn btn--sm" onClick={close}>
-                        Back
-                      </button>
-                      {habitTracker}
-                    </div>
-                  )
-                : null
+          goneHabits={habitDelete.pendingIds}
+          whole={
+            todayOn || showHabits
+              ? {
+                  calendar: todayOn
+                    ? (next) => (
+                        <DayCalendar
+                          today={todayView}
+                          upNext={next}
+                          nowUntil={null}
+                          onConnect={() => void connectCalendar()}
+                          connecting={calConnecting}
+                          workBehind
+                        />
+                      )
+                    : null,
+                  tasks:
+                    todayOn && todayView.status?.todoist
+                      ? (open) => (
+                          <TasksTab
+                            blocked={todayView.completingIds}
+                            revision={todayView.loadedAt()}
+                            active={open}
+                            onFloat={() => {}}
+                            onDock={() => {}}
+                            now={todayView.now}
+                            onChanged={() => void todayView.reload()}
+                            topics={taskTopics && todayView.status?.claude === true}
+                          />
+                        )
+                      : null,
+                  habits: showHabits ? habitTracker : null,
+                }
+              : null
           }
-          onFullTab={setLeftTab}
+          findLine={dotFindLine}
+          markLine={dotMarkLine}
+          takeRef={dotTake}
           notices={<AutomationWarning enabled={guardOn} />}
           crossed={
             crossedOff && {

@@ -6,6 +6,7 @@ import {
   allDayEvents,
   dayHeading,
   hourLabels,
+  isWorkBlock,
   layoutEvents,
   nowLine,
   upNextBlock,
@@ -113,6 +114,8 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
 
 // Shortest "Now" block in pixels, so its label keeps a line of room.
 const NOW_BLOCK_MIN_PX = 24;
+// Room a short appointment keeps on the page with the whole day, in minutes.
+const SHORT_EVENT_MIN = 24;
 // Space kept under the grid (the calendar's bottom padding).
 const GRID_BOTTOM_PX = 28;
 
@@ -143,18 +146,21 @@ function useFillScale(gridRef: React.RefObject<HTMLDivElement | null>, active: b
   return scale;
 }
 
-function DayCalendar({
+export function DayCalendar({
   today,
   upNext,
   nowUntil,
   onConnect,
   connecting,
+  workBehind = false,
 }: {
   today: TodayState;
   upNext: RankedTask | null;
   nowUntil: number | null;
   onConnect: () => void;
   connecting: boolean;
+  /** The page with the whole day: work blocks lie behind, so appointments get the width. */
+  workBehind?: boolean;
 }) {
   const nowRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -206,7 +212,12 @@ function DayCalendar({
   }
 
   const events = today.events ?? [];
-  const placed = layoutEvents(events, today.now);
+  const placed = workBehind
+    ? [
+        ...layoutEvents(events.filter(isWorkBlock), today.now).map((p) => ({ ...p, behind: true })),
+        ...layoutEvents(events.filter((e) => !isWorkBlock(e)), today.now, SHORT_EVENT_MIN),
+      ]
+    : layoutEvents(events, today.now);
   const allDay = allDayEvents(events);
   const now = nowLine(today.now);
   // While the timer runs on the current task the block is where the work really is: from the

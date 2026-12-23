@@ -421,7 +421,7 @@ export default function CalendarEditLayer({
             key={eventKey(p)}
             className={`today-cal__event today-tint-${p.tint}${p.height * k < 30 ? " today-cal__event--short" : ""}${
               moving?.key === eventKey(p) ? " today-cal__event--moving" : ""
-            }`}
+            }${p.behind ? " today-cal__event--behind" : ""}`}
             style={{
               top: p.top * k,
               height: p.height * k - 2,

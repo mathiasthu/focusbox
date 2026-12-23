@@ -1,0 +1,61 @@
+import { useEffect, useRef, type ReactNode } from "react";
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  calendar: (() => ReactNode) | null;
+  /** Stays mounted while the page is closed: it also looks after the separate Tasks window. */
+  tasks: ((open: boolean) => ReactNode) | null;
+  habits: ReactNode;
+}
+
+/** Things on the page that close themselves with Escape. */
+const OWN_ESCAPE = "input, textarea, select, [contenteditable='true'], .cal-card, .detail, .habit__menu, .schedule-menu, dialog, [role='menu'], [role='listbox']";
+
+// The whole day on one page, for planning: calendar, all tasks and the habits. The start screen is
+// for doing, so there is one way back.
+export default function DayPage({ open, onClose, calendar, tasks, habits }: Props) {
+  const page = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const from = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    from.current = document.activeElement as HTMLElement | null;
+    back.current?.focus({ preventScroll: true });
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if ((e.target as Element | null)?.closest?.(OWN_ESCAPE) || document.querySelector(".cal-card, dialog[open], .habit__menu, .schedule-menu")) return;
+      onClose();
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("keydown", key);
+      const was = from.current;
+      requestAnimationFrame(() => {
+        if (was?.isConnected && (!document.activeElement || document.activeElement === document.body)) was.focus({ preventScroll: true });
+      });
+    };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="dt-page" ref={page} role="dialog" aria-label="Your whole day" hidden={!open}>
+      <header>
+        <h2>Your whole day</h2>
+        <button type="button" className="dt-btn dt-btn--go" ref={back} onClick={onClose}>
+          Back to one thing
+        </button>
+      </header>
+      {calendar && (
+        <section className="dt-page__cal" aria-label="Calendar">
+          {/* The calendar measures .today-col and its parent to fill the height. */}
+          {open && <div className="today-col">{calendar()}</div>}
+        </section>
+      )}
+      {tasks && (
+        <section className="dt-page__tasks" aria-label="Tasks">
+          {tasks(open)}
+        </section>
+      )}
+      {habits && <section className="dt-page__habits habits">{habits}</section>}
+    </div>
+  );
+}

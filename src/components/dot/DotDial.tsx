@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { dotScale, heartRadius, maskShare, minutesForScale, slicePath } from "../../lib/dotDial";
-import { LONGEST, SHORTEST } from "../../lib/dotTasks";
+import { LONGEST, MOST, SHORTEST } from "../../lib/dotTasks";
 import { calm } from "./motion";
 
 interface Props {
@@ -24,6 +24,8 @@ interface Props {
 }
 
 const RING = 2 * Math.PI * 108;
+/** From an hour on the dot stays the same size. */
+const sizeOf = (minutes: number) => dotScale(Math.min(LONGEST, minutes));
 
 // The one round button: start button, clock and tick. The used part is drawn straight into the
 // SVG instead of through React, so a jump (15 minutes more) can glide while the clock ticks.
@@ -33,7 +35,7 @@ export default function DotDial({ gone, tone, ticked, over, label, off, onPress,
   const heart = useRef<SVGCircleElement>(null);
   const shown = useRef(gone);
   const [pull, setPull] = useState<number | null>(null);
-  const drag = useRef<{ id: number; x: number; y: number; r: number; unit: number; on: boolean } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; r: number; unit: number; from: number; on: boolean } | null>(null);
   const dragged = useRef(false);
   const pressedAt = useRef(0);
   const home = minutes !== null;
@@ -79,7 +81,7 @@ export default function DotDial({ gone, tone, ticked, over, label, off, onPress,
     const r = btn.current!.getBoundingClientRect();
     const x = r.left + r.width / 2;
     const y = r.top + r.height / 2;
-    drag.current = { id: e.pointerId, x, y, r: Math.hypot(e.clientX - x, e.clientY - y), unit: r.width / 2 / dotScale(minutes), on: false };
+    drag.current = { id: e.pointerId, x, y, r: Math.hypot(e.clientX - x, e.clientY - y), unit: r.width / 2 / sizeOf(minutes), from: minutes, on: false };
     btn.current!.setPointerCapture(e.pointerId);
   };
   const move = (e: PointerEvent<HTMLButtonElement>) => {
@@ -97,7 +99,9 @@ export default function DotDial({ gone, tone, ticked, over, label, off, onPress,
     const most = dotScale(LONGEST);
     // Past the ends it gives a little, so the end is felt instead of hit.
     setPull(raw > most ? most + Math.min(0.05, (raw - most) * 0.15) : raw < least ? least - Math.min(0.04, (least - raw) * 0.15) : raw);
-    onMinutes(minutesForScale(raw, SHORTEST, LONGEST));
+    // Pulling reaches an hour. A longer block keeps its length until the dot is made smaller.
+    const pulled = minutesForScale(raw, SHORTEST, LONGEST);
+    onMinutes(pulled === LONGEST ? Math.max(LONGEST, d.from) : pulled);
   };
   const up = (e: PointerEvent<HTMLButtonElement>) => {
     if (drag.current?.id !== e.pointerId) return;
@@ -109,7 +113,7 @@ export default function DotDial({ gone, tone, ticked, over, label, off, onPress,
     const by = { ArrowUp: 5, ArrowRight: 5, ArrowDown: -5, ArrowLeft: -5 }[e.key];
     if (!by || !home) return;
     e.preventDefault();
-    onMinutes(Math.min(LONGEST, Math.max(SHORTEST, minutes + by)));
+    onMinutes(Math.min(MOST, Math.max(SHORTEST, minutes + by)));
   };
 
   return (
@@ -118,7 +122,7 @@ export default function DotDial({ gone, tone, ticked, over, label, off, onPress,
       type="button"
       className={`dt-dot dt-dot--${tone}${ticked ? " dt-dot--ticked" : ""}${over !== null ? " dt-dot--over" : ""}${pull !== null ? " dt-dot--pulled" : ""}`}
       data-g="dot"
-      style={home ? ({ "--k": pull ?? dotScale(minutes) } as React.CSSProperties) : undefined}
+      style={home ? ({ "--k": pull ?? sizeOf(minutes) } as React.CSSProperties) : undefined}
       aria-label={label}
       title={hint}
       aria-disabled={off || undefined}
