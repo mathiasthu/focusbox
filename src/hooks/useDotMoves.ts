@@ -42,7 +42,7 @@ export function useDotMoves({ on, model, task, first, wanted, running, onMoves }
       }
       busy.current.add(key);
       void getBridge()
-        .then((b) => b.claude(MODEL_IDS[m], movesSystemPrompt(), movesUserPrompt(now.title, now.ranked?.task.project ?? "", move), STEPS_SCHEMA, 1000))
+        .then((b) => b.claude(MODEL_IDS[m], movesSystemPrompt(), movesUserPrompt(now.title, now.ranked?.task.project ?? "", move), STEPS_SCHEMA, 4000)) // thinking counts too
         .then((r) => latest.current.onMoves(key, parseSteps(r.text, new Set([MOVES_ID])).get(MOVES_ID) ?? []))
         .catch(() => {
           // Offline, or no answer: the task works without them. Asked again next time it is on screen.

@@ -58,7 +58,9 @@ const GOOGLE_SERVICE: &str = "com.mathiass.focusbox.google";
 const GOOGLE_USER: &str = "oauth";
 
 /// Haiku is the default; Sonnet is the "smarter" choice in Settings. Nothing else is sent.
-const MODELS: &[&str] = &["claude-haiku-5-5", "claude-sonnet-5-5"];
+const HAIKU: &str = "claude-haiku-5-5";
+const SONNET: &str = "claude-sonnet-5-6";
+const MODELS: &[&str] = &[HAIKU, SONNET];
 const MAX_PROMPT_CHARS: usize = 60_000;
 // Thinking is on by default on both models and counts against max_tokens, so leave room.
 const MAX_OUTPUT_TOKENS: u32 = 16_000;
@@ -658,14 +660,15 @@ pub fn claude_body(model: &str, system: &str, user: &str, schema: Option<&Value>
         "messages": [{ "role": "user", "content": user }],
         "output_config": output_config,
     });
-    if model == "claude-sonnet-5-5" {
+    if model == SONNET {
         // On a policy decline, let the API retry on the model it picks for that category.
         body["fallbacks"] = json!("default");
     }
     body
 }
 
-/// The first `text` block of a Messages response (a thinking block may come first).
+/// The last `text` block of a Messages response: a thinking block may come first, and so may the
+/// start of an answer that another model finished.
 pub fn reply_text(resp: &Value) -> (String, String) {
     let stop = resp.get("stop_reason").and_then(Value::as_str).unwrap_or("").to_string();
     let text = resp
@@ -674,12 +677,23 @@ pub fn reply_text(resp: &Value) -> (String, String) {
         .and_then(|blocks| {
             blocks
                 .iter()
+                .rev()
                 .find(|b| b.get("type").and_then(Value::as_str) == Some("text"))
                 .and_then(|b| b.get("text").and_then(Value::as_str))
         })
         .unwrap_or("")
         .to_string();
     (text, stop)
+}
+
+/// What the frontend gets. An answer that never fitted the schema (Sonnet 5.6 says so) can be cut off
+/// halfway, so it counts as no answer at all.
+pub fn usable_reply(resp: &Value) -> Result<ClaudeReply, String> {
+    let (text, stop_reason) = reply_text(resp);
+    if stop_reason == "schema_enforcement_failed" {
+        return Err("bad_response".into());
+    }
+    Ok(ClaudeReply { text, stop_reason })
 }
 
 /// One Claude call. The frontend builds the prompt (todayAi.ts) and parses the answer;
@@ -705,7 +719,7 @@ pub async fn claude_complete(
         .header("x-api-key", key)
         .header("anthropic-version", ANTHROPIC_VERSION)
         .header("content-type", "application/json");
-    if model == "claude-sonnet-5-5" {
+    if model == SONNET {
         req = req.header("anthropic-beta", "server-side-fallback-2026-07-01");
     }
     let r = req.body(body.to_string()).send().await.map_err(net_error)?;
@@ -722,8 +736,7 @@ pub async fn claude_complete(
         return Err(if status == 400 { format!("bad_request:{kind}") } else { status_error(status) });
     }
     let v: Value = serde_json::from_str(&text).map_err(|_| "bad_response")?;
-    let (text, stop_reason) = reply_text(&v);
-    Ok(ClaudeReply { text, stop_reason })
+    usable_reply(&v)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1291,14 +1304,14 @@ mod tests {
     #[test]
     fn claude_body_has_effort_schema_and_no_sampling() {
         let schema = json!({ "type": "object" });
-        let b = claude_body("claude-haiku-5-5", "sys", "hi", Some(&schema), 99_999);
+        let b = claude_body(HAIKU, "sys", "hi", Some(&schema), 99_999);
         assert_eq!(b["max_tokens"], 16000);
         assert_eq!(b["output_config"]["effort"], "low");
         assert_eq!(b["output_config"]["format"]["type"], "json_schema");
         assert!(b.get("temperature").is_none());
         assert!(b.get("thinking").is_none());
         assert!(b.get("fallbacks").is_none());
-        let s = claude_body("claude-sonnet-5-5", "sys", "hi", None, 10);
+        let s = claude_body(SONNET, "sys", "hi", None, 10);
         assert_eq!(s["max_tokens"], 256);
         assert_eq!(s["fallbacks"], "default");
         assert!(s["output_config"].get("format").is_none());
@@ -1310,6 +1323,27 @@ mod tests {
             { "type": "thinking", "thinking": "" }, { "type": "text", "text": "{\"a\":1}" } ] });
         assert_eq!(reply_text(&v), ("{\"a\":1}".to_string(), "end_turn".to_string()));
         assert_eq!(reply_text(&json!({})), (String::new(), String::new()));
+        let two = json!({ "stop_reason": "end_turn", "content": [
+            { "type": "text", "text": "{\"a\"" }, { "type": "fallback" }, { "type": "text", "text": "{\"a\":2}" } ] });
+        assert_eq!(reply_text(&two).0, "{\"a\":2}");
+    }
+
+    #[test]
+    fn an_answer_that_missed_the_schema_is_no_answer() {
+        let half = json!({ "stop_reason": "schema_enforcement_failed", "content": [{ "type": "text", "text": "{\"steps\":[\"Op" }] });
+        assert_eq!(usable_reply(&half).err().as_deref(), Some("bad_response"));
+        let good = json!({ "stop_reason": "refusal", "content": [] });
+        assert_eq!(usable_reply(&good).map(|r| r.stop_reason), Ok("refusal".to_string()));
+    }
+
+    /// The frontend names the model and this side checks it: a mismatch would refuse every call.
+    #[test]
+    fn both_sides_know_the_same_models() {
+        let ts = include_str!("../../src/lib/todaySettings.ts");
+        for m in MODELS {
+            assert!(ts.contains(&format!("\"{m}\"")), "{m} is missing in todaySettings.ts");
+        }
+        assert_eq!(ts.matches("\"claude-").count(), MODELS.len());
     }
 
     #[test]

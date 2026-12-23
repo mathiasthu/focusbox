@@ -16,7 +16,7 @@ export type LeftTab = "today" | "tasks" | "habits";
 
 export const MODEL_IDS: Record<TodayModel, string> = {
   haiku: "claude-haiku-5-5",
-  sonnet: "claude-sonnet-5-5",
+  sonnet: "claude-sonnet-5-6",
 };
 
 const K_ENABLED = "focusbox-today-enabled";
