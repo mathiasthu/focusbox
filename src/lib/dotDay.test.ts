@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMove, bringBack, emptyDay, forget, keepLine, logDid, nextMove, placeFor, placeOf, readDay, rewrite, setPlace, takeMoves } from "./dotDay";
+import { addMove, bringBack, emptyDay, forget, logDid, moveLines, nextMove, oldLines, placeFor, placeOf, readDay, rewrite, setPlace, settle, takeMoves } from "./dotDay";
 
 const day = "2026-12-22";
 const now = 1_800_000_000_000;
@@ -75,15 +75,42 @@ describe("where a task was left", () => {
 });
 
 describe("Undo", () => {
-  it("gives back the time, the place, the earlier dot and the line", () => {
+  it("gives back the time, the place and the earlier dot", () => {
     const earlier = { key: "l:offer", title: "Offer", at: 1, minutes: 30, half: true };
-    let d = logDid(keepLine(emptyDay(day), "offer"), earlier);
+    let d = logDid(emptyDay(day), earlier);
     d = logDid({ ...forget(d, "l:offer"), asleep: ["9"] }, { ...earlier, at: 2, minutes: 38, half: false });
-    expect(d.kept).toEqual([]);
     const back = bringBack(d, { key: "l:offer", title: "Offer", place: place(["x"], { spentMs: 38 * 60_000 }), earlier, todoistId: "9" }, ["b", "l:offer"], now);
-    expect(back).toMatchObject({ did: [earlier], kept: ["offer"], asleep: [], order: ["l:offer", "b"] });
+    expect(back).toMatchObject({ did: [earlier], asleep: [], order: ["l:offer", "b"] });
     expect(back.places["l:offer"].spentMs).toBe(38 * 60_000);
   });
+});
+
+describe("the clock stops without a word", () => {
+  const then = new Date(2026, 11, 22, 15).getTime();
+  const live = { key: "l:a", title: "Offer", spentMs: 110 * 60_000, at: then };
+  it("a restart in the middle of a block keeps the time and the place", () => {
+    const stored = JSON.parse(JSON.stringify({ ...setPlace(emptyDay(day), "l:a", place(["one", "two"], { step: 1 }), now), live }));
+    const d = settle(readDay(stored, day, now));
+    expect(d.live).toBeUndefined();
+    expect(d.places["l:a"]).toMatchObject({ steps: ["one", "two"], step: 1, spentMs: 110 * 60_000 });
+    expect(d.did).toEqual([{ key: "l:a", title: "Offer", at: then, minutes: 110, half: true }]);
+    expect(settle(d)).toBe(d);
+    const next = settle(readDay(stored, "2026-12-23", now));
+    expect(next.did).toEqual([]);
+    expect(next.places["l:a"].spentMs).toBe(110 * 60_000);
+  });
+  it("rubbish is not a running task", () => {
+    expect(readDay({ day, live: { key: 3 } }, day, now).live).toBeUndefined();
+  });
+});
+
+it("notes lines from before v0.2.64 keep their time under their new id", () => {
+  let d = { ...setPlace(emptyDay(day), "l:offer", place(["x"], { spentMs: 5 }), now), kept: ["offer", "only seen"], order: ["t:1", "l:offer"] };
+  d = logDid(d, { key: "l:offer", title: "Offer", at: 1, minutes: 5, half: true });
+  expect(oldLines(d)).toEqual(["offer"]);
+  const next = moveLines(d, { offer: "n1" });
+  expect(next).toMatchObject({ kept: [], order: ["t:1", "l:n1"], did: [{ key: "l:n1" }] });
+  expect(next.places["l:n1"].spentMs).toBe(5);
 });
 
 describe("the day", () => {

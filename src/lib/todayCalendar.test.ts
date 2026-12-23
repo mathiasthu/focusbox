@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clearSpot,
   DAY_PX,
   HOUR_PX,
   dayHeading,
@@ -81,6 +82,14 @@ describe("layoutEvents", () => {
     const day = [ev("short", 12, 0, 12, 10), ev("next", 12, 10, 13, 0)];
     expect(layoutEvents(day, NOW).map((p) => p.cols)).toEqual([1, 1]);
     expect(layoutEvents(day, NOW, 24).map((p) => [p.col, p.cols])).toEqual([[0, 2], [1, 2]]);
+  });
+
+  it("the name of a block behind them stands at the first free spot", () => {
+    const block = { top: 100, height: 200 };
+    expect(clearSpot(block, [], 30)).toBe(0);
+    expect(clearSpot(block, [{ top: 160, height: 40 }], 30)).toBe(0);
+    expect(clearSpot(block, [{ top: 130, height: 40 }, { top: 90, height: 40 }], 30)).toBe(70);
+    expect(clearSpot(block, [{ top: 100, height: 190 }], 30)).toBe(0);
   });
 
   it("ignores all-day and broken events, and tints by calendar", () => {

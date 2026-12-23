@@ -1,13 +1,13 @@
 // The new look shows one task at a time. This decides which ones there are and in what order:
-// 1. the line in the notes that is the focus task, 2. lines of the notes picked with "Do this" that
-// aren't done yet, 3. Todoist (Today's 3 first), 4. Focusbox's own list when the Today view is off.
-// The rest of the notes stays notes. Pure logic.
+// 1. what was typed on an empty start screen, 2. lines of the notes picked with "Do this", 3. Todoist
+// (Today's 3 first), 4. Focusbox's own list when the Today view is off. The rest of the notes stays
+// notes. Pure logic.
 import { matchTask } from "./notesPlan";
 import { norm } from "./notesThree";
 import type { RankedTask, TodayTask } from "./todayRank";
 
 export interface DotTask {
-  /** "l:" a line in the notes, "t:" Todoist, "o:" Focusbox's own list, "x:" typed for now. */
+  /** "l:" a picked line in the notes (its id), "t:" Todoist, "o:" Focusbox's own list, "x:" typed for now. */
   key: string;
   source: "line" | "todoist" | "own" | "typed";
   id: string;
@@ -20,17 +20,11 @@ export interface DotTask {
   steps: string[];
   /** The Todoist task (also for a line that stands for one). */
   ranked: RankedTask | null;
-  /** Where a line stands in the notes right now. */
-  path?: number[];
 }
 
-type Line = { text: string; path: number[] };
-
 interface Sources {
-  /** The focus line, while it isn't done. */
-  focus: Line | null;
-  /** Lines the user picked before, still open. */
-  kept: Line[];
+  /** Lines of the notes picked with "Do this", still open. */
+  picked: { id: string; text: string }[];
   ranked: RankedTask[];
   /** Ids of Today's 3, in order. */
   three: string[];
@@ -55,18 +49,14 @@ export function buildDotTasks(s: Sources): DotTask[] {
     steps: r ? subtasks(r.task.id) : [],
     ranked: r,
   });
-  const line = ({ text, path }: Line) => {
-    const key = `l:${norm(text)}`;
-    if (!norm(text) || out.some((t) => t.key === key)) return;
-    const r = matchTask(text, s.ranked, (t) => [t.title, t.task.content]);
-    if (r) used.add(r.task.id);
-    out.push({ key, source: "line", id: norm(text), title: text, path, ...from(r) });
-  };
-  if (s.focus) line(s.focus);
   for (const text of s.typed) {
     out.push({ key: `x:${norm(text)}`, source: "typed", id: norm(text), title: text, ...from(null) });
   }
-  for (const l of s.kept) line(l);
+  for (const { id, text } of s.picked) {
+    const r = matchTask(text, s.ranked, (t) => [t.title, t.task.content]);
+    if (r) used.add(r.task.id);
+    out.push({ key: `l:${id}`, source: "line", id, title: text, ...from(r) });
+  }
   const byId = new Map(s.ranked.map((r) => [r.task.id, r]));
   const first = s.three.map((id) => byId.get(id)).filter((r): r is RankedTask => !!r);
   for (const r of [...first, ...s.ranked]) {

@@ -55,8 +55,9 @@ export interface Placed {
   time: string;
   /** Other people on it: moving or deleting emails them. */
   guests?: number;
-  /** A work block that lies behind the appointments (the page with the whole day). */
-  behind?: boolean;
+  /** A work block that lies behind the appointments (the page with the whole day), with the place of
+   *  its name: the first spot in it that nothing covers. */
+  behind?: { label: number };
 }
 
 export const TINTS = 4;
@@ -123,6 +124,16 @@ export function hourLabels(): { label: string; top: number }[] {
     out.push({ label: `${h12} ${h < 12 ? "AM" : "PM"}`, top: (h - DAY_START_HOUR) * HOUR_PX });
   }
   return out;
+}
+
+/** Where in a block of this place a label of `need` px can stand clear of what lies over it; 0 when
+ *  there is no such spot. */
+export function clearSpot(block: { top: number; height: number }, over: { top: number; height: number }[], need: number): number {
+  let y = block.top;
+  for (const o of [...over].sort((a, b) => a.top - b.top)) {
+    if (o.top < y + need && o.top + o.height > y) y = o.top + o.height;
+  }
+  return y + need <= block.top + block.height ? y - block.top : 0;
 }
 
 /**

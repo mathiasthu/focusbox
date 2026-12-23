@@ -4,6 +4,7 @@ import type { TodayState } from "../hooks/useToday";
 import {
   DAY_PX,
   allDayEvents,
+  clearSpot,
   dayHeading,
   hourLabels,
   isWorkBlock,
@@ -116,6 +117,8 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
 const NOW_BLOCK_MIN_PX = 24;
 // Room a short appointment keeps on the page with the whole day, in minutes.
 const SHORT_EVENT_MIN = 24;
+// The name and time of a work block behind them need this much height.
+const WORK_LABEL_PX = 32;
 // Space kept under the grid (the calendar's bottom padding).
 const GRID_BOTTOM_PX = 28;
 
@@ -212,12 +215,6 @@ export function DayCalendar({
   }
 
   const events = today.events ?? [];
-  const placed = workBehind
-    ? [
-        ...layoutEvents(events.filter(isWorkBlock), today.now).map((p) => ({ ...p, behind: true })),
-        ...layoutEvents(events.filter((e) => !isWorkBlock(e)), today.now, SHORT_EVENT_MIN),
-      ]
-    : layoutEvents(events, today.now);
   const allDay = allDayEvents(events);
   const now = nowLine(today.now);
   // While the timer runs on the current task the block is where the work really is: from the
@@ -232,6 +229,13 @@ export function DayCalendar({
     nowUntil === null && upNext && !alreadyPlanned(upNext.title, events, today.now)
       ? upNextBlock(today.now, upNext.task.minutes, events, labelSlotMinutes(upNext.title))
       : null;
+  const front = workBehind ? layoutEvents(events.filter((e) => !isWorkBlock(e)), today.now, SHORT_EVENT_MIN) : layoutEvents(events, today.now);
+  const placed = workBehind
+    ? [
+        ...layoutEvents(events.filter(isWorkBlock), today.now).map((p) => ({ ...p, behind: { label: clearSpot(p, slot ? [...front, slot] : front, WORK_LABEL_PX) } })),
+        ...front,
+      ]
+    : front;
 
   return (
     <div className="today-cal">

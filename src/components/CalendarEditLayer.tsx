@@ -437,6 +437,7 @@ export default function CalendarEditLayer({
               aria-expanded={open?.key === eventKey(p)}
               title={[p.title, p.time, guestsLabel(p.guests)].filter(Boolean).join(" · ")}
               onClick={(e) => toggleCard(p, e.currentTarget)}
+              style={p.behind ? { marginTop: p.behind.label * k } : undefined}
               {...bind(sourceOf(p))}
             >
               <span className="today-cal__event-title">

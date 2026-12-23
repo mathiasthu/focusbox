@@ -1,12 +1,13 @@
 // Reads and writes what the new look remembers (dotDay.ts), and starts a fresh day at midnight.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readDay, type DotDay } from "../lib/dotDay";
+import { readDay, settle, type DotDay } from "../lib/dotDay";
 
 const KEY = "focusbox-dot-day";
 
 function load(day: string): DotDay {
   try {
-    return readDay(JSON.parse(localStorage.getItem(KEY) ?? "null"), day, Date.now());
+    // A clock never runs on through a restart.
+    return settle(readDay(JSON.parse(localStorage.getItem(KEY) ?? "null"), day, Date.now()));
   } catch {
     return readDay(null, day, Date.now());
   }

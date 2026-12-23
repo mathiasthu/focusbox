@@ -6,8 +6,8 @@ const task = (id: string, content: string, extra: Partial<TodayTask> = {}): Toda
   ({ id, content, project: "", priority: 1, due: null, deadline: null, labels: [], minutes: null, parentId: null, ...extra }) as TodayTask;
 const ranked = (id: string, title: string, extra: Partial<TodayTask> = {}): RankedTask =>
   ({ task: task(id, title, extra), title, reason: "" }) as unknown as RankedTask;
-const line = (text: string) => ({ text, path: [0, 0] });
-const base = { focus: null, kept: [], asleep: [], ranked: [] as RankedTask[], three: [], all: [], own: [], typed: [], why: () => "", firstStep: () => undefined };
+const line = (text: string) => ({ id: text.toLowerCase(), text });
+const base = { picked: [], asleep: [], ranked: [] as RankedTask[], three: [], all: [], own: [], typed: [], why: () => "", firstStep: () => undefined };
 
 describe("which task comes first", () => {
   it("Today's 3 in their order, then the rest", () => {
@@ -17,7 +17,7 @@ describe("which task comes first", () => {
   it("lines picked in the notes come first, and a line that is a Todoist task shows once", () => {
     const list = buildDotTasks({
       ...base,
-      kept: [line("Call the plumber"), line("Book the dentist")],
+      picked: [line("Call the plumber"), line("Book the dentist")],
       ranked: [ranked("1", "Write the page"), ranked("2", "Book the dentist", { minutes: 5 })],
       three: ["1"],
     });
@@ -25,13 +25,9 @@ describe("which task comes first", () => {
     expect(list[1].minutes).toBe(5);
     expect(list[1].source).toBe("line");
   });
-  it("the focus line comes before everything", () => {
-    const list = buildDotTasks({ ...base, focus: { text: "Fix the door", path: [0, 1] }, kept: [line("Call Sam"), line("Fix the door")] });
-    expect(list.map((t) => t.title)).toEqual(["Fix the door", "Call Sam"]);
-  });
-  it("a line worked on before stays, also when it is in no list of today", () => {
-    const list = buildDotTasks({ ...base, kept: [{ text: "Write the offer", path: [3, 0] }], ranked: [ranked("1", "One")] });
-    expect(list.map((t) => t.title)).toEqual(["Write the offer", "One"]);
+  it("two picked lines that say the same are two tasks", () => {
+    const list = buildDotTasks({ ...base, picked: [{ id: "a", text: "Gym" }, { id: "b", text: "Gym" }] });
+    expect(list.map((t) => t.key)).toEqual(["l:a", "l:b"]);
   });
   it("a Todoist task whose line was finished today doesn't come back as the next one", () => {
     const list = buildDotTasks({ ...base, asleep: ["1"], ranked: [ranked("1", "One"), ranked("2", "Two")] });

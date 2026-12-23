@@ -1,6 +1,7 @@
 // What the new look remembers on this device: how far each task got, what was finished today and
 // the order the user chose. Not synced on purpose (the sync server takes no new keys, and it is
 // this computer's day). Pure logic; useDotDay.ts reads and writes it.
+import { dayKey } from "./habits";
 import { norm } from "./notesThree";
 
 export interface Place {
@@ -33,9 +34,12 @@ export interface DotDay {
   did: Did[];
   /** Things typed on an empty start screen; they live here until they are done. */
   typed: string[];
-  /** Lines of the notes the user worked on (their text, normalised): they stay on the start screen
-   *  until they are done, also when they are not in today's own list. */
+  /** From before v0.2.64: the words of notes lines that were worked on. The pick is on the line itself
+   *  now (pickedLines.ts); this is emptied once, by moveLines. */
   kept: string[];
+  /** The task on the clock and the time it has had so far, saved while it runs, so a restart in the
+   *  middle of a long block loses at most a minute. */
+  live?: { key: string; title: string; spentMs: number; at: number };
   /** Todoist ids that stay out of sight today: their line in the notes is finished, and whether the
    *  task is finished too is still being asked. */
   asleep: string[];
@@ -68,6 +72,23 @@ function readPlace(raw: unknown): Place | null {
   };
 }
 
+function readLive(raw: unknown): DotDay["live"] {
+  const l = raw as DotDay["live"] | null | undefined;
+  return l && typeof l === "object" && typeof l.key === "string" && typeof l.title === "string" && num(l.spentMs) > 0
+    ? { key: l.key, title: l.title, spentMs: num(l.spentMs), at: num(l.at) }
+    : undefined;
+}
+
+/** The clock stopped without anyone saying so (a restart, a switch from the reminder): the time counts
+ *  and the task keeps its place, like "Stop here". */
+export function settle(d: DotDay): DotDay {
+  if (!d.live) return d;
+  const { live, ...rest } = d;
+  const next = setPlace(rest, live.key, { ...placeOf(rest, live.key, []), spentMs: Math.max(live.spentMs, d.places[live.key]?.spentMs ?? 0) }, live.at);
+  if (dayKey(new Date(live.at)) !== d.day) return next; // yesterday's: the time counts, but not as something done today
+  return logDid(next, { key: live.key, title: live.title, at: live.at, minutes: Math.max(1, Math.round(live.spentMs / 60_000)), half: true });
+}
+
 /** Stored data for `day`. From another day only the places (and typed things) come along. */
 export function readDay(raw: unknown, day: string, now: number): DotDay {
   if (!raw || typeof raw !== "object") return emptyDay(day);
@@ -87,6 +108,7 @@ export function readDay(raw: unknown, day: string, now: number): DotDay {
     typed: strings(r.typed),
     kept: strings(r.kept).slice(-40),
     asleep: same ? strings(r.asleep) : [],
+    ...(readLive(r.live) ? { live: readLive(r.live) } : {}),
     places,
     did: did
       .filter((d): d is Did => !!d && typeof d === "object" && typeof (d as Did).key === "string" && typeof (d as Did).title === "string")
@@ -165,14 +187,25 @@ export function forget(d: DotDay, key: string): DotDay {
     ...d,
     places,
     typed: d.typed.filter((t) => `x:${norm(t)}` !== key),
-    kept: d.kept.filter((k) => `l:${k}` !== key),
     order: d.order.filter((k) => k !== key),
   };
 }
 
-/** A line of the notes is being worked on: it stays on the start screen until it is done. */
-export function keepLine(d: DotDay, line: string): DotDay {
-  return d.kept.includes(line) ? d : { ...d, kept: [...d.kept, line] };
+/** The words of notes lines that were worked on before v0.2.64. */
+export function oldLines(d: DotDay): string[] {
+  return d.kept.filter((k) => d.places[`l:${k}`] || d.did.some((x) => x.key === `l:${k}`));
+}
+
+/** Their place, time and dot go to the id the line has now. */
+export function moveLines(d: DotDay, ids: Record<string, string>): DotDay {
+  const to = (key: string) => (key.startsWith("l:") && ids[key.slice(2)] ? `l:${ids[key.slice(2)]}` : key);
+  return {
+    ...d,
+    kept: [],
+    order: d.order.map(to),
+    did: d.did.map((x) => ({ ...x, key: to(x.key) })),
+    places: Object.fromEntries(Object.entries(d.places).map(([k, p]) => [to(k), p])),
+  };
 }
 
 /** Undo, or Todoist refused: the task is back where it was, with its time and its earlier dot. */
@@ -188,7 +221,6 @@ export function bringBack(
     ...back,
     did,
     typed: f.key.startsWith("x:") && !d.typed.includes(f.title) ? [f.title, ...d.typed] : d.typed,
-    kept: f.key.startsWith("l:") ? [...d.kept.filter((k) => k !== f.key.slice(2)), f.key.slice(2)] : d.kept,
     asleep: d.asleep.filter((id) => id !== f.todoistId),
     order: [f.key, ...order.filter((k) => k !== f.key)],
   };

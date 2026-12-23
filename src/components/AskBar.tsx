@@ -30,6 +30,8 @@ interface Props {
   onAddNotes: (lines: string[]) => (() => boolean) | null;
   /** A chat is on screen: the timer column makes room for it. */
   onChatting: (on: boolean) => void;
+  /** Closed on purpose, with the cross or Escape. */
+  onClosed?: () => void;
 }
 
 /** What happened to the lines Ask put in the notes. */
@@ -57,7 +59,9 @@ const MAX_TURNS = 30;
 // (.ask--chat and .app__focus--chat), so nothing that happens elsewhere can resize it.
 // AI only suggests. Two writes: "Add as subtasks", when tapped, and lines in the notes,
 // with an undo: straight away when the typed question asks for that, else when tapped.
-export default function AskBar({ today, model, onStart, onOpenSettings, onAddNotes, onChatting }: Props) {
+export default function AskBar({ today, model, onStart, onOpenSettings, onAddNotes, onChatting, onClosed }: Props) {
+  const closed = useRef(onClosed);
+  closed.current = onClosed;
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -99,6 +103,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
         e.preventDefault(); // used up here, so the left column's drawer stays open
         setOpen(false);
         inputRef.current?.blur();
+        closed.current?.();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -233,7 +238,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
                 New chat
               </button>
             )}
-            <button type="button" className="iconbtn ask__close" aria-label="Close" onClick={() => setOpen(false)}>
+            <button type="button" className="iconbtn ask__close" aria-label="Close" onClick={() => (setOpen(false), onClosed?.())}>
               <XIcon size={14} />
             </button>
           </div>

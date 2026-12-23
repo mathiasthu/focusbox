@@ -21,6 +21,8 @@ interface Props {
 }
 
 const SHOW_DID = 4;
+/** From here on a box has room for two lines of words and the length under them. */
+const LONG = 45 * 60_000;
 
 // The day at a glance: how long until the next thing, what got done, now, and what is still coming.
 // A longer appointment is a taller box, and free time in between is named.
@@ -58,9 +60,9 @@ export default function DayRail({ agenda, now, did, hold, connect, habits, onWho
         <small>{small}</small>
       </>
     );
-    const props = { className: "dt-ev__box", title: `${r.title}, ${shortTime(r.start)} to ${shortTime(r.end)}`, style: { "--min": (r.end - r.start) / 60_000 } as CSSProperties };
+    const props = { className: "dt-ev__box", title: `${r.title}, ${shortTime(r.start)} to ${shortTime(r.end)}`, style: { "--min": Math.max(0, r.end - r.start) / 60_000 } as CSSProperties };
     return (
-      <li key={r.key} className={`dt-ev${r.work ? " dt-ev--work" : ""}${extra}`}>
+      <li key={r.key} className={`dt-ev${r.work ? " dt-ev--work" : ""}${r.end - r.start < LONG ? " dt-ev--short" : ""}${extra}`}>
         <time>{time}</time>
         {onWhole ? (
           <button type="button" {...props} onClick={onWhole}>
@@ -86,7 +88,7 @@ export default function DayRail({ agenda, now, did, hold, connect, habits, onWho
           </button>
         )}
         {onClose && (
-          <button type="button" className="iconbtn dt-rail__whole" aria-label="Close your day" title="Close" onClick={onClose}>
+          <button type="button" className="iconbtn dt-rail__whole" aria-label="Close your day" title="Close" data-close onClick={onClose}>
             <XIcon size={16} />
           </button>
         )}
@@ -124,8 +126,8 @@ export default function DayRail({ agenda, now, did, hold, connect, habits, onWho
               x.row,
               shortTime(x.row.start),
               <>
-                {span(x.row.end - x.row.start)}
-                {x.clash && <em> overlaps</em>}
+                {(!x.clash || x.row.end - x.row.start >= LONG) && span(x.row.end - x.row.start)}
+                {x.clash && <em>overlaps</em>}
               </>,
             )
           ),

@@ -41,18 +41,45 @@ export default function Lengths({ plan, onChoose }: Props) {
     close();
     return true;
   };
-  // A press anywhere else keeps what was typed: whoever types 90 and presses Start wants 90.
+  // Going anywhere else keeps what was typed: whoever types 90 and presses Start wants 90. Words that
+  // are no length stay, with the reason, and that press does nothing: Start would run the old length.
   const latest = useRef({ text, take, close });
   latest.current = { text, take, close };
   useEffect(() => {
     if (!open) return;
-    const down = (e: PointerEvent) => {
-      if (box.current?.contains(e.target as Node)) return;
+    const settle = () => {
       const now = latest.current;
-      if (!now.text.trim() || !now.take(now.text)) now.close();
+      if (now.text.trim()) return now.take(now.text);
+      now.close();
+      return true;
     };
+    const outside = (t: EventTarget | null) => !!t && !box.current?.contains(t as Node);
+    let swallow = false;
+    const down = (e: PointerEvent) => {
+      swallow = outside(e.target) && !settle();
+      if (!swallow) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    const click = (e: MouseEvent) => {
+      if (!swallow || !outside(e.target)) return;
+      swallow = false;
+      e.preventDefault();
+      e.stopPropagation();
+      box.current?.querySelector("input")?.focus();
+    };
+    const left = (e: FocusEvent) => {
+      if (outside(e.relatedTarget)) settle();
+    };
+    const n = box.current;
     document.addEventListener("pointerdown", down, true);
-    return () => document.removeEventListener("pointerdown", down, true);
+    document.addEventListener("click", click, true);
+    n?.addEventListener("focusout", left);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("click", click, true);
+      n?.removeEventListener("focusout", left);
+    };
   }, [open]);
 
   if (!open) {

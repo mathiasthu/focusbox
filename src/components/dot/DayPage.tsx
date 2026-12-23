@@ -1,8 +1,10 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 interface Props {
   open: boolean;
   onClose: () => void;
+  /** What opened it: the keyboard goes back there. */
+  from: RefObject<HTMLElement | null>;
   calendar: (() => ReactNode) | null;
   /** Stays mounted while the page is closed: it also looks after the separate Tasks window. */
   tasks: ((open: boolean) => ReactNode) | null;
@@ -14,13 +16,10 @@ const OWN_ESCAPE = "input, textarea, select, [contenteditable='true'], .cal-card
 
 // The whole day on one page, for planning: calendar, all tasks and the habits. The start screen is
 // for doing, so there is one way back.
-export default function DayPage({ open, onClose, calendar, tasks, habits }: Props) {
-  const page = useRef<HTMLDivElement>(null);
+export default function DayPage({ open, onClose, from, calendar, tasks, habits }: Props) {
   const back = useRef<HTMLButtonElement>(null);
-  const from = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
-    from.current = document.activeElement as HTMLElement | null;
     back.current?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
@@ -37,7 +36,8 @@ export default function DayPage({ open, onClose, calendar, tasks, habits }: Prop
     };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="dt-page" ref={page} role="dialog" aria-label="Your whole day" hidden={!open}>
+    // Not a dialog: what lies behind is inert already, and the Q key for a new task skips dialogs.
+    <div className="dt-page" role="region" aria-label="Your whole day" hidden={!open}>
       <header>
         <h2>Your whole day</h2>
         <button type="button" className="dt-btn dt-btn--go" ref={back} onClick={onClose}>

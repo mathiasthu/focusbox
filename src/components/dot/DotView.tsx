@@ -3,10 +3,9 @@ import type { TodayState } from "../../hooks/useToday";
 import { useDotDay } from "../../hooks/useDotDay";
 import { agenda, runsInto } from "../../lib/dotAgenda";
 import { arrange, buildDotTasks, toFront, type DotTask } from "../../lib/dotTasks";
-import { bringBack, keepLine } from "../../lib/dotDay";
+import { bringBack, moveLines, oldLines } from "../../lib/dotDay";
 import type { Habit } from "../../lib/habits";
-import type { NoteLine } from "../../lib/notesLater";
-import type { PlanLine } from "../../lib/notesPlan";
+import type { PickedLine } from "../../lib/pickedLines";
 import type { VisibleTask } from "../../lib/taskMap";
 import type { RankedTask } from "../../lib/todayRank";
 import type { TodayModel } from "../../lib/todaySettings";
@@ -18,7 +17,7 @@ import { XIcon } from "../icons";
 import DayHabits from "./DayHabits";
 import DayPage from "./DayPage";
 import DayRail from "./DayRail";
-import DoThis from "./DoThis";
+import DoThis, { type FoundLine } from "./DoThis";
 import DotCore, { type Added, type Finished, type Mode, type StartTask } from "./DotCore";
 import { flyTo } from "./motion";
 import "./dot.css";
@@ -36,9 +35,8 @@ interface Props {
   model: TodayModel;
   /** Local day key. */
   day: string;
-  /** Every line of a list in the notes, and the line that is the focus task. */
-  allLines: PlanLine[];
-  focus: NoteLine | null;
+  /** The lines of the notes picked with "Do this". */
+  picked: PickedLine[];
   own: VisibleTask[];
   habits: Habit[] | null;
   onHabits: (next: Habit[]) => void;
@@ -49,15 +47,22 @@ interface Props {
   notices: ReactNode;
   /** A line was crossed off that looks like a Todoist task that is still open. */
   crossed: { task: RankedTask; done: () => void; no: () => void } | null;
-  ask: (() => ReactNode) | null;
+  /** Ask, with what to do when it is closed. */
+  ask: ((close: () => void) => ReactNode) | null;
   onSettings: () => void;
   onConnections: () => void;
   onConnectCalendar: () => void;
   connecting: boolean;
   notes: ReactNode;
-  /** The place of an open line in the notes that can be picked, and marking it: gives its key. */
-  findLine: (line: Element) => number | null;
-  markLine: (pos: number) => string | null;
+  /** A line of the notes that can be picked (open, whole, with words), by its element or null for the
+   *  line with the cursor. */
+  findLine: (line: Element | null) => FoundLine | null;
+  /** Picks the line at this place, or gives the id it already has. */
+  pickLine: (pos: number) => string | null;
+  /** Only a note again. */
+  unpickLine: (id: string) => void;
+  /** Lines worked on before v0.2.64, by their words: gives them an id once. */
+  adoptLines: (words: string[]) => Record<string, string>;
   /** Picks a line from outside (the button in the notes toolbar). */
   takeRef: MutableRefObject<((pos: number) => void) | null>;
   /** Something else sits at the bottom of the window. */
@@ -71,8 +76,8 @@ interface Props {
 }
 
 const UNDO_MS = 6000;
-/** Below these sizes the day, then the notes, are drawers, and the list shows one row; from `TALL` on
- *  it shows two more. Same numbers as the container queries in dot.css. */
+/** Below these widths the day, then the notes, are drawers (the same numbers as in dot.css). Below
+ *  `LOW` the list shows one row; from `TALL` on two more, and it opens under the dot. */
 const DAY_FITS = 1000;
 const NOTES_FIT = 780;
 const LOW = 600;
@@ -128,10 +133,8 @@ export default function DotView(p: Props) {
   const threeIds = (today?.three.three ?? []).map((r) => r.task.id).join(",");
   const raw = today?.tasks() ?? null;
   const base = useMemo(() => {
-    const kept = p.allLines.filter((l) => !l.done && day.kept.includes(l.key));
     return buildDotTasks({
-      focus: p.focus && !p.focus.done ? p.focus : null,
-      kept,
+      picked: p.picked.filter((l) => !l.done),
       ranked: ranked ?? [],
       three: threeIds ? threeIds.split(",") : [],
       all: raw ?? [],
@@ -141,7 +144,7 @@ export default function DotView(p: Props) {
       why: (r) => cleanReason(r.reason) || r.task.project,
       firstStep: (r) => r.firstStep,
     });
-  }, [p.focus?.key, p.focus?.done, p.focus?.path.join(), p.allLines, rankedKey, threeIds, raw, today === null, p.own, day.typed, day.kept, day.asleep]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.picked, rankedKey, threeIds, raw, today === null, p.own, day.typed, day.asleep]); // eslint-disable-line react-hooks/exhaustive-deps
   // The task on top stays there when Claude's order comes in: nothing changes under your hand.
   const pinned = useRef<string | null>(null);
   if (waitingForClaude && !pinned.current && base[0]?.source === "todoist") pinned.current = base[0].key;
@@ -150,24 +153,26 @@ export default function DotView(p: Props) {
     return arrange(base, day.order.length ? day.order : pin);
   }, [base, day.order]);
 
-  // The focus line stays on the start screen until it is done, also after its mark is gone.
-  const focusKey = p.focus && !p.focus.done ? p.focus.key : null;
+  // Once: lines that were worked on before picks lived on the line itself.
+  const adopt = p.adoptLines;
   useEffect(() => {
-    if (focusKey) update((d) => keepLine(d, focusKey));
-  }, [focusKey, update]);
+    const ids = adopt(oldLines(day));
+    if (day.kept.length) update((d) => moveLines(d, ids));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** "Do this" on a line of the notes: it is the next task from now on. */
   const take = (pos: number) => {
-    const key = p.markLine(pos);
-    if (!key) return;
-    update((d) => keepLine({ ...d, order: toFront(d.order.length ? d.order : tasks.map((t) => t.key), `l:${key}`) }, key));
+    const id = p.pickLine(pos);
+    if (!id) return;
+    update((d) => ({ ...d, order: toFront(d.order.length ? d.order : tasks.map((t) => t.key), `l:${id}`) }));
     if (drawer === "notes") closeDrawer();
   };
   p.takeRef.current = take;
 
   p.startRef.current = (id, minutes) => {
     if (id === null) {
-      start.current?.(tasks.find((t) => t.source === "line" && t.id === focusKey) ?? null, minutes);
+      const marked = p.picked.find((l) => l.focused && !l.done)?.id;
+      start.current?.(tasks.find((t) => t.source === "line" && t.id === marked) ?? null, minutes);
       return;
     }
     const known = tasks.find((t) => t.key === `t:${id}`) ?? tasks.find((t) => t.ranked?.task.id === id);
@@ -215,6 +220,8 @@ export default function DotView(p: Props) {
   const openDrawer = (which: "day" | "notes") => {
     opener.current = document.activeElement as HTMLElement | null;
     setDrawer(which);
+    // The keyboard goes along into it.
+    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`.dt-${which} [data-close]`)?.focus({ preventScroll: true }));
   };
   const closeDrawer = useCallback(() => {
     setDrawer(null);
@@ -244,8 +251,10 @@ export default function DotView(p: Props) {
       document.removeEventListener("pointerdown", down);
     };
   }, [floating, over, drawer, closeDrawer]);
+  const wholeFrom = useRef<HTMLElement | null>(null);
   const openWhole = p.whole
     ? () => {
+        wholeFrom.current = drawer ? opener.current : (document.activeElement as HTMLElement | null);
         setDrawer(null);
         setAsking(false);
         setWhole(true);
@@ -376,7 +385,7 @@ export default function DotView(p: Props) {
       data-day={showDay ? "" : undefined}
     >
       {showDay && (
-        <section className={`dt-col dt-day${drawer === "day" ? " is-open" : ""}`} aria-label="Your day" inert={!dayShown || whole}>
+        <section className={`dt-col dt-day${drawer === "day" ? " is-open is-drawer" : ""}`} aria-label="Your day" inert={!dayShown || whole}>
           <DayRail
             agenda={plan}
             now={now}
@@ -428,7 +437,14 @@ export default function DotView(p: Props) {
                 )}
               </>
             }
-            ask={asking && p.ask ? p.ask() : null}
+            ask={
+              asking && p.ask
+                ? p.ask(() => {
+                    setAsking(false);
+                    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>("[data-ask]")?.focus({ preventScroll: true }));
+                  })
+                : null
+            }
             onAsk={p.ask ? () => setAsking((a) => !a) : null}
             onSettings={p.onSettings}
             notesOpen={notesOpen}
@@ -455,16 +471,16 @@ export default function DotView(p: Props) {
           />
         )}
       </Timer>
-      <aside className={`dt-col dt-notes${notesShown ? " is-open" : ""}`} aria-label="Notes" inert={!notesShown || whole} ref={notesCol}>
+      <aside className={`dt-col dt-notes${notesShown ? " is-open" : ""}${drawer === "notes" ? " is-drawer" : ""}`} aria-label="Notes" inert={!notesShown || whole} ref={notesCol}>
         {(quiet || drawer === "notes") && (
-          <button type="button" className="iconbtn dt-col__x" aria-label="Close notes" onClick={toggleNotes}>
+          <button type="button" className="iconbtn dt-col__x" aria-label="Close notes" data-close onClick={toggleNotes}>
             <XIcon size={16} />
           </button>
         )}
         {p.notes}
-        {!quiet && <DoThis host={notesCol} find={p.findLine} onTake={take} />}
+        {!quiet && <DoThis host={notesCol} find={p.findLine} top={tasks[0]?.source === "line" ? tasks[0].id : null} onTake={take} onLeave={p.unpickLine} />}
       </aside>
-      {p.whole && <DayPage open={whole} onClose={() => setWhole(false)} {...p.whole} calendar={p.whole.calendar && (() => p.whole!.calendar!(tasks[0]?.ranked ?? null))} />}
+      {p.whole && <DayPage open={whole} from={wholeFrom} onClose={() => setWhole(false)} {...p.whole} calendar={p.whole.calendar && (() => p.whole!.calendar!(tasks[0]?.ranked ?? null))} />}
       <div className="dt-ghosts" ref={layer} aria-hidden="true" />
       <div className="dt-air" ref={air} aria-hidden="true" />
       {toast && <UndoToast message={`${toast.title.length > 40 ? `${toast.title.slice(0, 38)}…` : toast.title}: done`} actionLabel="Undo" onAction={undo} lifted={p.lifted} />}

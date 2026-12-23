@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dotScale, heartRadius, lowerFirst, maskShare, minutesForScale, minuteWord, slicePath, lengthWord, readMinutes } from "./dotDial";
+import { dotScale, heartRadius, lowerFirst, maskShare, minutesForScale, minuteWord, slicePath, lengthWord, readMinutes, timeWord } from "./dotDial";
 
 describe("the slice", () => {
   it("nothing at the start, the whole disc at the end", () => {
@@ -34,10 +34,13 @@ describe("pulling the edge", () => {
 
 describe("a length typed by hand", () => {
   it.each([
-    ["90", 90], [" 90 min ", 90], ["1.5", 90], ["1,5", 90], ["2h", 120], ["2 hours", 120], ["1h30", 90], ["1.5h", 90], ["1 u 15", 75], ["100", 100],
+    ["90", 90], [" 90 min ", 90], ["1.5", 90], ["1,5", 90], ["2h", 120], ["2 hours", 120], ["1h30", 90], ["1:30", 90], ["1:75", 0], ["1.5h", 90], ["1 u 15", 75], ["100", 100],
     ["7.5 min", 8], ["", 0], ["soon", 0], ["-5", 0], ["0", 0], ["2h61x", 0],
   ])("%s is %s minutes", (raw, want) => {
     expect(readMinutes(raw)).toBe(want);
+  });
+  it("in a sentence", () => {
+    expect([1, 45, 60, 100, 135, 240].map(timeWord)).toEqual(["1 minute", "45 minutes", "1 hour", "1 h 40", "2 h 15", "4 hours"]);
   });
   it("on a button", () => {
     expect([25, 60, 90, 100, 120].map(lengthWord)).toEqual(["25", "1 h", "1.5 h", "1 h 40", "2 h"]);

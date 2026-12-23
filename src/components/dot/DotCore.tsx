@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { TimerView } from "../Timer";
-import { lengthWord, lowerFirst, minuteWord } from "../../lib/dotDial";
+import { lengthWord, lowerFirst, minuteWord, timeWord } from "../../lib/dotDial";
 import {
   addMove,
   forget,
-  keepLine,
   logDid,
   nextMove,
   placeFor,
   rewrite,
   setPlace,
+  settle,
   STEP_MAX,
   takeMoves,
   type Did,
@@ -171,10 +171,25 @@ export default function DotCore(props: Props) {
     const i = window.setInterval(() => beat((n) => n + 1), 10_000);
     return () => window.clearInterval(i);
   }, [over]);
-  // Idle again, whoever did it: the run is over.
+  // Idle again, whoever did it: the run is over. Stopped from outside: the time so far counts.
   useEffect(() => {
-    if (t.status === "set timer") setRun(null);
-  }, [t.status]);
+    if (t.status !== "set timer") return;
+    setRun(null);
+    update(settle);
+  }, [t.status, update]);
+  // While a task is on the clock its time is saved every minute, and when it is paused.
+  const saveTime = useRef(() => {});
+  saveTime.current = () => {
+    if (!task || !place || live?.kind !== "task" || mode === "home" || mode === "done" || workedMs < 1000) return;
+    update((d) => ({ ...d, live: { key: task.key, title: task.title, spentMs: place.spentMs + workedMs, at: Date.now() } }));
+  };
+  const onTask = mode === "focus" || mode === "timeup";
+  useEffect(() => {
+    if (!onTask) return;
+    saveTime.current();
+    const i = window.setInterval(() => saveTime.current(), 60_000);
+    return () => window.clearInterval(i);
+  }, [onTask, t.status]);
   useEffect(
     () => () => {
       later.current.forEach(window.clearTimeout);
@@ -264,8 +279,8 @@ export default function DotCore(props: Props) {
     setTyped("");
     const left = banked();
     update((d) => {
-      let next = left && task && task.key !== what?.key ? setPlace(d, task.key, left, Date.now()) : d;
-      if (what?.source === "line") next = keepLine(next, what.id);
+      const { live: _live, ...rest } = d;
+      let next: DotDay = left && task && task.key !== what?.key ? setPlace(rest, task.key, left, Date.now()) : rest;
       // What you start stays on top, also when the start came from somewhere else.
       if (what) next = { ...next, order: toFront(next.order.length ? next.order : tasks.map((x) => x.key), what.key) };
       return next;
@@ -313,8 +328,9 @@ export default function DotCore(props: Props) {
       minutes,
     };
     props.onFinish(f);
-    update((d) => {
-      let next = d;
+    update((day) => {
+      const { live: _live, ...d } = day;
+      let next: DotDay = d;
       if (task && whole) {
         next = forget(d, task.key);
         if (task.source === "line" && task.ranked) next = { ...next, asleep: [...next.asleep, task.ranked.task.id] };
@@ -470,16 +486,18 @@ export default function DotCore(props: Props) {
   const extra = Math.floor(extraMs / 60_000);
   const block = Math.round(t.durationMs / 60_000);
   const unit = (n: number) => (n === 1 ? "minute" : "minutes");
+  /** From an hour on the dot says hours, as the button did. */
+  const number = (n: number) => (n < 60 ? <b>{n}</b> : <b className="dt-word">{n % 60 ? `${Math.floor(n / 60)} h ${n % 60}` : lengthWord(n)}</b>);
   const share = t.durationMs > 0 ? 1 - t.remainingMs / t.durationMs : 0;
   const dial =
     mode === "home"
       ? { gone: 0, label: `Start ${minuteWord(plan)}`, text: <><b className="dt-word">Start</b><span>{plan > 60 ? lengthWord(plan) : minuteWord(plan)}</span></> }
       : mode === "focus"
         ? t.status === "paused"
-          ? { gone: share, label: `${minuteWord(left)} left. Carry on`, text: <><b>{left}</b><span>Paused</span><small>press to carry on</small></> }
-          : { gone: share, label: `${minuteWord(left)} left. Pause`, text: <><b>{left}</b><span>{unit(left)} left</span><small>until {until}</small></> }
+          ? { gone: share, label: `${minuteWord(left)} left. Carry on`, text: <>{number(left)}<span>Paused</span><small>press to carry on</small></> }
+          : { gone: share, label: `${minuteWord(left)} left. Pause`, text: <>{number(left)}<span>{left < 60 ? `${unit(left)} left` : "left"}</span><small>until {until}</small></> }
         : mode === "timeup"
-          ? { gone: 1, label: extra ? `Time's up. ${minuteWord(extra)} extra` : `Time's up after ${minuteWord(block)}`, text: extra ? <><b>+{extra}</b><span>{unit(extra)} extra</span></> : <><b>{block}</b><span>{unit(block)}</span></> }
+          ? { gone: 1, label: extra ? `Time's up. ${minuteWord(extra)} extra` : `Time's up after ${minuteWord(block)}`, text: extra ? <><b>+{extra}</b><span>{unit(extra)} extra</span></> : <>{number(block)}{block < 60 && <span>{unit(block)}</span>}</> }
           : mode === "break"
             ? over
               ? { gone: 0, label: "I'm back", text: <b className="dt-word">Back?</b> }
@@ -499,7 +517,7 @@ export default function DotCore(props: Props) {
     <section className={`dt-core${compact ? " dt-core--compact" : ""}`} aria-label="Focus" ref={core} inert={props.behind}>
       <div className="dt-corner">
         {props.onAsk && (
-          <button type="button" className="iconbtn" aria-label="Ask Focusbox" title="Ask Focusbox" aria-pressed={!!props.ask} onClick={props.onAsk}>
+          <button type="button" className="iconbtn" data-ask aria-label="Ask Focusbox" title="Ask Focusbox" aria-pressed={!!props.ask} onClick={props.onAsk}>
             <MessageSquareIcon size={18} />
           </button>
         )}
@@ -606,7 +624,7 @@ export default function DotCore(props: Props) {
         {mode === "timeup" && (
           <div className="dt-pane" key="timeup">
             <p className="dt-name">{task?.title ?? "Focus time"}</p>
-            <h2 className="dt-big">That was {minuteWord(block)}.</h2>
+            <h2 className="dt-big">That was {timeWord(block)}.</h2>
             <p className="dt-sub">Did you finish? If you're still going, just carry on.</p>
             <div className="dt-acts">
               <button type="button" className="dt-btn dt-btn--go" data-main onClick={() => finish(true)}>
@@ -634,7 +652,7 @@ export default function DotCore(props: Props) {
             <p className="dt-name">{ended.title}</p>
             <h2 className="dt-big">{ended.whole ? "That one is done." : "Good place to stop."}</h2>
             <p className="dt-sub">
-              {ended.whole ? `It took ${minuteWord(ended.minutes)}.` : `You gave it ${minuteWord(ended.minutes)}. It keeps your place.`}
+              {ended.whole ? `It took ${timeWord(ended.minutes)}.` : `You gave it ${timeWord(ended.minutes)}. It keeps your place.`}
             </p>
           </div>
         )}
@@ -679,7 +697,7 @@ export default function DotCore(props: Props) {
             <Lengths plan={plan} onChoose={choose} />
             {into && (
               <p className="dt-soon">
-                <CalendarIcon size={15} /> {into.title} starts in {minuteWord(into.minutes)}
+                <CalendarIcon size={15} /> {into.title} starts in {timeWord(into.minutes)}
               </p>
             )}
           </div>
@@ -717,12 +735,12 @@ export default function DotCore(props: Props) {
                     <TaskRow key={x.key} task={x} onPick={() => reorder(toFront(order, x.key))} onTick={(from) => tickOff(x, from)} />
                   ))}
                 </ul>
-                {addNote && (
-                  <p className="dt-note" role="status">
-                    {addNote}
-                  </p>
-                )}
                 <div className="dt-next__foot">
+                  {addNote && (
+                    <p className="dt-note" role="status">
+                      {addNote}
+                    </p>
+                  )}
                   {adding !== null ? (
                     <form onSubmit={(e) => void add(e)}>
                       <label className="visually-hidden" htmlFor="dt-add">New task</label>

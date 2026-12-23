@@ -29,11 +29,14 @@ export default function DayHabits({ habits, onChange, today, pendingIds }: Props
     was.current = shown.length;
   }, [shown.length]);
 
+  const now = useRef({ habits, onChange });
+  now.current = { habits, onChange };
   /** False = there was nothing to add. */
-  const add = () => {
-    const name = draft?.replace(/\s+/g, " ").trim();
+  const add = (words = draft) => {
+    const name = words?.replace(/\s+/g, " ").trim();
     if (!name) return false;
-    onChange([...habits, newHabit(name, habits.reduce((m, h) => Math.max(m, h.order), -1) + 1, Date.now())]);
+    const { habits: all, onChange: put } = now.current;
+    put([...all, newHabit(name, all.reduce((m, h) => Math.max(m, h.order), -1) + 1, Date.now())]);
     return true;
   };
 
@@ -84,8 +87,13 @@ export default function DayHabits({ habits, onChange, today, pendingIds }: Props
               setDraft(null);
             }}
             onBlur={() => {
-              add();
+              // Another app came forward: half a name is not a habit, it waits here.
+              if (!document.hasFocus()) return;
+              const words = draft;
               setDraft(null);
+              // After the click that took the keyboard away: a new row now would slide the list
+              // from under the pointer.
+              window.setTimeout(() => add(words), 180);
             }}
           />
         </form>

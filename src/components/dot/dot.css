@@ -284,9 +284,9 @@
   border-radius: 2px;
   background: var(--clay);
 }
-/* A box is as tall as the appointment is long, up to a point. */
+/* A box is as tall as the appointment is long, up to a point, and never because of its words: under
+   three quarters of an hour they stay on one line. */
 .dt-ev {
-  --grow: 0.42px;
   padding: 3px 0;
 }
 .dt-ev time {
@@ -300,7 +300,8 @@
   column-gap: 8px;
   box-sizing: border-box;
   width: 100%;
-  min-height: calc(30px + min(88px, var(--min) * var(--grow)));
+  height: calc(66px + min(60px, (var(--min) - 45) * 0.26px));
+  overflow: hidden;
   padding: 6px 11px;
   border: 1px solid var(--line);
   border-left: 3px solid color-mix(in srgb, var(--clay) 55%, var(--bg));
@@ -325,8 +326,21 @@
   color: var(--ink-soft);
   white-space: nowrap;
 }
-.dt-ev em {
+.dt .dt-ev--short .dt-ev__box {
+  flex-wrap: nowrap;
+  height: calc(29px + var(--min) * 0.3px);
+}
+.dt-ev--short .dt-ev__box span {
+  flex: 0 1 auto;
+  display: block;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dt-ev em:not(:first-child) {
   margin-left: 6px;
+}
+.dt-ev em {
   font-style: normal;
   font-weight: 600;
   color: var(--clay-text);
@@ -337,7 +351,7 @@
 }
 .dt .dt-ev--now .dt-ev__box {
   border-color: color-mix(in srgb, var(--clay) 45%, var(--bg));
-  min-height: 0;
+  height: auto;
 }
 .dt .dt-ev--work .dt-ev__box {
   border-style: dashed;
@@ -384,16 +398,6 @@
 }
 .dt button.dt-below:hover {
   text-decoration: underline;
-}
-@container dt (max-height: 999px) {
-  .dt-ev {
-    --grow: 0.29px;
-  }
-}
-@container dt (max-height: 799px) {
-  .dt-ev {
-    --grow: 0.22px;
-  }
 }
 .dt-rail__connect {
   margin: 8px 0 0 -12px;
@@ -527,6 +531,19 @@
 .dt button.dt-dothis:hover {
   background: var(--clay-deep);
 }
+.dt button.dt-dothis--off,
+.dt button.dt-dothis--off:hover {
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+}
+/* A picked line shows that it is one. While its clock runs it has the stronger focus mark. */
+.dt-notes li[data-picked]:not([data-focused="true"]):not([data-checked="true"]):not(:has(> p > s:only-child)) > p,
+.dt-notes li[data-picked]:not([data-focused="true"]):not([data-checked="true"]) > div > p {
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--clay) 11%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--clay) 11%, transparent);
+}
 
 /* ---- the whole day on one page ---- */
 .dt-page {
@@ -576,13 +593,19 @@
 }
 .dt-page .today-cal__event {
   z-index: 1;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent);
 }
 /* Behind the appointments, and the empty part of it still takes the drag for a new event. */
 .dt-page .today-cal__event--behind {
   z-index: 0;
-  background: color-mix(in srgb, var(--green) 13%, var(--bg));
+  background: color-mix(in srgb, var(--green) 11%, var(--bg));
+  box-shadow: none;
   color: var(--ink-faint);
   pointer-events: none;
+}
+:root[data-theme="dark"] .dt-page .today-cal__event--behind {
+  background: color-mix(in srgb, var(--green) 6%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 22%, var(--bg));
 }
 .dt-page .today-cal__event--behind .today-cal__event-btn {
   width: auto;
@@ -637,6 +660,16 @@
 .dt-read {
   grid-area: 1 / 1;
   min-width: 0;
+}
+/* Room for two lines of big words, at the bottom of it, so the round button stays where it is when
+   the next task has a longer or shorter name. */
+@container dt (min-height: 600px) {
+  .dt[data-mode="home"] .dt-core:not(.dt-core--compact) .dt-read {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: calc(var(--t) * 2.2 + 69px);
+  }
 }
 /* The start screen is one group in the middle of the height: words, dot, lengths, list. */
 .dt[data-mode="home"] .dt-core:not(.dt-core--compact) {
@@ -1283,6 +1316,7 @@
   position: sticky;
   bottom: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   min-height: 42px;
@@ -1305,7 +1339,7 @@
   padding-right: 2px;
 }
 .dt-next__foot form {
-  flex: 1;
+  flex: 1 1 100%;
 }
 .dt-next__foot input {
   width: 100%;
@@ -1326,6 +1360,10 @@
   line-height: 1.4;
   font-size: var(--text-md);
   color: var(--ink-soft);
+}
+.dt-next__foot .dt-note {
+  flex: 1 0 100%;
+  padding-bottom: 2px;
 }
 .dt .dt-note button {
   font-weight: 600;
@@ -1477,10 +1515,34 @@
   height: 100%;
 }
 
-/* What was finished is up here: at the bottom it lay over "Add a task". */
-.dt[data-mode="home"] > .undo-toast {
+/* What was finished is up here, over the middle column and clear of the two buttons in its corner: at
+   the bottom it lay over "Add a task". With a drawer open it goes back down. */
+.dt > .undo-toast {
+  --from: 0px;
+  --room: 100cqw;
   top: 12px;
   bottom: auto;
+  left: calc(var(--from) + (var(--room) - 84px) / 2);
+  max-width: min(520px, calc(var(--room) - 128px));
+}
+.dt[data-mode="home"] > .undo-toast {
+  --from: var(--L);
+  --room: calc(100cqw - var(--L) - var(--N));
+}
+@container dt (max-width: 999px) {
+  .dt[data-mode="home"] > .undo-toast {
+    --from: 0px;
+    --room: calc(100cqw - var(--N));
+  }
+}
+@container dt (max-width: 779px) {
+  .dt[data-mode="home"] > .undo-toast {
+    --room: 100cqw;
+  }
+}
+.dt:has(> .dt-col.is-open.is-drawer) > .undo-toast {
+  top: auto;
+  bottom: 14px;
 }
 
 /* ---- a big window: bigger words, the dot beside them, as while the clock runs ---- */
@@ -1547,15 +1609,17 @@
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    padding-block: 9px;
     line-height: 1.35;
     white-space: normal;
+  }
+  .dt button.dt-row__pick {
+    padding-block: 9px;
   }
 }
 
 /* ---- narrower windows: the day, then the notes, become drawers ---- */
 @container dt (max-width: 1090px) {
-  .dt[data-mode="home"] .dt-core {
+  .dt[data-mode="home"] .dt-core:not(.dt-core--compact) {
     --d0: clamp(100px, min(22cqh, 11.5cqw), 160px);
   }
 }
@@ -1574,6 +1638,12 @@
   }
   .dt-page__habits {
     grid-area: habits;
+  }
+  .dt-page:not(:has(> .dt-page__tasks)) > .dt-page__habits {
+    grid-row: tasks / habits;
+  }
+  .dt-page:not(:has(> .dt-page__cal)) > .dt-page__habits {
+    grid-column: 1 / -1;
   }
 }
 @container dt (max-width: 1130px) {

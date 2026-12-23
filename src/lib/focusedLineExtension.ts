@@ -10,6 +10,8 @@ declare module "@tiptap/core" {
     focusedLine: {
       /** Set `focused` on the listItem/taskItem at pos; clear it everywhere else. */
       setFocusedLineAt: (pos: number) => ReturnType;
+      /** Set or take away the pick of the line at pos. Not part of Undo: it changes no words. */
+      setPickedLineAt: (pos: number, id: string | null) => ReturnType;
     };
   }
 }
@@ -30,6 +32,14 @@ export const FocusedLine = Extension.create({
             parseHTML: (el) => el.getAttribute("data-focused") === "true",
             renderHTML: (attrs) => (attrs.focused ? { "data-focused": "true" } : {}),
           },
+          // The new look: this line was picked with "Do this" (pickedLines.ts). An id, so its place
+          // and time stay with it when the words change.
+          picked: {
+            default: null,
+            keepOnSplit: false,
+            parseHTML: (el) => el.getAttribute("data-picked") || null,
+            renderHTML: (attrs) => (attrs.picked ? { "data-picked": attrs.picked } : {}),
+          },
         },
       },
     ];
@@ -37,6 +47,14 @@ export const FocusedLine = Extension.create({
 
   addCommands() {
     return {
+      setPickedLineAt:
+        (pos, id) =>
+        ({ tr, state, dispatch }) => {
+          const node = state.doc.nodeAt(pos);
+          if (!node || !TYPES.includes(node.type.name)) return false;
+          if (dispatch) tr.setNodeMarkup(pos, undefined, { ...node.attrs, picked: id }).setMeta("addToHistory", false);
+          return true;
+        },
       setFocusedLineAt:
         (pos) =>
         ({ tr, state, dispatch }) => {

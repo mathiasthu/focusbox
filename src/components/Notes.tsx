@@ -18,6 +18,8 @@ interface Props {
   onEditorReady: (editor: Editor | null) => void;
   onLineDragChange: (dragging: boolean) => void;
   onFocusLine: (pos: number) => void;
+  /** The new look: only whole, open lines, and only while the clock is at rest. */
+  canFocusLine?: (pos: number) => boolean;
   focusDone: boolean;
   /** An external doc was really put into the editor (not skipped because it is focused). */
   onExternalApplied?: (doc: NotesDoc) => void;
@@ -239,9 +241,11 @@ const MENUS: { id: MenuId; label: string; trigger: ReactNode }[] = [
 function Toolbar({
   editor,
   onFocusLine,
+  canFocusLine,
 }: {
   editor: Editor | null;
   onFocusLine: (pos: number) => void;
+  canFocusLine?: (pos: number) => boolean;
 }) {
   // In TipTap v3, useEditor does not re-render on every transaction. Derive the
   // active states reactively so highlights track the cursor (and clear when it
@@ -388,7 +392,7 @@ function Toolbar({
       <Btn
         label="Focus this line"
         active={!!active.focusableLine?.focused}
-        disabled={!active.focusableLine}
+        disabled={!active.focusableLine || canFocusLine?.(active.focusableLine.pos) === false}
         onClick={focusCurrentLine}
       >
         <CrosshairIcon size={17} />
@@ -508,7 +512,7 @@ function openNoteLink(href: string): void {
   window.open(url.href, "_blank", "noopener,noreferrer");
 }
 
-export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, onFocusLine, focusDone, onExternalApplied }: Props) {
+export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, onFocusLine, canFocusLine, focusDone, onExternalApplied }: Props) {
   const editor = useEditor({
     extensions: [
       // StarterKit ships a Link extension; replace it wholesale with the hardened one.
@@ -587,7 +591,7 @@ export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, 
 
   return (
     <section className={`notes${focusDone ? " notes--focus-done" : ""}`}>
-      <Toolbar editor={editor} onFocusLine={onFocusLine} />
+      <Toolbar editor={editor} onFocusLine={onFocusLine} canFocusLine={canFocusLine} />
       <div
         className="notes__scroll"
         ref={scrollRef}

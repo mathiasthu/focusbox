@@ -48,11 +48,20 @@ export function lengthWord(m: number): string {
   return m % 60 === 0 ? `${h} h` : m % 60 === 30 ? `${h}.5 h` : `${h} h ${m % 60}`;
 }
 
-/** A length typed by hand, in minutes: "90", "90 min", "1.5", "2h", "1h30". 0 = not a length. */
+/** In a sentence: "45 minutes", "1 hour", "2 h 15". */
+export function timeWord(m: number): string {
+  if (m < 60) return minuteWord(m);
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60}` : `${h} hour${h === 1 ? "" : "s"}`;
+}
+
+/** A length typed by hand, in minutes: "90", "90 min", "1.5", "2h", "1h30", "1:30". 0 = not a length. */
 export function readMinutes(raw: string): number {
   const s = raw.toLowerCase().replace(",", ".").replace(/\s+/g, "");
   const hours = /^(\d+(?:\.\d+)?)(?:h|hr|hrs|hour|hours|u|uur)(\d{1,2})?(?:m|min)?$/.exec(s);
   if (hours) return Math.round(Number(hours[1]) * 60 + Number(hours[2] ?? 0));
+  const clock = /^(\d{1,2}):([0-5]\d)$/.exec(s);
+  if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
   const plain = /^(\d+)(\.\d+)?(m|min|mins|minutes)?$/.exec(s);
   if (!plain) return 0;
   // "1.5" next to buttons that say 1.5 h means hours.

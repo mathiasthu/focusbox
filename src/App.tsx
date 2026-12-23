@@ -68,7 +68,10 @@ import {
 } from "./lib/updateSchedule";
 import { isTauri, loadState, saveState, type NotesDoc } from "./lib/store";
 import { getFocusedTask, clearFocused, markFocusedDone, clearDone } from "./lib/focusedLine";
-import { addThought, focusedLine, focusLine, setLineDone } from "./lib/notesLater";
+import { addThought, focusedLine } from "./lib/notesLater";
+import { adoptLines, focusPicked, pickedLines, setPickedDone, tidyPicks, unpick } from "./lib/pickedLines";
+import { norm } from "./lib/notesThree";
+import type { FoundLine } from "./components/dot/DoThis";
 import { clockAfterDone, planTaskStart } from "./lib/timerStart";
 import type { DotTask } from "./lib/dotTasks";
 import type { StartFromOutside } from "./components/dot/DotView";
@@ -823,6 +826,12 @@ export default function App() {
   });
   // The new look works with the line itself, without the points under it.
   const dotFocus = useMemo(() => (dot ? focusedLine(notesDoc) : null), [dot, notesDoc]);
+  const dotPicked = useMemo(() => (dot ? pickedLines(notesDoc) : []), [dot, notesDoc]);
+  // At the start and on a new day a finished line is a plain note again.
+  const dotDay = todayOn ? todayView.today : today;
+  useEffect(() => {
+    if (dot && loaded) dotNotes(tidyPicks);
+  }, [dot, loaded, dotDay]); // eslint-disable-line react-hooks/exhaustive-deps
   const dotStart = useRef<StartFromOutside | null>(null);
   const dotTake = useRef<((pos: number) => void) | null>(null);
   const crossedOff = notesPlan.ask;
@@ -859,7 +868,7 @@ export default function App() {
     startFacts,
     startMemory,
     startFreshId,
-    focusTask && !focusTask.done ? focusTask.text : "",
+    focusTask && !focusTask.done ? (dotFocus?.text ?? focusTask.text) : "",
   );
   const startKey = JSON.stringify(startConfig);
   useEffect(() => {
@@ -1052,44 +1061,52 @@ export default function App() {
     }
     // The focus mark in the notes goes with the task on the clock: the focus guard reads it, and a
     // mark left on another line would make it watch the wrong task.
-    const doc = notesNow.current;
-    const marked = focusedLine(doc);
-    if (task?.source === "line") {
-      if (marked?.key === task.id && !marked.done) return;
-      blurNotes();
-      updateNotes(focusLine(doc, task.id, task.path));
-    } else if (marked) {
-      blurNotes();
-      updateNotes(clearFocused(doc));
-    }
+    dotNotes((doc) => (task?.source === "line" ? focusPicked(doc, task.id) : clearFocused(doc)));
   }
-  /** The line of a list this element stands for, when it can be picked: open, and not empty. */
-  function dotFindLine(line: Element): number | null {
-    const editor = editorRef.current;
-    if (!editor) return null;
-    const $at = editor.state.doc.resolve(editor.view.posAtDOM(line, 0));
-    for (let d = 1; d <= $at.depth; d++) {
-      const kind = $at.node(d).type.name;
-      if (kind !== "listItem" && kind !== "taskItem") continue;
+  /** A change to the notes that isn't typing. */
+  function dotNotes(change: (doc: NotesDoc) => NotesDoc) {
+    const next = change(notesNow.current);
+    if (next === notesNow.current) return;
+    blurNotes();
+    updateNotes(next);
+  }
+  /** The whole line of a list at this place, when it can be picked: open, and with words. A point
+   *  under a line stands for that line. */
+  function dotLineAt(pos: number): FoundLine | null {
+    const doc = editorRef.current?.state.doc;
+    if (!doc || pos < 0 || pos > doc.content.size) return null;
+    const $at = doc.resolve(pos);
+    const kinds = ["listItem", "taskItem"];
+    for (let d = 1; d <= $at.depth + 1; d++) {
+      const node = d <= $at.depth ? $at.node(d) : $at.nodeAfter;
+      if (!node || !kinds.includes(node.type.name)) continue;
       const path = Array.from({ length: d }, (_, i) => $at.index(i)).join();
-      const found = notesPlan.lines.find((l) => l.path.join() === path);
-      return found && !found.done ? $at.before(d) : null;
+      const line = notesPlan.lines.find((l) => l.path.join() === path);
+      let own = "";
+      node.forEach((c) => {
+        if (!kinds.includes(c.firstChild?.type.name ?? "")) own += c.textContent;
+      });
+      if (!line || line.done || norm(own) !== line.key) return null;
+      return { pos: d <= $at.depth ? $at.before(d) : pos, id: (node.attrs.picked as string | null) ?? null };
     }
     return null;
   }
-  /** "Do this": the focus mark goes to that line, and the start screen shows it. Gives its key. */
-  function dotMarkLine(pos: number): string | null {
+  function dotFindLine(line: Element | null): FoundLine | null {
     const editor = editorRef.current;
-    if (!editor || !editor.commands.setFocusedLineAt(pos)) return null;
-    const line = focusedLine(editor.getJSON() as NotesDoc);
-    blurNotes();
-    return line && !line.done ? line.key : null;
+    if (!editor) return null;
+    return dotLineAt(line ? editor.view.posAtDOM(line, 0) : editor.state.selection.from);
+  }
+  /** "Do this": the line gets an id, and is a task from then on. */
+  function dotPickLine(pos: number): string | null {
+    const line = dotLineAt(pos);
+    if (!line) return null;
+    if (line.id && pickedLines(notesNow.current).some((l) => l.id === line.id)) return line.id;
+    const id = newTaskId();
+    return editorRef.current!.commands.setPickedLineAt(line.pos, id) ? id : null;
   }
   function dotLeave() {
     todayView.setActiveId(null);
-    if (!focusedLine(notesNow.current)) return;
-    blurNotes();
-    updateNotes(clearFocused(notesNow.current));
+    dotNotes(clearFocused);
   }
   function dotSetDone(task: DotTask, done: boolean) {
     if (task.source === "todoist" && task.ranked) {
@@ -1098,9 +1115,7 @@ export default function App() {
       todayView.done(task.ranked, true);
       todayView.setActiveId(null);
     } else if (task.source === "line") {
-      blurNotes();
-      const next = setLineDone(notesNow.current, task.id, done, task.path);
-      updateNotes(done ? clearFocused(next) : next);
+      dotNotes((doc) => (done ? clearFocused(setPickedDone(doc, task.id, true)) : setPickedDone(doc, task.id, false)));
     } else if (task.source === "own") {
       updateTasks(visibleTasks(tasksNow.current).map((t) => (t.id === task.id ? { ...t, done } : t)));
     }
@@ -1237,7 +1252,7 @@ export default function App() {
     />
   );
 
-  const todayColumn = (o: { shown: boolean; onClose?: () => void; onFloat: () => void; onDock: () => void }) => (
+  const todayColumn = (o: { onClose?: () => void; onFloat: () => void; onDock: () => void }) => (
     <TodayColumn
       today={todayView}
       habitsOn={showHabits}
@@ -1249,7 +1264,7 @@ export default function App() {
         <TasksTab
           blocked={todayView.completingIds}
           revision={todayView.loadedAt()}
-          active={leftTab === "tasks" && o.shown}
+          active={leftTab === "tasks"}
           onFloat={o.onFloat}
           onDock={o.onDock}
           now={todayView.now}
@@ -1280,8 +1295,9 @@ export default function App() {
       onChange={updateNotes}
       onEditorReady={(ed) => { editorRef.current = ed; }}
       onLineDragChange={setLineDragging}
-      // On the start screen of the new look this is "Do this": nothing is running, so nothing to ask.
-      onFocusLine={(pos) => (dot && timerStatus === "set timer" && dotTake.current ? dotTake.current(pos) : focusLineAt(pos))}
+      // In the new look this is "Do this", for the next task: never while the clock runs.
+      onFocusLine={dot ? (pos) => dotTake.current?.(pos) : focusLineAt}
+      canFocusLine={dot ? (pos) => timerStatus === "set timer" && !!dotLineAt(pos) : undefined}
       focusDone={!!focusTask?.done}
       onExternalApplied={notesThree.baseline}
     />
@@ -1303,8 +1319,7 @@ export default function App() {
           today={todayOn ? todayView : null}
           model={todayModel}
           day={todayOn ? todayView.today : today}
-          allLines={notesPlan.lines}
-          focus={dotFocus}
+          picked={dotPicked}
           own={ownTasks}
           habits={showHabits ? habits : null}
           onHabits={updateHabits}
@@ -1344,7 +1359,13 @@ export default function App() {
               : null
           }
           findLine={dotFindLine}
-          markLine={dotMarkLine}
+          pickLine={dotPickLine}
+          unpickLine={(id) => dotNotes((doc) => unpick(doc, id))}
+          adoptLines={(words) => {
+            const { doc, ids } = adoptLines(notesNow.current, words, newTaskId);
+            dotNotes(() => doc);
+            return ids;
+          }}
           takeRef={dotTake}
           notices={<AutomationWarning enabled={guardOn} />}
           crossed={
@@ -1352,15 +1373,17 @@ export default function App() {
               task: crossedOff.task,
               done: () => {
                 notesPlan.answered(crossedOff.key);
-                todayView.done(crossedOff.task);
+                // It may have been ticked elsewhere since: look first, or a repeating task closes twice.
+                todayView.done(crossedOff.task, true);
               },
               no: () => notesPlan.answered(crossedOff.key),
             }
           }
           ask={
             todayOn && askOn
-              ? () => (
+              ? (close) => (
                   <AskBar
+                    onClosed={close}
                     today={todayView}
                     model={todayModel}
                     onStart={startTodayTask}
@@ -1392,7 +1415,6 @@ export default function App() {
         (todayOn ? (
           <section className={`app__habits app__today${leftDrawer.open ? " app__today--open" : ""}`} aria-label="Today">
             {todayColumn({
-              shown: true,
               onClose: leftDrawer.open ? leftDrawer.close : undefined,
               onFloat: () => { setLeftTab("today"); leftDrawer.close(); },
               onDock: () => {
