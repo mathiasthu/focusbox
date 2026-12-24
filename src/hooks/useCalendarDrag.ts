@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { MIN_DRAG_PX, movedSpan, type TimeSpan } from "../lib/calendarEdit";
+import { MIN_DRAG_PX, movedSpan, resizedSpan, type TimeSpan } from "../lib/calendarEdit";
 
-/** One block being dragged up or down the day grid. */
+/** One block being dragged up or down the day grid, or made longer or shorter by its bottom edge. */
 export interface Moving {
   /** The event's key, or SUGGESTION. */
   key: string;
   title: string;
   /** The event's tint; null for the suggested block. */
   tint: number | null;
+  /** Held by its bottom edge: only the end changes. */
+  edge?: boolean;
   /** Where it was. */
   from: TimeSpan;
   /** Where it is now (or will be, while asking and saving). */
@@ -18,7 +20,7 @@ export interface Moving {
 /** The suggested block's key: not a possible event key (those hold a calendar id). */
 export const SUGGESTION = "suggestion";
 
-type Source = Pick<Moving, "key" | "title" | "tint" | "from">;
+type Source = Pick<Moving, "key" | "title" | "tint" | "edge" | "from">;
 
 interface Options {
   k: number;
@@ -67,7 +69,7 @@ export function useCalendarDrag({ k, yOf, onStart, onDrop }: Options) {
   }, [dragging]);
 
   function preview(e: React.PointerEvent, p: NonNullable<typeof press.current>): Moving {
-    return { ...p.source, to: movedSpan(p.source.from, yOf(e) - p.y0, k), phase: "drag" };
+    return { ...p.source, to: (p.source.edge ? resizedSpan : movedSpan)(p.source.from, yOf(e) - p.y0, k), phase: "drag" };
   }
 
   function cancel() {

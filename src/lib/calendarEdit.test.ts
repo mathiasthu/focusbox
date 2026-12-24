@@ -17,7 +17,9 @@ import {
   minutesToPx,
   moveBlocker,
   movedSpan,
+  endsOnGrid,
   pointerToMinutes,
+  resizedSpan,
   setCalendarTarget,
   suggestedMinutes,
   toRfc3339,
@@ -71,6 +73,37 @@ describe("movedSpan", () => {
     expect(hm(movedSpan({ start: at(7), end: at(9) }, HOUR_PX, 1))).toEqual(["08:00", "10:00"]);
     // Overnight: the end stays on the next day.
     expect(movedSpan({ start: at(21), end: at(6, 0, 17) }, -HOUR_PX, 1)).toEqual({ start: at(20), end: at(5, 0, 17) });
+  });
+});
+
+describe("resizedSpan", () => {
+  const at = (h: number, m = 0, d = 16) => new Date(2026, 11, d, h, m).getTime();
+  const hm = (s: { start: number; end: number }) => [s.start, s.end].map((t) => new Date(t).toTimeString().slice(0, 5));
+  it("an hour becomes half an hour, or longer; the start stays", () => {
+    expect(hm(resizedSpan({ start: at(14), end: at(15) }, -HOUR_PX / 2, 1))).toEqual(["14:00", "14:30"]);
+    expect(hm(resizedSpan({ start: at(14), end: at(15) }, HOUR_PX * 1.5 * 1.3, 1.3))).toEqual(["14:00", "16:30"]);
+  });
+  it("a wiggle changes nothing, also for an end off the quarter hour", () => {
+    const s = { start: at(9), end: at(9, 50) };
+    for (const dy of [0, 4, -5]) expect(resizedSpan(s, dy, 1)).toBe(s);
+    expect(resizedSpan(s, 50, 0)).toBe(s);
+  });
+  it("never shorter than a quarter hour, and never turned around", () => {
+    expect(hm(resizedSpan({ start: at(14), end: at(15) }, -5000, 1))).toEqual(["14:00", "14:15"]);
+    expect(hm(resizedSpan({ start: at(9, 10), end: at(10) }, -5000, 1))).toEqual(["09:10", "09:30"]);
+    const tiny = { start: at(12), end: at(12, 10) };
+    expect(resizedSpan(tiny, -5000, 1)).toBe(tiny);
+    expect(hm(resizedSpan(tiny, HOUR_PX / 4, 1))).toEqual(["12:00", "12:30"]);
+  });
+  it("ends by 10 PM; a later end can only come back", () => {
+    expect(hm(resizedSpan({ start: at(20), end: at(21) }, 5000, 1))).toEqual(["20:00", "22:00"]);
+    const late = { start: at(20), end: at(23) };
+    expect(resizedSpan(late, 5000, 1)).toBe(late);
+    expect(resizedSpan({ start: at(21), end: at(1, 0, 17) }, -HOUR_PX, 1)).toEqual({ start: at(21), end: at(0, 0, 17) });
+  });
+  it("only an end that is on the grid has an edge to hold", () => {
+    const day = at(0);
+    expect([at(9), at(22), at(22, 15), at(1, 0, 17), at(7, 30)].map((t) => endsOnGrid(t, day))).toEqual([true, true, false, false, false]);
   });
 });
 

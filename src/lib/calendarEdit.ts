@@ -82,6 +82,31 @@ export function movedSpan(span: TimeSpan, dy: number, k: number): TimeSpan {
   return { start, end: start + (span.end - span.start) };
 }
 
+/**
+ * How long an event is after its bottom edge is dragged `dy` pixels: the end snaps to a quarter
+ * hour, the start never changes. Less than half a quarter hour is no change, it stays at least a
+ * quarter hour long and ends by 10 PM (a later end may stay as late as it was, never later).
+ */
+export function resizedSpan(span: TimeSpan, dy: number, k: number): TimeSpan {
+  const travel = (dy / (HOUR_PX * k)) * 60;
+  if (!(k > 0) || Math.abs(travel) < SNAP_MINUTES / 2) return span;
+  const day = dayStartMs(span.start);
+  const s = new Date(span.start);
+  const first = s.getHours() * 60 + s.getMinutes();
+  // From the start and the length, so an end after midnight counts on instead of starting over.
+  const from = first + (span.end - span.start) / 60_000;
+  const lowest = Math.min(Math.ceil((first + SNAP_MINUTES) / SNAP_MINUTES) * SNAP_MINUTES, from);
+  const highest = Math.max(LAST_MIN, from);
+  const snapped = Math.round((from + travel) / SNAP_MINUTES) * SNAP_MINUTES;
+  const to = Math.min(highest, Math.max(lowest, snapped));
+  return to === from ? span : { start: span.start, end: minutesToMs(day, to) };
+}
+
+/** Its real end is on the grid, so its bottom edge is the end and can be dragged. */
+export function endsOnGrid(end: number, dayStart: number): boolean {
+  return end > minutesToMs(dayStart, FIRST_MIN) && end <= minutesToMs(dayStart, LAST_MIN);
+}
+
 /** Why an event can't be dragged to another time, or null when it can. */
 export function moveBlocker(
   e: Pick<CalEvent, "id" | "calendarId" | "canEdit" | "canMove" | "start" | "allDay">,

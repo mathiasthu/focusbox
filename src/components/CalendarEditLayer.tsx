@@ -4,6 +4,7 @@ import { SUGGESTION, useCalendarDrag, type Moving } from "../hooks/useCalendarDr
 import { errorText, getBridge } from "../lib/todayBridge";
 import {
   dragRange,
+  endsOnGrid,
   eventKey,
   eventTitle,
   guestsLabel,
@@ -69,7 +70,8 @@ const UNDO_MS = 8000;
 
 /**
  * Everything on the day grid that reads or changes real events: the event blocks (buttons
- * that open a card, dragged up or down to another time), the suggested block (dragged to a
+ * that open a card, dragged up or down to another time, or by the bottom edge to another
+ * length), the suggested block (dragged to a
  * time to become an event), dragging on empty time to draw a new block with a title field,
  * and the messages for a failed save or for Google editing not granted. Inside the grid.
  * Events, the suggested-task block and the now line sit above the drag surface, so a drag
@@ -127,10 +129,10 @@ export default function CalendarEditLayer({
               kind: "error",
               text:
                 why === "not_yours"
-                  ? "Only the organiser can move this event."
+                  ? "Only the organiser can change this event."
                   : why === "other_day"
-                    ? "This event started on another day. Move it in Google Calendar."
-                    : "This calendar is read-only, so the event can't be moved here.",
+                    ? "This event started on another day. Change it in Google Calendar."
+                    : "This calendar is read-only, so the event can't be changed here.",
               top,
             },
       );
@@ -138,7 +140,7 @@ export default function CalendarEditLayer({
     },
     onDrop: (m) => {
       // Back where it was is a change of mind, for the suggested block too.
-      if (m.to.start === m.from.start) {
+      if (m.to.start === m.from.start && m.to.end === m.from.end) {
         setMoving(null);
         return;
       }
@@ -196,10 +198,13 @@ export default function CalendarEditLayer({
       await sendMove(ev, m.to);
       // With guests it was confirmed, and an undo would email them all again.
       if (!ev.guests) {
-        setUndo({ message: `Moved to ${timeLabel(m.to.start)}`, run: () => void takeBack(() => sendMove(ev, m.from), "Couldn't move it back.", m.to.start) });
+        setUndo({
+          message: m.edge ? `Now until ${timeLabel(m.to.end)}` : `Moved to ${timeLabel(m.to.start)}`,
+          run: () => void takeBack(() => sendMove(ev, m.from), m.edge ? "Couldn't change it back." : "Couldn't move it back.", m.to.start),
+        });
       }
     } catch (e) {
-      failed("Couldn't move the event.", e, Math.max(0, topOf(m.from.start)));
+      failed(m.edge ? "Couldn't change the event." : "Couldn't move the event.", e, Math.max(0, topOf(m.from.start)));
     }
     saving.current = false;
     setMoving(null);
@@ -392,15 +397,22 @@ export default function CalendarEditLayer({
   }
 
   const visible = placed.filter((p) => !gone.has(eventKey(p)) && !goneIds.has(p.id));
-  const sourceOf = (p: Placed) => {
+  /** The user may change it (when Google editing is off the drag says so), and its end is in sight. */
+  const stretchable = (p: Placed) => {
+    const ev = byKey.get(eventKey(p));
+    return !!ev && moveBlocker(ev, true, day) === null && endsOnGrid(Date.parse(ev.end), day);
+  };
+  const sourceOf = (p: Placed, edge = false) => {
     const ev = byKey.get(eventKey(p));
     if (!ev) return null;
-    return { key: eventKey(p), title: p.title, tint: p.tint, from: { start: Date.parse(ev.start), end: Date.parse(ev.end) } };
+    return { key: eventKey(p), title: p.title, tint: p.tint, edge, from: { start: Date.parse(ev.start), end: Date.parse(ev.end) } };
   };
   // The dragged block, clipped to the grid like the events are.
   const gridPx = minutesToPx(DAY_END_HOUR * 60, k);
   const ghostTop = moving ? Math.max(0, topOf(moving.to.start)) : 0;
   const ghostHeight = moving ? Math.max(DRAFT_MIN_PX, Math.min(gridPx, topOf(moving.to.end)) - ghostTop - 2) : 0;
+  // Made longer or shorter it stays in its own column; moved, it may land in any.
+  const held = moving?.edge ? visible.find((p) => eventKey(p) === moving.key) : undefined;
   const block = draft ?? sweep;
   const blockTop = block ? minutesToPx(block.start, k) : 0;
   const blockHeight = block ? Math.max(DRAFT_MIN_PX, minutesToPx(block.end, k) - blockTop - 1) : 0;
@@ -420,13 +432,12 @@ export default function CalendarEditLayer({
           <li
             key={eventKey(p)}
             className={`today-cal__event today-tint-${p.tint}${p.height * k < 30 ? " today-cal__event--short" : ""}${
-              moving?.key === eventKey(p) ? " today-cal__event--moving" : ""
+              moving?.key === eventKey(p) ? ` today-cal__event--${moving.edge ? "stretching" : "moving"}` : ""
             }${p.behind ? " today-cal__event--behind" : ""}`}
             style={{
               top: p.top * k,
               height: p.height * k - 2,
-              left: `calc(${(p.col / p.cols) * 100}% + 4px)`,
-              width: `calc(${100 / p.cols}% - 8px)`,
+              ...across(p),
             }}
           >
             <button
@@ -448,6 +459,15 @@ export default function CalendarEditLayer({
               </span>
               {p.height * k >= 40 && <span className="today-cal__event-time">{p.time}</span>}
             </button>
+            {stretchable(p) && (
+              <span
+                className="today-cal__edge"
+                aria-hidden="true"
+                title="Drag to make it longer or shorter"
+                onClick={(e) => toggleCard(p, e.currentTarget.previousElementSibling as HTMLElement)}
+                {...bind(sourceOf(p, true))}
+              />
+            )}
           </li>
         ))}
       </ul>
@@ -474,7 +494,7 @@ export default function CalendarEditLayer({
           className={`today-cal__ghost today-cal__ghost--${moving.phase}${moving.tint === null ? " today-cal__ghost--new" : ` today-tint-${moving.tint}`}${
             ghostHeight < 38 ? " today-cal__ghost--row" : ""
           }`}
-          style={{ top: ghostTop, height: ghostHeight }}
+          style={{ top: ghostTop, height: ghostHeight, ...(held && across(held)) }}
           aria-busy={moving.phase === "saving" || undefined}
         >
           <span className="today-cal__ghost-title">{moving.title}</span>
@@ -488,10 +508,10 @@ export default function CalendarEditLayer({
           style={ghostTop + ghostHeight > gridPx - 110 ? { bottom: gridPx - ghostTop + 6 } : { top: ghostTop + ghostHeight + 6 }}
           role="group" aria-label="Confirm the new time"
         >
-          <span>Move to {timeRange(moving.to.start, moving.to.end)}? Guests will get an email with the new time.</span>
+          <span>{moving.edge ? "Change" : "Move"} to {timeRange(moving.to.start, moving.to.end)}? Guests will get an email with the new time.</span>
           <div className="today-cal__note-row">
             <button type="button" className="btn btn--primary btn--sm" autoFocus onClick={() => void move(moving)}>
-              Move
+              {moving.edge ? "Change" : "Move"}
             </button>
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => setMoving(null)}>
               Keep it
@@ -560,6 +580,9 @@ export default function CalendarEditLayer({
     </>
   );
 }
+
+/** The column a block takes among the ones it overlaps with. */
+const across = (p: Placed) => ({ left: `calc(${(p.col / p.cols) * 100}% + 4px)`, width: `calc(${100 / p.cols}% - 8px)` });
 
 function timeRangeLabel(r: MinuteRange, now: number): string {
   const day = dayStartMs(now);
