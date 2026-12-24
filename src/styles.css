@@ -1006,6 +1006,9 @@ body.col-resizing * {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
 }
+.setting > .account__conflicts-list {
+  width: 100%;
+}
 .account__conflict-meta {
   font-size: var(--text-xs);
   color: var(--ink-faint);
@@ -1971,7 +1974,14 @@ body.col-resizing * {
 .undo-toast--lifted {
   bottom: 78px; /* clear of the update banner */
 }
+.undo-toast--stays {
+  bottom: 78px; /* clear of the Ask box, "Add a task" and an Undo */
+}
+.undo-toast--stays.undo-toast--lifted {
+  bottom: 134px;
+}
 .undo-toast__btn {
+  flex: none;
   padding: 2px 4px;
   border: none;
   border-radius: var(--radius-sm);
@@ -2131,6 +2141,18 @@ body.col-resizing * {
   padding: 12px 20px max(12px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
   background: var(--paper);
+}
+/* Across the page, just above "Add to Notes": centred it is half as wide and covers it. */
+@media (max-width: 700px) {
+  .undo-toast--stays,
+  .undo-toast--stays.undo-toast--lifted {
+    right: 12px;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    left: 12px;
+    justify-content: space-between;
+    transform: none;
+    animation: none;
+  }
 }
 .mobile-notes__label {
   position: absolute;
@@ -3320,10 +3342,20 @@ p.nudge__heading {
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
 }
+/* The column opens scrolled to the current time, so these lines stay at its top edge. */
 .today-cal__error {
-  margin: 0 0 8px 56px;
+  position: sticky;
+  top: 0;
+  z-index: 5; /* over the blocks and the now line */
+  margin: 0 -12px 4px 0;
+  padding: 4px 12px 4px 56px;
+  background: var(--bg);
   font-size: var(--text-xs);
   color: var(--ink-faint);
+}
+/* The classic look has its own sticky header there. */
+.today-col__body .today-cal__error {
+  top: 59px;
 }
 .today-cal__retry {
   padding: 0;

@@ -230,6 +230,7 @@ describe("asksForNotes", () => {
   it.each([
     "note: call Sam",
     "Note to self: bring the charger",
+    "Notes: buy milk",
     "write that down",
     "Write it down please",
     "ok write these down",
@@ -375,6 +376,8 @@ describe("asksForNotes", () => {
     "notes",
     "Notes from the meeting: done",
     "notes: any from Ann?",
+    "Notes: what did Ann say",
+    "Release notes: what's left?",
     "Summarise the call notes and send them",
     "Turn my notes into a plan",
     "I should add this to my notes",

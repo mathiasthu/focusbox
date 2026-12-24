@@ -81,8 +81,8 @@ export default function ErrorScreen({ notes = false }: { notes?: boolean }) {
         </div>
         <p style={{ margin: "18px 0 0", fontSize: 13, color: c.soft }}>
           {notes ? "" : "Trying again didn't help? Then the notes may be the cause. "}
-          Setting them aside starts Focusbox with an empty page. The notes stay stored on this device, and if you use
-          sync, the ones in your account load again.
+          Setting them aside starts Focusbox with an empty page. The notes stay stored on this device: you find them in
+          Settings, under General. If you use sync, the ones in your account load again.
         </p>
         {failed && (
           <p style={{ margin: "14px 0 0", fontSize: 14, color: c.danger }}>

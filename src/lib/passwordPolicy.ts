@@ -167,7 +167,10 @@ export function checkPassword(password: string, email?: string): PasswordVerdict
     return {
       acceptable: false,
       strength: "weak",
-      message: "One word with a few extras is guessed quickly. Try a phrase of a few unrelated words.",
+      // This many letters in a row are often a phrase typed without spaces.
+      message: /\p{L}{12}/u.test(password)
+        ? "This reads as one word. Put spaces between a few unrelated words."
+        : "One word with a few extras is guessed quickly. Try a phrase of a few unrelated words.",
     };
   }
 

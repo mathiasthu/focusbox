@@ -7,7 +7,20 @@ vi.mock("./demo", async (orig) => {
   return { ...real, isDemo: vi.fn(() => false) };
 });
 
-import { flushState, loadState, onOtherTabSaved, readBrowserState, savePending, saveState, setNotesAside, watchSaving } from "./store";
+import {
+  flushState,
+  knowStoredNotes,
+  loadState,
+  notesAside,
+  onOtherTabSaved,
+  readBrowserState,
+  restoreNotesAside,
+  savePending,
+  saveState,
+  setNotesAside,
+  watchOverwrites,
+  watchSaving,
+} from "./store";
 import * as demo from "./demo";
 
 const LS_KEY = "focusbox-state";
@@ -102,6 +115,41 @@ describe("notes that can't be opened (web)", () => {
   });
 });
 
+describe("notes set aside on the recovery screen (web)", () => {
+  const show = (doc: Record<string, unknown>) => saveState({ notesDoc: doc });
+
+  it("come back, and what is on the page takes their place", async () => {
+    localStorage.setItem(LS_KEY, JSON.stringify({ tasks: [], notesDoc: note("years of notes") }));
+    await setNotesAside();
+    expect(stored().notesDoc).toBeNull();
+    const [first] = await notesAside();
+    await restoreNotesAside(first.at, note("typed since"), show);
+    expect(stored().notesDoc).toEqual(note("years of notes"));
+    const [second, ...rest] = await notesAside();
+    expect([second.notes, rest]).toEqual([note("typed since"), []]);
+    await restoreNotesAside(second.at, { type: "doc", content: [{ type: "paragraph" }] }, show);
+    expect(stored().notesDoc).toEqual(note("typed since"));
+    expect(await notesAside()).toEqual([]); // an empty page isn't worth keeping
+  });
+
+  it("stay there when they can't be opened, or can't be stored as the notes", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const list = [{ at: 1, notes: { type: "doc", content: [null] } }, { at: 2, notes: note("fine") }];
+    localStorage.setItem("focusbox-notes-aside", JSON.stringify(list));
+    await expect(restoreNotesAside(1, null, show)).rejects.toThrow();
+    const real = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, v) {
+      if (k === LS_KEY) throw new Error("QuotaExceededError");
+      real.call(this, k, v);
+    });
+    await restoreNotesAside(2, null, show);
+    expect(await notesAside()).toEqual(list);
+    spy.mockRestore();
+    await flushState();
+    err.mockRestore();
+  });
+});
+
 describe("saving when the page goes away (web)", () => {
   it("the last half second is written on pagehide and when another window gets the focus", () => {
     for (const leave of ["pagehide", "blur"]) {
@@ -151,6 +199,30 @@ describe("two tabs of the web app", () => {
     stop();
     storage(LS_KEY);
     expect(calls).toBe(2);
+  });
+  it("a save over notes from another tab that were never shown here hands them over first", async () => {
+    const lost: unknown[] = [];
+    watchOverwrites((doc) => lost.push(doc));
+    const save = async (text: string) => {
+      saveState({ notesDoc: note(text) });
+      await flushState();
+    };
+    const otherTab = (text: string) => localStorage.setItem(LS_KEY, JSON.stringify({ tasks: [], notesDoc: note(text) }));
+    otherTab("start");
+    await loadState();
+    await save("mine"); // over what was loaded, and over its own
+    await save("mine too");
+    expect(lost).toEqual([]);
+    otherTab("typed in the other tab");
+    await save("typed here");
+    expect(lost).toEqual([note("typed in the other tab")]);
+    otherTab("taken over");
+    knowStoredNotes(note("taken over"));
+    await save("taken over, and more");
+    otherTab("the same");
+    await save("the same");
+    expect(lost).toHaveLength(1);
+    watchOverwrites(null);
   });
   it("a tab that starts listening after another one erased everything hears it at once", () => {
     let calls = 0;

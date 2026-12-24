@@ -377,6 +377,8 @@ export function asksForNotes(typed: string): boolean {
   // Words in quotes are a title or someone's text, not the request.
   const text = typed.toLowerCase().replace(/[‘’]/g, "'").replace(/["“][^"“”]*["”]/g, '""').trim();
   if (/^(?:note|notat)(?: to self| til meg selv)?\s*:/.test(text)) return true;
+  const inNotes = /^(?:notes|notater)\s*:\s*([^?]*)$/.exec(text); // "notes: any from Ann?" asks about them
+  if (inNotes && !QUESTION.test(inNotes[1])) return true;
   return (text.match(/[^.!?;\n]+[.!?;\n]*/g) ?? []).some(sentenceAsks);
 }
 

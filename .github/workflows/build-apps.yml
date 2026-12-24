@@ -226,6 +226,20 @@ jobs:
           # root. `--config tauri.ci.conf.json` fails at argument-parse time.
           args: ${{ matrix.args }} --config src-tauri/tauri.ci.conf.json
 
+      # The Visual C++ runtime has to be inside the app (src-tauri/build.rs). Otherwise it doesn't
+      # start on a PC without that package, and the updater can't repair an app that won't start.
+      # A failure here keeps the release hidden: `publish` needs this job.
+      - name: Check that the Windows app needs no extra package
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          exe=src-tauri/target/release/focusbox.exe
+          test -s "$exe"
+          if grep -qiaE 'vcruntime[0-9]|msvcp[0-9]' "$exe"; then
+            echo "::error::focusbox.exe needs the Visual C++ package. See static_windows_runtime in src-tauri/build.rs."
+            exit 1
+          fi
+
       - name: Upload installer artifact (for manual runs)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

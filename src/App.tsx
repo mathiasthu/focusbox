@@ -73,11 +73,14 @@ import {
 import {
   flushState,
   isTauri,
+  knowStoredNotes,
   loadState,
   onOtherTabSaved,
   readBrowserState,
+  restoreNotesAside,
   savePending,
   saveState,
+  watchOverwrites,
   watchSaving,
   type NotesDoc,
 } from "./lib/store";
@@ -364,11 +367,23 @@ export default function App() {
     sync.notifyNotesChanged(Date.now());
   }
 
-  // Two tabs of the web app without sync: what one saves, the other shows, or its next key press
-  // would save its own old text over it. While sync runs, that keeps the tabs in step.
-  const syncIdle = sync.status === "signed-out" || sync.status === "paused" || sync.signInExpired;
+  /** Settings > General: notes that were set aside on the recovery screen come back. */
+  function restoreAside(at: number): Promise<void> {
+    return restoreNotesAside(at, notesNow.current, (doc) => {
+      if (takeNotes.current?.(doc) === false) throw new Error("the editor is busy");
+      putNotes(doc);
+      saveState({ notesDoc: doc });
+      sync.notifyNotesChanged(Date.now());
+    });
+  }
+
+  // Two tabs of the web app without sync, or offline: what one saves, the other shows, or its next
+  // key press would save its own old text over it. While sync works, that keeps the tabs in step.
+  const syncFailed = useRef(false);
+  if (sync.status !== "syncing") syncFailed.current = sync.status === "error"; // also during the next try
+  const syncIdle = sync.status === "signed-out" || sync.status === "paused" || sync.signInExpired || syncFailed.current;
   useEffect(() => {
-    if (!loaded || !syncIdle) return;
+    if (!loaded || !syncIdle || isTauri || demo) return;
     const follow = () => {
       const stored = readBrowserState() ?? { tasks: [], notesDoc: null };
       if (stored.notesDamaged) return;
@@ -378,16 +393,28 @@ export default function App() {
       if (savePending("notesDoc") || JSON.stringify(stored.notesDoc) === JSON.stringify(notesNow.current)) return;
       if (takeNotes.current?.(stored.notesDoc) === false) return;
       putNotes(stored.notesDoc);
-      sync.notifyNotesChanged(Date.now()); // text sync hasn't seen, for when it starts again
+      knowStoredNotes(stored.notesDoc);
+      void sync.tookOtherTabsNote(stored.notesDoc); // for when sync starts again
     };
-    return onOtherTabSaved(follow);
+    const stop = onOtherTabSaved(follow);
+    follow(); // and what was saved before this tab began to listen
+    return stop;
   }, [loaded, syncIdle]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // "Your last changes aren't saved": until a save works again.
+  // "Your last changes aren't saved": until a save works again. And in a browser with two tabs
+  // that sync, but couldn't yet: what the other one typed becomes a backup copy.
   useEffect(() => {
     watchSaving(setSaveFailing);
-    return () => watchSaving(null);
-  }, []);
+    watchOverwrites((doc) => {
+      sync.keepOverwrittenNote(doc).catch((e: unknown) => {
+        console.error("Focusbox: couldn't keep a copy of the note from another tab.", e);
+      });
+    });
+    return () => {
+      watchSaving(null);
+      watchOverwrites(null);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Hydrate persisted state once on mount.
   useEffect(() => {
@@ -1663,6 +1690,7 @@ export default function App() {
             onStartResume: () => setStartMemory(resumeStart(startMemory)),
           }}
           sync={sync}
+          onRestoreAside={restoreAside}
           demo={demo}
           classic={!dot}
           design={
@@ -1732,7 +1760,8 @@ export default function App() {
           message="Your last changes aren't saved on this device"
           actionLabel="Try again"
           onAction={() => void flushState()}
-          lifted={updatePopup || !!habitDelete.pending || (todayOn && !!todayView.pendingDone)}
+          stays
+          lifted={updatePopup}
         />
       )}
 

@@ -4,6 +4,8 @@
 // Nothing is installed or restarted until the user taps "Update and restart". No-ops in the
 // browser (the plugins only exist inside the Tauri shell).
 import type { Update } from "@tauri-apps/plugin-updater";
+import { flushHabits } from "./habitsStore";
+import { flushState } from "./store";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -59,10 +61,15 @@ export function checkAndDownload(): Promise<UpdateInfo | null> {
  * over here: it closes Focusbox, installs and starts the new version itself. On macOS the
  * bundle is replaced, then app_relaunch (relaunch.rs) starts the new copy through
  * LaunchServices and quits this one.
+ *
+ * What was typed or synced in the last half second is saved first, and once more after the
+ * install, which can take a while on macOS. A save that fails doesn't stop the update.
  */
 export async function restartToApply(): Promise<void> {
   if (!ready) return;
+  await Promise.all([flushState(), flushHabits()]);
   await ready.install();
+  await Promise.all([flushState(), flushHabits()]);
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("app_relaunch");
 }

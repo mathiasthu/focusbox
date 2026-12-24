@@ -100,8 +100,20 @@ fn google_client_env() {
     }
 }
 
+/// Windows: put the Visual C++ runtime inside the app. Without it the app needs a package that
+/// many PCs don't have, and then it doesn't start at all. tauri-build does this when the variable
+/// is "true". The Tauri CLI set it until 2.11 and no longer does.
+fn static_windows_runtime() {
+    const VAR: &str = "STATIC_VCRUNTIME";
+    println!("cargo:rerun-if-env-changed={VAR}");
+    if std::env::var_os(VAR).is_none() {
+        std::env::set_var(VAR, "true");
+    }
+}
+
 fn main() {
     google_client_env();
+    static_windows_runtime();
     let mut attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
     // Development builds also get capabilities-dev/ (a sync server on this machine). A release

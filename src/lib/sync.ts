@@ -53,6 +53,10 @@ export function notesBaseline(s: SyncState): Omit<SyncState, "versions"> {
   return notes;
 }
 
+/** The state when it can't be said which note was synced last: the next sync counts both sides
+ * as changed, so the one that loses is kept as a backup. */
+export const unknownNotes = (s: SyncState): SyncState => ({ ...emptySyncState(), versions: s.versions });
+
 export const docFingerprint = (doc: NotesValue["doc"]): string => fingerprint(canonicalJson(doc ?? null));
 
 /**
@@ -62,7 +66,8 @@ export const docFingerprint = (doc: NotesValue["doc"]): string => fingerprint(ca
  * note on disk is new but still carries the time of the old one, and would count as unchanged.
  * The other way round, the app can close between saving the sync state and saving the note that
  * came with it. Then the note on disk is the one from before, and nothing was typed.
- * State saved by 0.2.66 can't tell, so it counts as typed: at worst that makes one backup.
+ * State saved by 0.2.66 can't tell the two apart (no `notesSeen`). It counts as typed, and the
+ * caller must have the other note kept as a backup.
  */
 export function typedUnsynced(state: SyncState, doc: NotesValue["doc"]): boolean {
   if (doc === null || state.notesBaseUpdatedAt === null) return false;

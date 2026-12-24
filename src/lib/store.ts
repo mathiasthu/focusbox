@@ -94,7 +94,9 @@ export async function loadState(): Promise<LoadedState> {
       return { tasks: demoTasks(), notesDoc: demoNotesDoc() };
     }
     if (isTauri) return checked(await storeGet("tasks"), await storeGet("notesDoc"));
-    return readBrowserState() ?? empty;
+    const state = readBrowserState() ?? empty;
+    knowStoredNotes(state.notesDoc);
+    return state;
   } catch (err) {
     console.error("Focusbox: failed to load state, starting fresh.", err);
     return empty;
@@ -127,6 +129,21 @@ function parseRecord(raw: string): Record<string, unknown> | null {
   }
 }
 
+// The notes this tab knows to be in the browser's storage, as text.
+let knownNotes = "null";
+let onOverwrite: ((notes: Record<string, unknown>) => void) | null = null;
+
+/** This tab shows the stored notes, or stored them itself. */
+export function knowStoredNotes(notes: NotesDoc): void {
+  knownNotes = JSON.stringify(notes ?? null);
+}
+
+/** Told when a save here replaces notes that another tab stored and this one never showed. One
+ * listener (App). */
+export function watchOverwrites(fn: ((notes: Record<string, unknown>) => void) | null): void {
+  onOverwrite = fn;
+}
+
 /** Run `fn` whenever another tab of the web app has saved its notes or tasks. Also once right
  * away when the storage is empty: another tab erased this device's data before this one was
  * listening, and must not see it written back. Never on the desktop, which has one main window
@@ -142,14 +159,56 @@ export function onOtherTabSaved(fn: () => void): () => void {
   return () => window.removeEventListener("storage", onStorage);
 }
 
+/** `notes` is a document, or anything else when they were damaged. */
+export interface AsideNotes {
+  at: number;
+  notes: unknown;
+}
+
+/** What was set aside on the recovery screen, oldest first. */
+export async function notesAside(): Promise<AsideNotes[]> {
+  const list = isTauri ? await storeGet(ASIDE_KEY) : JSON.parse(localStorage.getItem(LS_ASIDE_KEY) ?? "[]");
+  return Array.isArray(list) ? list : [];
+}
+
+async function saveAside(list: AsideNotes[]): Promise<void> {
+  if (isTauri) await storeSet({ [ASIDE_KEY]: list });
+  else localStorage.setItem(LS_ASIDE_KEY, JSON.stringify(list));
+}
+
+/** `at` is also how an entry is found again, so no two are the same. */
+const withAside = (list: AsideNotes[], notes: unknown): AsideNotes[] => [
+  ...list,
+  { at: Math.max(Date.now(), ...list.map((n) => n.at + 1)), notes },
+];
+
+const hasText = (notes: NotesDoc) => JSON.stringify(notes).includes('"text":');
+
+/** Bring back notes that were set aside. What is on the page now (`current`) goes aside in their
+ * place, and first, so neither can get lost on the way. `show` puts them on the page and gives
+ * them to saveState. Rejects when they can't be opened or something can't be stored. */
+export async function restoreNotesAside(
+  at: number,
+  current: NotesDoc,
+  show: (notes: Record<string, unknown>) => void,
+): Promise<void> {
+  const list = await notesAside();
+  const notes = list.find((n) => n.at === at)?.notes;
+  if (!isNotesDoc(notes)) throw new Error("these notes can't be opened");
+  const kept = hasText(current) ? withAside(list, current) : list;
+  if (kept !== list) await saveAside(kept);
+  show(notes);
+  if (await flushState()) await saveAside(kept.filter((n) => n.at !== at));
+}
+
 /** The recovery screen's way out: the stored notes move to a key of their own, so the app can
  * start with an empty page. Nothing is deleted. Rejects when that can't be written. */
 export async function setNotesAside(): Promise<void> {
   await flushState(); // the newest version is the one to keep
-  const add = (list: unknown, notes: unknown) => [...(Array.isArray(list) ? list : []), { at: Date.now(), notes }];
+  const list = await notesAside();
   if (isTauri) {
     const notes = await storeGet("notesDoc");
-    if (notes != null) await storeSet({ [ASIDE_KEY]: add(await storeGet(ASIDE_KEY), notes), notesDoc: null });
+    if (notes != null) await storeSet({ [ASIDE_KEY]: withAside(list, notes), notesDoc: null });
     return;
   }
   const raw = localStorage.getItem(LS_KEY) ?? "{}";
@@ -157,8 +216,7 @@ export async function setNotesAside(): Promise<void> {
   const notes = current ? current.notesDoc : raw; // unreadable as a whole: all of it is kept
   if (notes == null) return;
   // Two writes: the copy first, so a full storage can never cost the notes.
-  const list = JSON.parse(localStorage.getItem(LS_ASIDE_KEY) ?? "[]");
-  localStorage.setItem(LS_ASIDE_KEY, JSON.stringify(add(list, notes)));
+  await saveAside(withAside(list, notes));
   localStorage.setItem(LS_KEY, JSON.stringify({ ...current, notesDoc: null }));
 }
 
@@ -188,16 +246,28 @@ export function saveState(partial: Partial<AppState>): void {
   saveTimer = setTimeout(() => void flush(), 500);
 }
 
-/** Write any change still waiting now: one inside the 500 ms delay, or one whose save failed. */
-export function flushState(): Promise<void> {
+/** Write any change still waiting now: one inside the 500 ms delay, or one whose save failed.
+ * Resolves when a save that was already under way is done as well; false when one failed. */
+export function flushState(): Promise<boolean> {
   if (saveTimer) clearTimeout(saveTimer);
   return flush();
 }
 
-async function flush(): Promise<void> {
+/** The last save, while it is under way. */
+let writing: Promise<boolean> | null = null;
+
+function flush(): Promise<boolean> {
+  const run = Promise.all([write(), writing]).then((done) => {
+    if (writing === run) writing = null;
+    return !done.includes(false);
+  });
+  return (writing = run);
+}
+
+async function write(): Promise<boolean> {
   saveTimer = null;
   const toWrite = pending;
-  if (Object.keys(toWrite).length === 0) return;
+  if (Object.keys(toWrite).length === 0) return true;
   pending = {};
   try {
     if (isTauri) {
@@ -209,9 +279,16 @@ async function flush(): Promise<void> {
       // Browser fallback: merge into a single localStorage record.
       const raw = localStorage.getItem(LS_KEY);
       const current = raw ? JSON.parse(raw) : {};
+      if ("notesDoc" in toWrite) {
+        const there = JSON.stringify(current.notesDoc ?? null);
+        const unseen = there !== knownNotes && there !== JSON.stringify(toWrite.notesDoc ?? null);
+        if (unseen && current.notesDoc) onOverwrite?.(current.notesDoc);
+      }
       localStorage.setItem(LS_KEY, JSON.stringify({ ...current, ...toWrite }));
+      if ("notesDoc" in toWrite) knowStoredNotes(toWrite.notesDoc ?? null);
     }
     if (Object.keys(pending).length === 0) onFailing?.(false);
+    return true;
   } catch (err) {
     console.error("Focusbox: failed to save state.", err);
     // Keep it for the next try, unless something newer is already waiting or was written.
@@ -220,6 +297,7 @@ async function flush(): Promise<void> {
     if ("notesDoc" in toWrite) again.notesDoc = newest.notesDoc;
     pending = { ...again, ...pending };
     onFailing?.(true);
+    return false;
   }
 }
 

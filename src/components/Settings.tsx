@@ -13,6 +13,7 @@ const zoomKeys = /\bMac/i.test(typeof navigator !== "undefined" ? navigator.user
 import AccountSync from "./AccountSync";
 import FocusGuardSettings from "./FocusGuardSettings";
 import DesignSetting from "./DesignSetting";
+import NotesAside from "./NotesAside";
 import TodaySettings, { ConnectionsSettings } from "./TodaySettings";
 import {
   resolveSection,
@@ -96,6 +97,8 @@ interface Props {
   guardPreviewTask: string;
   guardExtras: GuardExtras;
   sync: SyncController;
+  /** Put notes back that were set aside on the recovery screen. */
+  onRestoreAside: (at: number) => Promise<void>;
   demo: boolean;
   /** "Today view" section (desktop only; null hides it, e.g. in the web app). */
   today: ComponentProps<typeof TodaySettings> | null;
@@ -183,6 +186,7 @@ function SettingsDialog({
   guardPreviewTask,
   guardExtras,
   sync,
+  onRestoreAside,
   demo,
   today,
   classic,
@@ -262,6 +266,7 @@ function SettingsDialog({
 
             {current === "general" && (
               <>
+            {!demo && <NotesAside onRestore={onRestoreAside} />}
             {design && <DesignSetting {...design} />}
             <div className="setting">
               <span className="setting__label">Appearance</span>

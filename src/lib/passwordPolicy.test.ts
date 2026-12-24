@@ -49,6 +49,12 @@ describe("password policy", () => {
     expect(checkPassword("Zqx7vt-plum2-nectarine!").strength).toBe("strong");
   });
 
+  it("a phrase typed without spaces is told about the spaces", () => {
+    expect(checkPassword("greentablelamp").message).toMatch(/spaces between/);
+    expect(checkPassword("green table lamp").acceptable).toBe(true);
+    expect(checkPassword("Liverpool2024").message).not.toMatch(/spaces/);
+  });
+
   it("refuses one word with a few digits or signs, at any length", () => {
     for (const pw of [
       "Liverpool2024",

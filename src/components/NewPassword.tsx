@@ -64,7 +64,10 @@ export default function NewPassword({ password, email, placeholder, hint, autoCo
       {!choosing ? null : password.isSuggested ? (
         <div className="account__row account__row--text">
           <CopyButton text={password.value} disabled={disabled} />
-          <span className="setting__hint">Save this password somewhere safe before you go on.</span>
+          <span className="setting__hint">
+            Save this password somewhere safe before you go on. Focusbox tries to take it off the clipboard after 90
+            seconds.
+          </span>
         </div>
       ) : (
         (!password.value || verdict.message) && (

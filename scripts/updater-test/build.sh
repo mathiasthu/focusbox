@@ -34,6 +34,8 @@ codesign --force --sign - "$W/quiet.dylib" 2> /dev/null
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-Clink-arg=-Wl,-needed_library,$W/quiet.dylib"
 export CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS="$CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"
 
+# hardenedRuntime off: with it macOS refuses a library that isn't signed by the same team, and the
+# test apps end at launch because of quiet.dylib. The real builds keep it.
 build() { # <version> <source tree> <cargo target folder>
   local app="$W/apps/$1"
   echo "building $1 from ${2/#$HOME/~}…"
@@ -41,7 +43,7 @@ build() { # <version> <source tree> <cargo target folder>
 import json, sys
 v, pub, out = sys.argv[1:]
 json.dump({"productName": "FocusboxUpdTest", "version": v, "identifier": "com.mathiass.focusbox.updtest",
-           "bundle": {"createUpdaterArtifacts": True, "macOS": {"signingIdentity": "-"}},
+           "bundle": {"createUpdaterArtifacts": True, "macOS": {"signingIdentity": "-", "hardenedRuntime": False}},
            "plugins": {"updater": {"pubkey": pub, "endpoints": ["http://127.0.0.1:8799/latest.json"],
                                    "dangerousInsecureTransportProtocol": True}}}, open(out, "w"), indent=1)
 EOF

@@ -282,6 +282,8 @@ interface Device {
   persist: { value: SyncPersist | null };
   ctl: {
     failSave: boolean;
+    /** the notes can't be saved on this device */
+    failFlush: boolean;
     /** runs while the session is being saved, before the save is done */
     duringSave: (() => void) | null;
     failErase: boolean;
@@ -326,7 +328,7 @@ function makeDevice(
   const state: LocalSnapshot = shared.state;
   const ownerStore = shared.owner;
   const persist = sharedSession ?? { value: null as SyncPersist | null };
-  const ctl: Device["ctl"] = { failSave: false, duringSave: null, failErase: false, ownerSaved: null, erased: [], restarts: 0 };
+  const ctl: Device["ctl"] = { failSave: false, failFlush: false, duringSave: null, failErase: false, ownerSaved: null, erased: [], restarts: 0 };
   const mgr = new SyncManager({
     api,
     now,
@@ -364,7 +366,9 @@ function makeDevice(
       },
     },
     flushLocal: async () => {
+      if (ctl.failFlush) return false;
       shared.disk = JSON.parse(JSON.stringify(state)) as LocalSnapshot;
+      return true;
     },
     getLocal: () => state,
     onMerged: (m: MergedSnapshot) => {
@@ -2300,12 +2304,23 @@ describe("SyncManager: closing the app before it could sync", () => {
   }
 
   /** The same app data and saved session, in a freshly started app. */
-  function restart(api: FakeBackend, d: Device, install: Install) {
+  function restart(api: FakeBackend, d: Device, install: Install, version?: "0.2.66") {
     install.state.notesDoc = fromFile(install.state.notesDoc);
     install.owner.value = fromFile(install.owner.value);
     const next = makeDevice(api, "restarted", undefined, undefined, install, undefined);
     next.persist.value = fromFile(d.persist.value);
+    if (version) {
+      // it saves no fingerprints
+      const { versions, notesBaseUpdatedAt } = next.persist.value!.state;
+      next.persist.value!.state = { versions, notesBaseUpdatedAt };
+    }
     return next;
+  }
+
+  /** The app is killed: only what was really saved is there at the next start. */
+  function kill(api: FakeBackend, d: Device, install: Install) {
+    install.state.notesDoc = install.disk!.notesDoc;
+    return restart(api, d, install);
   }
 
   it("a restart on its own uploads nothing and makes no backups", async () => {
@@ -2368,12 +2383,84 @@ describe("SyncManager: closing the app before it could sync", () => {
     const api = new FakeBackend();
     const { a, install } = await twoDevices(api, "quit3@e.com");
     install.state.notesDoc = doc("one", "typed before the update");
-    const a2 = restart(api, a, install);
-    const { versions, notesBaseUpdatedAt } = a2.persist.value!.state;
-    a2.persist.value!.state = { versions, notesBaseUpdatedAt };
+    const a2 = restart(api, a, install, "0.2.66");
     await a2.mgr.init();
     expect(install.state.notesDoc).toEqual(doc("one", "typed before the update"));
     expect((await notesOf(api, "quit3@e.com")).note).toEqual(doc("one", "typed before the update"));
+  });
+
+  it("an older note left by 0.2.66 never replaces the synced one without a backup", async () => {
+    const api = new FakeBackend();
+    const { a, b, install } = await twoDevices(api, "stale@e.com");
+    b.local.notesDoc = doc("one", "from b");
+    b.mgr.notifyNotesChanged(now());
+    await b.mgr.syncNow();
+    await a.mgr.syncNow();
+    install.state.notesDoc = doc("one"); // 0.2.66 was closed before it saved the note it took
+    const a2 = restart(api, a, install, "0.2.66");
+    await a2.mgr.init();
+    await b.mgr.syncNow();
+    const seen = await notesOf(api, "stale@e.com");
+    expect([seen.note, ...seen.copies]).toContainEqual(doc("one", "from b"));
+  });
+
+  it("the update itself, with nothing typed, makes no backup and settles at once", async () => {
+    const api = new FakeBackend();
+    const { a, b, install } = await twoDevices(api, "calm@e.com");
+    await a.mgr.syncNow();
+    const a2 = restart(api, a, install, "0.2.66");
+    await a2.mgr.init();
+    await b.mgr.syncNow();
+    const before = api.pushes;
+    await a2.mgr.syncNow();
+    await b.mgr.syncNow();
+    expect(api.pushes).toBe(before);
+    expect(api.conflictKeys("calm@e.com")).toHaveLength(0);
+  });
+
+  it("a cursor in an untouched old note doesn't make it the newest", async () => {
+    const api = new FakeBackend();
+    const { a, b, install } = await twoDevices(api, "cursor@e.com");
+    b.local.notesDoc = doc("one", "written later on b");
+    b.mgr.notifyNotesChanged(now());
+    await b.mgr.syncNow();
+    const a2 = restart(api, a, install, "0.2.66");
+    install.state.editingNotes = true;
+    await a2.mgr.init();
+    expect(install.state.notesDoc).toEqual(doc("one", "written later on b"));
+    expect((await notesOf(api, "cursor@e.com")).note).toEqual(doc("one", "written later on b"));
+  });
+
+  it("the note is saved before the sync state that goes with it", async () => {
+    const api = new FakeBackend();
+    const { a, b, install } = await twoDevices(api, "kill@e.com");
+    install.state.notesDoc = doc("one", "synced from a");
+    a.mgr.notifyNotesChanged(now());
+    await a.mgr.syncNow();
+    const a2 = kill(api, a, install);
+    await a2.mgr.init();
+    await b.mgr.syncNow();
+    const seen = await notesOf(api, "kill@e.com");
+    expect(seen.note).toEqual(doc("one", "synced from a"));
+    expect(seen.copies).toEqual([]);
+  });
+
+  it("a note that syncs but can't be saved here is not replaced by the old one at the next start", async () => {
+    const api = new FakeBackend();
+    const { a, b, install } = await twoDevices(api, "full@e.com");
+    await a.mgr.syncNow();
+    a.ctl.failFlush = true;
+    for (const line of ["monday", "tuesday"]) {
+      install.state.notesDoc = doc("one", line);
+      a.mgr.notifyNotesChanged(now());
+      await a.mgr.syncNow();
+    }
+    expect(a.mgr.snapshot().status).toBe("idle"); // sync is what keeps this text safe
+    const a2 = kill(api, a, install);
+    await a2.mgr.init();
+    await b.mgr.syncNow();
+    expect(install.state.notesDoc).toEqual(doc("one", "tuesday"));
+    expect((await notesOf(api, "full@e.com")).note).toEqual(doc("one", "tuesday"));
   });
 
   it("a note that came in but was not saved yet is not replaced by the old one", async () => {
@@ -2518,6 +2605,47 @@ describe("SyncManager: a full list of notes backups (19) and keepNotesCopy", () 
     await a.mgr.syncNow();
     expect(a.mgr.snapshot().keptNotes).toBe(0);
     expect((await notesOf(api, "copy2@e.com")).copies).toEqual([doc("incoming")]);
+  });
+
+  it("a note another tab typed and could not upload is kept, one it did upload is not", async () => {
+    const api = new FakeBackend();
+    const session = { value: null as SyncPersist | null };
+    const a = makeDevice(api, "A", { notesDoc: doc("start") }, undefined, undefined, session);
+    await a.mgr.signup("tabs2@e.com", "pw");
+    await a.mgr.keepOverwrittenNote(doc("start"));
+    expect(a.mgr.snapshot().keptNotes).toBe(0);
+    expect(api.conflictKeys("tabs2@e.com")).toHaveLength(0);
+    await a.mgr.keepOverwrittenNote(doc("typed in the other tab"));
+    expect((await notesOf(api, "tabs2@e.com")).copies).toEqual([doc("typed in the other tab")]);
+  });
+
+  it("a note taken over from another tab counts as typed here, unless that tab uploaded it", async () => {
+    const api = new FakeBackend();
+    const session = { value: null as SyncPersist | null };
+    const a = makeDevice(api, "A", { notesDoc: doc("start") }, undefined, undefined, session);
+    await a.mgr.signup("tabs3@e.com", "pw");
+    const tab2 = makeDevice(api, "tab2", { notesDoc: doc("start") }, undefined, undefined, session);
+    await tab2.mgr.init();
+    const phone = makeDevice(api, "phone");
+    // A uploads; the phone goes on from there; then tab 2 hears what A saved.
+    a.local.notesDoc = doc("start", "from a");
+    a.mgr.notifyNotesChanged(now());
+    await a.mgr.syncNow();
+    await phone.mgr.login("tabs3@e.com", "pw");
+    phone.local.notesDoc = doc("start", "from a", "from the phone");
+    phone.mgr.notifyNotesChanged(now());
+    await phone.mgr.syncNow();
+    tab2.local.notesDoc = doc("start", "from a");
+    await tab2.mgr.tookOtherTabsNote(doc("start", "from a"));
+    await tab2.mgr.syncNow();
+    expect(tab2.local.notesDoc).toEqual(doc("start", "from a", "from the phone"));
+    // A types something it never gets to upload.
+    tab2.local.notesDoc = doc("start", "never uploaded by a");
+    await tab2.mgr.tookOtherTabsNote(doc("start", "never uploaded by a"));
+    await tab2.mgr.syncNow();
+    const seen = await notesOf(api, "tabs3@e.com");
+    expect(seen.note).toEqual(doc("start", "never uploaded by a"));
+    expect(seen.copies).toEqual([]);
   });
 
   it("keepNotesCopy does nothing when signed out or without a note", async () => {

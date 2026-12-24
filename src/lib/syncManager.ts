@@ -43,6 +43,7 @@ import {
   ownNotesValue,
   syncOnce,
   typedUnsynced,
+  unknownNotes,
   SyncBusyError,
   SyncIntegrityError,
   type LocalData,
@@ -227,8 +228,9 @@ export interface SyncManagerDeps {
   getLocal: () => LocalSnapshot;
   onMerged: (m: MergedSnapshot) => void;
   onChange: () => void;
-  /** Write what onMerged() handed over to disk now instead of a moment later. */
-  flushLocal?: () => Promise<void>;
+  /** Write what the app has not saved yet to disk now instead of a moment later. False when the
+   * notes could not be saved. */
+  flushLocal?: () => Promise<boolean>;
   /** Remove everything else the app saved on this device (eraseDevice.ts). */
   eraseDevice?: (opts: { includeKeys: boolean }) => Promise<void>;
   /** Start the window again from what is saved: the only way to drop every copy in memory. */
@@ -288,6 +290,8 @@ export class SyncManager {
   private state: SyncState = emptySyncState();
   private settingsUpdatedAt = 0;
   private notesUpdatedAt = 0;
+  /** the notes were changed since the app started; until then their time can be a guess (init) */
+  private notesTouched = false;
   // Tasks have no blob-level updated_at, so we track a per-session "last local task
   // change" clock and the value captured when the current cycle's snapshot was frozen,
   // to detect a task edit that lands mid-cycle (same staleness guard as settings/notes).
@@ -355,7 +359,7 @@ export class SyncManager {
     this.d = {
       debounceMs: 800,
       scheduler: defaultScheduler,
-      flushLocal: async () => {},
+      flushLocal: async () => true,
       eraseDevice: async () => {},
       restart: () => {},
       ...deps,
@@ -429,6 +433,9 @@ export class SyncManager {
     }
     if (typedUnsynced(this.state, (this.localOverride ?? this.d.getLocal()).notesDoc)) {
       this.notesUpdatedAt = Math.max(this.notesUpdatedAt, (this.state.notesBaseUpdatedAt ?? 0) + 1);
+      // Without a fingerprint it can also be the older one of the two. Then nothing is known
+      // about what was synced last, and the first sync keeps a copy of the note that loses.
+      if (this.state.notesSeen === undefined) this.state = unknownNotes(this.state);
     }
     await this.loadKept();
     await this.refreshStashes();
@@ -700,6 +707,7 @@ export class SyncManager {
     this.state = emptySyncState();
     this.settingsUpdatedAt = 0;
     this.notesUpdatedAt = 0;
+    this.notesTouched = false;
     this.tasksUpdatedAt = 0;
     this.snapshotTasksUpdatedAt = 0;
     this.habitsUpdatedAt = 0;
@@ -819,6 +827,7 @@ export class SyncManager {
   }
   notifyNotesChanged(at: number): void {
     this.notesUpdatedAt = Math.max(at, this.notesUpdatedAt + 1);
+    this.notesTouched = true;
     this.localChange();
   }
   notifySettingsChanged(at: number): void {
@@ -1401,6 +1410,24 @@ export class SyncManager {
     await this.uploadKept();
   }
 
+  /** Browser tabs share one saved note and one sync state: did another tab upload this note? */
+  private async uploadedByATab(doc: NotesValue["doc"]): Promise<boolean> {
+    return (await this.d.persist.load())?.state?.notesSeen === docFingerprint(doc);
+  }
+
+  /** This tab now shows a note that another tab saved. It counts as typed here, because the other
+   * tab may be closed before it can upload it. */
+  async tookOtherTabsNote(doc: NotesValue["doc"]): Promise<void> {
+    // With today's date a note that is on the server already would win over newer ones.
+    if (!(await this.uploadedByATab(doc))) this.notifyNotesChanged(this.d.now());
+  }
+
+  /** This tab is about to save over a note from another tab that it never showed. */
+  async keepOverwrittenNote(doc: Record<string, unknown>): Promise<void> {
+    // Uploaded: the next sync here meets it on the server and deals with it.
+    if (!(await this.uploadedByATab(doc))) await this.keepNotesCopy(doc, this.d.now());
+  }
+
   /** Push a specific notes value to KEY_NOTES authoritatively (independent of getLocal()).
    * A concurrent-writer 409 is left for the next normal sync to reconcile via LWW; the answer
    * is false then. */
@@ -1480,7 +1507,7 @@ export class SyncManager {
     this.snapshotHabitsUpdatedAt = this.habitsUpdatedAt;
     // Another device's note must not take the words away that are being typed right now: they
     // stay, and the other text becomes the backup copy (resolveNotes keeps the older side).
-    if (s.editingNotes && this.notesUpdatedAt > (this.state.notesBaseUpdatedAt ?? 0)) {
+    if (s.editingNotes && this.notesTouched && this.notesUpdatedAt > (this.state.notesBaseUpdatedAt ?? 0)) {
       this.notesUpdatedAt = Math.max(this.notesUpdatedAt, this.d.now());
     }
     return {
@@ -1800,6 +1827,12 @@ export class SyncManager {
 
   private async persistIdentity(): Promise<void> {
     if (!this.email || !this.adk) return;
+    // The note first. If the app is closed in between, or the note can't be saved, a sync state
+    // that is ahead of it makes the old note look newly typed at the next start, and it would
+    // replace the newer text on every device.
+    const session = this.session;
+    const noteSaved = await this.d.flushLocal();
+    this.checkSession(session);
     if (!(await this.stillSignedIn())) throw new SessionEnded();
     await this.d.persist.save({
       email: this.email,
@@ -1807,9 +1840,9 @@ export class SyncManager {
       refreshToken: this.refreshToken,
       adk: adkToBase64(this.adk),
       deviceId: this.deviceId,
-      state: this.state,
+      state: noteSaved ? this.state : unknownNotes(this.state),
       settingsUpdatedAt: this.settingsUpdatedAt,
-      notesUpdatedAt: this.notesUpdatedAt,
+      notesUpdatedAt: noteSaved ? this.notesUpdatedAt : 0,
     });
     this.sessionSaved = true;
   }

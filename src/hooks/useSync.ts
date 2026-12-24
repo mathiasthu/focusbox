@@ -60,6 +60,10 @@ export interface SyncController extends SyncSnapshot {
   discardConflict: (key: string) => Promise<void>;
   /** See SyncManager.keepNotesCopy. */
   keepNotesCopy: (doc: Record<string, unknown> | null, updatedAt: number) => Promise<void>;
+  /** See SyncManager.tookOtherTabsNote. */
+  tookOtherTabsNote: (doc: Record<string, unknown> | null) => Promise<void>;
+  /** See SyncManager.keepOverwrittenNote. */
+  keepOverwrittenNote: (doc: Record<string, unknown>) => Promise<void>;
   deleteAccount: (alsoEraseLocal?: boolean, includeKeys?: boolean) => Promise<void>;
   restoreStash: (tag: string) => Promise<void>;
   discardStash: (tag: string) => Promise<void>;
@@ -128,9 +132,7 @@ export function useSync(args: {
           owner: { load: loadOwner, save: saveOwner },
           getLocal: () => getLocalRef.current(),
           onMerged: (m) => onMergedRef.current(m),
-          flushLocal: async () => {
-            await Promise.all([flushState(), flushHabits()]);
-          },
+          flushLocal: async () => (await Promise.all([flushState(), flushHabits()]))[0],
           eraseDevice,
           // A plain reload, not reloadApp(): that one saves what is still waiting first, and
           // what this window holds may belong to an account that is gone from here by now.
@@ -204,6 +206,8 @@ export function useSync(args: {
     restoreConflict: (key) => mgrRef.current?.restoreConflict(key) ?? Promise.resolve(),
     discardConflict: (key) => mgrRef.current?.discardConflict(key) ?? Promise.resolve(),
     keepNotesCopy: (doc, at) => mgrRef.current?.keepNotesCopy(doc, at) ?? Promise.resolve(),
+    tookOtherTabsNote: (doc) => mgrRef.current?.tookOtherTabsNote(doc) ?? Promise.resolve(),
+    keepOverwrittenNote: (doc) => mgrRef.current?.keepOverwrittenNote(doc) ?? Promise.resolve(),
     deleteAccount: (alsoEraseLocal, includeKeys) =>
       mgrRef.current?.deleteAccount(alsoEraseLocal, includeKeys) ?? Promise.resolve(),
     restoreStash: (tag) => mgrRef.current?.restoreStash(tag) ?? Promise.resolve(),
