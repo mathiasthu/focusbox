@@ -36,6 +36,7 @@ import { errorText, getBridge, newRequestId } from "./lib/todayBridge";
 import {
   getLeftTab,
   getTodayEnabled,
+  getDayStyle,
   getTodayModel,
   getNotesMode,
   getAskOn,
@@ -43,10 +44,12 @@ import {
   storeAskOn,
   storeLeftTab,
   storeTodayEnabled,
+  storeDayStyle,
   storeTodayModel,
   todayAvailable,
   type LeftTab,
   type NotesMode,
+  type DayStyle,
   type TodayModel,
 } from "./lib/todaySettings";
 import MobileNotesChecklist from "./components/MobileNotesChecklist";
@@ -205,6 +208,7 @@ export default function App() {
   // synced. Secrets stay in the Keychain behind today.rs; see lib/todaySettings.ts.
   const [todayEnabled, setTodayEnabled] = useState<boolean>(getTodayEnabled);
   const [todayModel, setTodayModel] = useState<TodayModel>(getTodayModel);
+  const [dayStyle, setDayStyle] = useState<DayStyle>(getDayStyle);
   const [notesMode, setNotesMode] = useState<NotesMode>(getNotesMode);
   const [askOn, setAskOn] = useState<boolean>(getAskOn);
   const [chatting, setChatting] = useState(false);
@@ -428,6 +432,9 @@ export default function App() {
   useEffect(() => {
     storeTodayModel(todayModel);
   }, [todayModel]);
+  useEffect(() => {
+    storeDayStyle(dayStyle);
+  }, [dayStyle]);
   useEffect(() => {
     storeNotesMode(notesMode);
     storeAskOn(askOn);
@@ -1318,6 +1325,7 @@ export default function App() {
           onTimeUp={handleTimerFinish}
           today={todayOn ? todayView : null}
           model={todayModel}
+          dayStyle={dayStyle}
           day={todayOn ? todayView.today : today}
           picked={dotPicked}
           own={ownTasks}
@@ -1607,6 +1615,8 @@ export default function App() {
                   notesMode,
                   classic: !dot,
                   onNotesModeChange: setNotesMode,
+                  dayStyle,
+                  onDayStyleChange: setDayStyle,
                   askOn,
                   onAskChange: setAskOn,
                   onConnectionsChanged: (kind) => {

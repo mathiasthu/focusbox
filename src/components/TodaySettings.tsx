@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
-import type { NotesMode, TodayModel } from "../lib/todaySettings";
+import type { DayStyle, NotesMode, TodayModel } from "../lib/todaySettings";
 import CalendarTargetSetting from "./CalendarTargetSetting";
 
 interface Props {
@@ -15,6 +15,9 @@ interface Props {
   /** "Looks right" exists only in the classic look. */
   classic: boolean;
   onNotesModeChange: (m: NotesMode) => void;
+  /** The day beside the button, in the new look only. */
+  dayStyle: DayStyle;
+  onDayStyleChange: (s: DayStyle) => void;
   askOn: boolean;
   onAskChange: (on: boolean) => void;
   /** A key or connection changed: the Today view should fetch again. */
@@ -253,6 +256,8 @@ export default function TodaySettings({
   notesMode,
   classic,
   onNotesModeChange,
+  dayStyle,
+  onDayStyleChange,
   askOn,
   onAskChange,
 }: Props) {
@@ -296,6 +301,25 @@ export default function TodaySettings({
             <span className="setting__hint">
               Steps are written by Claude and also become subtasks in Todoist. With the other two, nothing is added
               to Todoist.
+            </span>
+          </div>}
+          {!classic && <div className="setting setting--col">
+            <div className="setting__row">
+              <span className="setting__label">Calendar style</span>
+              <Segmented
+                label="Calendar style"
+                value={dayStyle}
+                options={[
+                  { value: "boxes", label: "Boxes" },
+                  { value: "list", label: "Simple list" },
+                ]}
+                onChange={onDayStyleChange}
+              />
+            </div>
+            <span className="setting__hint">
+              {dayStyle === "list"
+                ? "What's next and when, without lengths."
+                : "How long everything takes, and the free time in between."}
             </span>
           </div>}
           <div className="setting setting--col">

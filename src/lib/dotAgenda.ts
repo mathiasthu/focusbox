@@ -31,6 +31,8 @@ export interface Agenda {
   items: AgendaItem[];
   /** The next thing to be at. */
   next: AgendaRow | null;
+  /** All of it in order, for the simple list. */
+  rows: AgendaRow[];
 }
 
 const MINUTE = 60_000;
@@ -111,7 +113,7 @@ export function agenda(events: CalEvent[], now: number): Agenda {
         ? [span(next.start - now), `until ${next.title}`]
         : [head, then]
       : [planned ? "Nothing else today" : "Free all day", ""];
-  return { big, small, head, then, inside, running, items, next };
+  return { big, small, head, then, inside, running, items, next, rows };
 }
 
 /** The next thing to be at starts before a block of this length is over. */

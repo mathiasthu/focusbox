@@ -32,6 +32,8 @@ describe("how long the user is free", () => {
     const a = agenda(BUSY, at(14, 20));
     expect([a.big, a.small]).toEqual(["40 min left", "of Gym: Legs + Abs"]);
     expect(a.running.map((r) => r.title)).toEqual(["Gym: Legs + Abs"]);
+    expect(a.rows.map((r) => r.start)).toEqual([...a.rows.map((r) => r.start)].sort((x, y) => x - y));
+    expect(a.rows).toHaveLength(a.running.length + (a.inside ? 1 : 0) + a.items.filter((x) => x.kind === "event").length);
     expect(a.head).toBe("Busy until 3:00");
   });
   it("busy lasts as long as the events follow on", () => {

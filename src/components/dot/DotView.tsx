@@ -8,7 +8,7 @@ import type { Habit } from "../../lib/habits";
 import type { PickedLine } from "../../lib/pickedLines";
 import type { VisibleTask } from "../../lib/taskMap";
 import type { RankedTask } from "../../lib/todayRank";
-import type { TodayModel } from "../../lib/todaySettings";
+import type { DayStyle, TodayModel } from "../../lib/todaySettings";
 import CrossedOffPrompt from "../CrossedOffPrompt";
 import Timer, { type TimerHandle } from "../Timer";
 import UndoToast from "../UndoToast";
@@ -33,6 +33,7 @@ interface Props {
   /** The Today view, or null when it is off (and on the web). */
   today: TodayState | null;
   model: TodayModel;
+  dayStyle: DayStyle;
   /** Local day key. */
   day: string;
   /** The lines of the notes picked with "Do this". */
@@ -387,6 +388,7 @@ export default function DotView(p: Props) {
       {showDay && (
         <section className={`dt-col dt-day${drawer === "day" ? " is-open is-drawer" : ""}`} aria-label="Your day" inert={!dayShown || whole}>
           <DayRail
+            look={p.dayStyle}
             agenda={plan}
             now={now}
             did={day.did}

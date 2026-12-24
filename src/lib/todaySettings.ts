@@ -12,6 +12,8 @@ import { isTauri } from "./store";
 export const todayAvailable: boolean = isTauri || import.meta.env.MODE === "mock";
 
 export type TodayModel = "haiku" | "sonnet";
+/** The day on the start screen of the new look: boxes with lengths and free time, or a simple list. */
+export type DayStyle = "boxes" | "list";
 export type LeftTab = "today" | "tasks" | "habits";
 
 export const MODEL_IDS: Record<TodayModel, string> = {
@@ -24,6 +26,7 @@ const K_MODEL = "focusbox-today-model";
 const K_TAB = "focusbox-today-tab";
 const K_NOTES = "focusbox-today-notes";
 const K_ASK = "focusbox-today-ask";
+const K_DAY = "focusbox-day-style";
 
 function read(key: string): string | null {
   try {
@@ -85,6 +88,13 @@ export function getAskOn(): boolean {
 }
 export function storeAskOn(on: boolean): void {
   write(K_ASK, on ? "1" : "0");
+}
+
+export function getDayStyle(): DayStyle {
+  return read(K_DAY) === "list" ? "list" : "boxes";
+}
+export function storeDayStyle(s: DayStyle): void {
+  write(K_DAY, s);
 }
 
 export function getLeftTab(): LeftTab {
