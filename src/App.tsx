@@ -381,16 +381,21 @@ export default function App() {
   // Two tabs of the web app without sync, or offline: what one saves, the other shows, or its next
   // key press would save its own old text over it. While sync works, that keeps the tabs in step.
   const syncFailed = useRef(false);
-  if (sync.status !== "syncing") syncFailed.current = sync.status === "error"; // also during the next try
-  const syncIdle = sync.status === "signed-out" || sync.status === "paused" || sync.signInExpired || syncFailed.current;
+  // Also during the next try. A log-in that failed is not it: nobody is signed in then.
+  if (sync.status !== "syncing") syncFailed.current = sync.status === "error" && sync.email !== null;
+  const signedOut = sync.email === null && sync.status !== "syncing";
+  const syncIdle = signedOut || sync.status === "paused" || sync.signInExpired || syncFailed.current;
   useEffect(() => {
     if (!loaded || !syncIdle || isTauri || demo) return;
     let stopped = false;
-    // Only lists of one account are put together. The tab may have slept through someone else
-    // signing in, and then what is stored is theirs.
+    // The tab may have slept through someone else signing in, and then what is stored is theirs:
+    // it is neither shown here nor put together with this tab's.
     const follow = () => {
       if (!syncFailed.current) return take(false);
-      sync.ownsStoredData().then(take, () => take(false));
+      sync.ownsStoredData().then(
+        (ours) => ours && take(true),
+        (e: unknown) => console.error("Focusbox: couldn't tell whose data is stored.", e),
+      );
     };
     const take = (together: boolean) => {
       if (stopped) return;

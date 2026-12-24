@@ -306,6 +306,8 @@ export class SyncManager {
    * into this account (the hazard restoreConflict() documents). Cleared by the first
    * user-driven local change, and kept in step with each cycle's applied result. */
   private localOverride: LocalSnapshot | null = null;
+  /** Owner tag of an account switch whose data couldn't be saved yet (see finishClaim). */
+  private unfinishedClaim: string | null = null;
 
   private status: SyncStatus = "signed-out";
   private lastSyncedAt: number | null = null;
@@ -1746,6 +1748,7 @@ export class SyncManager {
 
   private async doClaimLocalData(adk: Uint8Array): Promise<LocalSnapshot> {
     const tag = ownerTagFromAdk(adk);
+    this.unfinishedClaim = null;
     const rec = normalizeOwnerRecord(await this.d.owner.load()) ?? emptyOwnerRecord();
     const local = this.d.getLocal();
 
@@ -1804,6 +1807,7 @@ export class SyncManager {
       // switch that was cut short and finishes it, instead of taking that data for this account's.
       const own = mine ?? { tasks: [], notesDoc: null, habits: [], savedAt: this.d.now() };
       await this.d.owner.save({ ...rec, tag: UNKNOWN_OWNER_TAG, stash: { ...stash, [tag]: own } });
+      this.unfinishedClaim = tag;
       return mySnapshot;
     }
     // It's the working data again now, not a stash entry (unless its note is damaged and is
@@ -1812,6 +1816,22 @@ export class SyncManager {
     await this.d.owner.save({ ...rec, tag, stash });
     this.stashedOwners = describeStash(stash);
     return mySnapshot;
+  }
+
+  /** The save that failed during an account switch has worked since: what is stored is this
+   * account's data now, and the record may say so. */
+  private async finishClaim(): Promise<void> {
+    const tag = this.unfinishedClaim;
+    if (!tag || !this.adk || ownerTagFromAdk(this.adk) !== tag) return;
+    await this.inTurn(async () => {
+      const rec = normalizeOwnerRecord(await this.d.owner.load());
+      if (rec?.tag === UNKNOWN_OWNER_TAG) {
+        const { [tag]: _placeholder, ...stash } = rec.stash;
+        await this.d.owner.save({ ...rec, tag, stash });
+        this.stashedOwners = describeStash(stash);
+      }
+      this.unfinishedClaim = null;
+    });
   }
 
   private setIdentity(
@@ -1855,6 +1875,7 @@ export class SyncManager {
     const session = this.session;
     const { state, notesUpdatedAt } = this; // typing during the save below is not in it yet
     const noteSaved = !noteFirst || (await this.d.flushLocal());
+    if (noteFirst && noteSaved) await this.finishClaim();
     this.checkSession(session);
     if (!(await this.stillSignedIn())) throw new SessionEnded();
     await this.d.persist.save({

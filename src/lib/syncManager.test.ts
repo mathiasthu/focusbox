@@ -1910,7 +1910,11 @@ describe("SyncManager: switching accounts, step by step on disk", () => {
 });
 
 describe("SyncManager: an account switch on a device that can't save (full disk)", () => {
-  it.each([false, true])("the next start doesn't upload the first person's data as the second one's (used here before: %s)", async (before) => {
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+  ])("the first person's data never becomes the second one's (used here before: %s, saving works again: %s)", async (before, recovers) => {
     const api = new FakeBackend();
     const install = makeInstall();
     const session = { value: null as SyncPersist | null };
@@ -1929,6 +1933,19 @@ describe("SyncManager: an account switch on a device that can't save (full disk)
 
     ben.ctl.failFlush = true;
     await ben.mgr.login("ben@e.com", "pw");
+    if (recovers) {
+      // There is room again before the app is closed.
+      ben.ctl.failFlush = false;
+      install.state.tasks = [task("ben's own")];
+      ben.mgr.notifyTasksChanged();
+      await ben.mgr.syncNow();
+      expect(install.owner.value!.tag).not.toBe("unknown-owner");
+      expect(Object.keys(install.owner.value!.stash)).toHaveLength(1); // Anna's, no empty one of Ben's
+      const next = makeDevice(api, "ben", undefined, undefined, install, session);
+      await next.mgr.init();
+      expect(install.state.tasks.map((t) => t.id)).toEqual(["ben's own"]);
+      return;
+    }
     // Closed and opened again: the app starts from what was really stored, which is Anna's.
     Object.assign(install.state, JSON.parse(JSON.stringify(install.disk)));
     const later = makeDevice(api, "ben", undefined, undefined, install, session);
