@@ -11,6 +11,7 @@ import { flushState, isTauri, storeRemove } from "./store";
 /** Everything in browser storage that can hold a task, a note line, a habit or a site name. */
 export const ERASED_LOCAL_KEYS = [
   "focusbox-state",
+  "focusbox-notes-aside", // set aside on the recovery screen
   "focusbox-habits",
   "focusbox-habits-backup",
   "focusbox-dot-day",
@@ -26,7 +27,7 @@ export const ERASED_LOCAL_KEYS = [
 ];
 
 /** The same for the desktop store (focusbox.json). */
-export const ERASED_STORE_KEYS = ["tasks", "notesDoc", "habits", "habitsBackup", "focusGuardAllow"];
+export const ERASED_STORE_KEYS = ["tasks", "notesDoc", "notesAside", "habits", "habitsBackup", "focusGuardAllow"];
 
 const SETTLE_MS = 100;
 

@@ -11,6 +11,7 @@ import {
   formatClock,
   guardRunningApps,
   normalizeTaskKey,
+  overrideFor,
   PAUSE_OPTIONS,
   removeAlwaysApp,
   removeAlwaysDomain,
@@ -168,7 +169,7 @@ function AlwaysAllowed({ extras }: { extras: GuardExtras }) {
 function TaskAllowed({ task, extras }: { task: string; extras: GuardExtras }) {
   const key = normalizeTaskKey(task);
   const fromName = defaultAllow(task);
-  const added = extras.overrides[key] ?? { apps: [], domains: [] };
+  const added = overrideFor(extras.overrides, key) ?? { apps: [], domains: [] };
   const known = extras.alwaysAllow.apps;
   const nothing = !fromName.apps.length && !fromName.domains.length && !added.apps.length && !added.domains.length;
   const remove = (r: { app?: string; domain?: string }) => extras.onOverridesChange(removeOverride(extras.overrides, key, r));

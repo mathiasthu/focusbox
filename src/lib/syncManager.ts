@@ -85,6 +85,8 @@ export interface LocalSnapshot {
     chime: boolean;
     chimeSound: string;
   };
+  /** The cursor is in the notes. Text typed there that isn't synced yet then counts as the newest. */
+  editingNotes?: boolean;
 }
 
 /** What the manager hands back after a merge for the app to apply. */
@@ -1476,6 +1478,11 @@ export class SyncManager {
     // task edit landed after the snapshot but before the cycle applied its result.
     this.snapshotTasksUpdatedAt = this.tasksUpdatedAt;
     this.snapshotHabitsUpdatedAt = this.habitsUpdatedAt;
+    // Another device's note must not take the words away that are being typed right now: they
+    // stay, and the other text becomes the backup copy (resolveNotes keeps the older side).
+    if (s.editingNotes && this.notesUpdatedAt > (this.state.notesBaseUpdatedAt ?? 0)) {
+      this.notesUpdatedAt = Math.max(this.notesUpdatedAt, this.d.now());
+    }
     return {
       tasks: s.tasks,
       notes: { doc: s.notesDoc, updated_at: this.notesUpdatedAt },

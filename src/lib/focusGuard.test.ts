@@ -133,6 +133,19 @@ describe("per-task overrides", () => {
     expect(addOverride(o, "k", { domain: "a.com" })).toBe(o);
     expect(addOverride(o, "k", {})).toBe(o);
   });
+  it("takes a task named like something every object has for a plain task", () => {
+    for (const name of ["constructor", "Constructor", "__proto__"]) {
+      const key = normalizeTaskKey(name);
+      expect(effectiveAllow(name, {})).toEqual({ apps: [], domains: [] });
+      expect(removeOverride({}, key, { domain: "a.com" })).toEqual({});
+      const o = addOverride({}, key, { domain: "a.com" });
+      expect(effectiveAllow(name, o).domains).toEqual(["a.com"]);
+      // Stored and read back, then taken out again.
+      const back = parseOverrides(JSON.parse(JSON.stringify(o)));
+      expect(effectiveAllow(name, back).domains).toEqual(["a.com"]);
+      expect(effectiveAllow(name, removeOverride(back, key, { domain: "a.com" })).domains).toEqual([]);
+    }
+  });
   it("parses stored overrides leniently", () => {
     expect(parseOverrides(null)).toEqual({});
     expect(parseOverrides([1, 2])).toEqual({});
