@@ -36,14 +36,17 @@ const SETTLE_MS = 100;
  * Call after the app was handed empty lists. Resolves when everything is gone and rejects when
  * something could not be removed. The window must be started again afterwards: several parts
  * keep their own copy in memory and would write it back at the next change.
+ *
+ * `allAccounts`: also what belongs to other accounts that were used here. Deleting the account
+ * means "remove everything from this computer"; logging out only takes what is yours.
  */
-export async function eraseDevice(opts: { includeKeys: boolean }): Promise<void> {
+export async function eraseDevice(opts: { includeKeys: boolean; allAccounts: boolean }): Promise<void> {
   // The app writes a little when its lists become empty (a save, crossed-off lines). Let that
   // happen first, so it is removed as well.
   await new Promise((r) => setTimeout(r, SETTLE_MS));
   await Promise.all([flushState(), flushHabits()]);
   const failed: unknown[] = [];
-  await eraseNotesAside().catch((e: unknown) => failed.push(e));
+  await eraseNotesAside(opts.allAccounts).catch((e: unknown) => failed.push(e));
   for (const key of ERASED_LOCAL_KEYS) {
     try {
       localStorage.removeItem(key);

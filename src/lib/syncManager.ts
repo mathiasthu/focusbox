@@ -232,7 +232,7 @@ export interface SyncManagerDeps {
    * notes could not be saved. */
   flushLocal?: () => Promise<boolean>;
   /** Remove everything else the app saved on this device (eraseDevice.ts). */
-  eraseDevice?: (opts: { includeKeys: boolean }) => Promise<void>;
+  eraseDevice?: (opts: { includeKeys: boolean; allAccounts: boolean }) => Promise<void>;
   /** Start the window again from what is saved: the only way to drop every copy in memory. */
   restart?: () => void;
   debounceMs?: number;
@@ -684,7 +684,7 @@ export class SyncManager {
       if (!this.adk || this.notUploaded) return false;
     }
     const tag = ownerTagFromAdk(this.adk);
-    const failed = await this.eraseWorkingData(false, (rec) => {
+    const failed = await this.eraseWorkingData({ includeKeys: false, allAccounts: false }, (rec) => {
       const { [tag]: _mine, ...stash } = rec.stash;
       return withKept({ ...rec, tag: null, stash }, tag, []);
     });
@@ -1016,7 +1016,7 @@ export class SyncManager {
   async deleteAccount(alsoEraseLocal = false, includeKeys = alsoEraseLocal): Promise<void> {
     await this.authedCall((t) => this.d.api.deleteAccount(t));
     const failed = alsoEraseLocal
-      ? await this.eraseWorkingData(includeKeys, () => ({ tag: null, stash: {} }))
+      ? await this.eraseWorkingData({ includeKeys, allAccounts: true }, () => ({ tag: null, stash: {} }))
       : null;
     await this.logout();
     await this.refreshStashes();
@@ -1204,7 +1204,7 @@ export class SyncManager {
    * sign-out has to go on either way.
    */
   private async eraseWorkingData(
-    includeKeys: boolean,
+    what: { includeKeys: boolean; allAccounts: boolean },
     owner: (rec: OwnerRecord) => OwnerRecord,
   ): Promise<AccountError | null> {
     const settings = (this.localOverride ?? this.d.getLocal()).settings;
@@ -1219,7 +1219,7 @@ export class SyncManager {
       });
     await attempt(async () => {
       this.d.onMerged({ tasks: [], notesDoc: null, habits: [], settings });
-      await this.d.eraseDevice({ includeKeys });
+      await this.d.eraseDevice(what);
     });
     // The owner last, and only when the data is really gone: whatever is left of it is still
     // this account's, and must not look like nobody's to the next person who signs in.

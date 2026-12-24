@@ -191,10 +191,10 @@ async function saveAside(list: AsideNotes[]): Promise<void> {
   else localStorage.setItem(LS_ASIDE_KEY, JSON.stringify(list));
 }
 
-/** For erasing this device's data: the entries notesAside() shows. Those of another account stay. */
-export async function eraseNotesAside(): Promise<void> {
-  const mine = await notesAside();
-  const others = (await allAside()).filter((n) => !mine.some((m) => m.at === n.at));
+/** For erasing this device's data: the entries notesAside() shows, or everyone's (`all`). */
+export async function eraseNotesAside(all: boolean): Promise<void> {
+  const mine = all ? [] : await notesAside();
+  const others = all ? [] : (await allAside()).filter((n) => !mine.some((m) => m.at === n.at));
   if (others.length) return saveAside(others);
   if (isTauri) await storeRemove(ASIDE_KEY);
   else localStorage.removeItem(LS_ASIDE_KEY);

@@ -77,9 +77,11 @@ describe("eraseDevice", () => {
     localStorage.setItem("focusbox-notes-aside", JSON.stringify(list));
     localStorage.setItem("focusbox-sync-owner", JSON.stringify(owner));
     const { eraseDevice } = await load(desktop);
-    await eraseDevice({ includeKeys: false });
-    const left = desktop ? rust.store.notesAside : JSON.parse(localStorage.getItem("focusbox-notes-aside")!);
-    expect(left).toEqual([entry(2, "ben")]);
+    const left = () => (desktop ? rust.store.notesAside : JSON.parse(localStorage.getItem("focusbox-notes-aside") ?? "null")) ?? null;
+    await eraseDevice({ includeKeys: false, allAccounts: false });
+    expect(left()).toEqual([entry(2, "ben")]);
+    await eraseDevice({ includeKeys: false, allAccounts: true }); // the account was deleted
+    expect(left()).toBeNull();
   });
 
   it("knows every storage key: a new one has to be sorted into erased or harmless", async () => {
@@ -95,7 +97,7 @@ describe("eraseDevice", () => {
     const owner = JSON.stringify({ tag: "anna", stash: {} });
     localStorage.setItem("focusbox-sync-owner", owner);
     saveState({ tasks: [], notesDoc: null }); // still waiting to be written when the erase starts
-    await eraseDevice({ includeKeys: false });
+    await eraseDevice({ includeKeys: false, allAccounts: false });
     await new Promise((r) => setTimeout(r, 600)); // longer than that wait
     for (const k of ERASED_LOCAL_KEYS) expect(localStorage.getItem(k), k).toBeNull();
     expect(localStorage.getItem("focusbox-theme")).toBe("dark");
@@ -107,7 +109,7 @@ describe("eraseDevice", () => {
     const { eraseDevice } = await load(true);
     rust.store = { tasks: [1], notesDoc: {}, habits: [1], habitsBackup: "x", focusGuardAllow: { a: 1 }, sync: "s" };
     localStorage.setItem("focusbox-dot-day", "private");
-    await eraseDevice({ includeKeys: true });
+    await eraseDevice({ includeKeys: true, allAccounts: false });
     expect(rust.store).toEqual({ sync: "s" });
     expect(localStorage.getItem("focusbox-dot-day")).toBeNull();
     expect(rust.calls.filter((c) => c.cmd === "erase_device_data")).toEqual([
@@ -132,7 +134,7 @@ describe("eraseDevice", () => {
     rust.store = { tasks: [1] };
     rust.fail = "app_store_write";
     localStorage.setItem("focusbox-dot-day", "private");
-    await expect(eraseDevice({ includeKeys: false })).rejects.toThrow(/could not erase/);
+    await expect(eraseDevice({ includeKeys: false, allAccounts: false })).rejects.toThrow(/could not erase/);
     expect(localStorage.getItem("focusbox-dot-day")).toBeNull();
     expect(rust.calls.some((c) => c.cmd === "erase_device_data")).toBe(true);
   });

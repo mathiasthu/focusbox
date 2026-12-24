@@ -288,7 +288,7 @@ interface Device {
     duringSave: (() => void) | null;
     failErase: boolean;
     ownerSaved: ((r: OwnerRecord) => void) | null;
-    erased: { includeKeys: boolean }[];
+    erased: { includeKeys: boolean; allAccounts: boolean }[];
     restarts: number;
   };
 }
@@ -1948,7 +1948,7 @@ describe("SyncManager: log out and erase (6b), delete and erase (39)", () => {
     expect(install.state.tasks).toEqual([]);
     expect(b.persist.value).toBeNull();
     expect(b.mgr.snapshot().status).toBe("signed-out");
-    expect(b.ctl.erased).toEqual([{ includeKeys: false }]);
+    expect(b.ctl.erased).toEqual([{ includeKeys: false, allAccounts: false }]);
     expect(b.ctl.restarts).toBe(1);
     expect(JSON.stringify(install.owner.value)).not.toContain('"bob"');
     expect(b.mgr.snapshot().stashedOwners.map((s) => s.notePreview)).toEqual(["alice"]);
@@ -2025,13 +2025,13 @@ describe("SyncManager: log out and erase (6b), delete and erase (39)", () => {
     const a = makeDevice(api, "A", { notesDoc: doc("one") });
     await a.mgr.signup("gone@e.com", "pw");
     await a.mgr.deleteAccount(true);
-    expect(a.ctl.erased).toEqual([{ includeKeys: true }]);
+    expect(a.ctl.erased).toEqual([{ includeKeys: true, allAccounts: true }]);
     expect(a.ctl.restarts).toBe(1);
 
     const b = makeDevice(api, "B", { notesDoc: doc("one") });
     await b.mgr.signup("gone2@e.com", "pw");
     await b.mgr.deleteAccount(true, false);
-    expect(b.ctl.erased).toEqual([{ includeKeys: false }]);
+    expect(b.ctl.erased).toEqual([{ includeKeys: false, allAccounts: true }]);
 
     const c = makeDevice(api, "C", { notesDoc: doc("one") });
     await c.mgr.signup("gone3@e.com", "pw");
