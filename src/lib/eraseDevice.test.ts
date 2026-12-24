@@ -65,10 +65,23 @@ const HARMLESS = [
   // not storage: window, channel, event and tray names
   "focusbox-reload", "focusbox-task-panel", "focusbox-tasks", "focusbox-timer",
 ];
-/** Cleared by the sync manager itself. */
-const OWN = ["focusbox-sync", "focusbox-sync-owner"];
+/** Cleared by the sync manager and by eraseNotesAside. */
+const OWN = ["focusbox-sync", "focusbox-sync-owner", "focusbox-notes-aside"];
 
 describe("eraseDevice", () => {
+  it.each([false, true])("notes set aside: takes this account's and leaves another one's (desktop: %s)", async (desktop) => {
+    const entry = (at: number, owner?: string) => ({ at, notes: { type: "doc" }, ...(owner && { owner }) });
+    const list = [entry(1, "anna"), entry(2, "ben"), entry(3)];
+    const owner = { tag: "anna", stash: {} };
+    rust.store = { notesAside: list, syncOwner: owner };
+    localStorage.setItem("focusbox-notes-aside", JSON.stringify(list));
+    localStorage.setItem("focusbox-sync-owner", JSON.stringify(owner));
+    const { eraseDevice } = await load(desktop);
+    await eraseDevice({ includeKeys: false });
+    const left = desktop ? rust.store.notesAside : JSON.parse(localStorage.getItem("focusbox-notes-aside")!);
+    expect(left).toEqual([entry(2, "ben")]);
+  });
+
   it("knows every storage key: a new one has to be sorted into erased or harmless", async () => {
     const { ERASED_LOCAL_KEYS } = await load(false);
     const known = new Set([...ERASED_LOCAL_KEYS, ...HARMLESS, ...OWN]);
@@ -79,13 +92,14 @@ describe("eraseDevice", () => {
     const { eraseDevice, ERASED_LOCAL_KEYS, saveState } = await load(false);
     for (const k of ERASED_LOCAL_KEYS) localStorage.setItem(k, "private");
     localStorage.setItem("focusbox-theme", "dark");
-    localStorage.setItem("focusbox-sync-owner", "others");
+    const owner = JSON.stringify({ tag: "anna", stash: {} });
+    localStorage.setItem("focusbox-sync-owner", owner);
     saveState({ tasks: [], notesDoc: null }); // still waiting to be written when the erase starts
     await eraseDevice({ includeKeys: false });
     await new Promise((r) => setTimeout(r, 600)); // longer than that wait
     for (const k of ERASED_LOCAL_KEYS) expect(localStorage.getItem(k), k).toBeNull();
     expect(localStorage.getItem("focusbox-theme")).toBe("dark");
-    expect(localStorage.getItem("focusbox-sync-owner")).toBe("others");
+    expect(localStorage.getItem("focusbox-sync-owner")).toBe(owner);
     expect(rust.calls).toEqual([]);
   });
 

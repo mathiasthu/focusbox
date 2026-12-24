@@ -6,12 +6,13 @@
 // Preferences (theme, sizes, switches) stay; they say nothing about what someone worked on. The
 // saved session and the owner record belong to SyncManager, which clears them itself.
 import { flushHabits } from "./habitsStore";
-import { flushState, isTauri, storeRemove } from "./store";
+import { eraseNotesAside, flushState, isTauri, storeRemove } from "./store";
 
-/** Everything in browser storage that can hold a task, a note line, a habit or a site name. */
+/** Everything in browser storage that can hold a task, a note line, a habit or a site name. Notes
+ * set aside on the recovery screen are not in it: another account's may be among them, so
+ * eraseNotesAside picks. */
 export const ERASED_LOCAL_KEYS = [
   "focusbox-state",
-  "focusbox-notes-aside", // set aside on the recovery screen
   "focusbox-habits",
   "focusbox-habits-backup",
   "focusbox-dot-day",
@@ -27,7 +28,7 @@ export const ERASED_LOCAL_KEYS = [
 ];
 
 /** The same for the desktop store (focusbox.json). */
-export const ERASED_STORE_KEYS = ["tasks", "notesDoc", "notesAside", "habits", "habitsBackup", "focusGuardAllow"];
+export const ERASED_STORE_KEYS = ["tasks", "notesDoc", "habits", "habitsBackup", "focusGuardAllow"];
 
 const SETTLE_MS = 100;
 
@@ -42,6 +43,7 @@ export async function eraseDevice(opts: { includeKeys: boolean }): Promise<void>
   await new Promise((r) => setTimeout(r, SETTLE_MS));
   await Promise.all([flushState(), flushHabits()]);
   const failed: unknown[] = [];
+  await eraseNotesAside().catch((e: unknown) => failed.push(e));
   for (const key of ERASED_LOCAL_KEYS) {
     try {
       localStorage.removeItem(key);
