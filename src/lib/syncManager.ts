@@ -1426,8 +1426,11 @@ export class SyncManager {
   /** This tab is about to save over a note from another tab that it never showed. */
   async keepOverwrittenNote(doc: Record<string, unknown>): Promise<void> {
     if (!(await this.stillSignedIn())) return;
-    // Uploaded: the next sync here meets it on the server and deals with it.
-    if (!(await this.uploadedByATab(doc))) await this.keepNotesCopy(doc, this.d.now());
+    // Also when the other tab uploaded it. The saved sync state is that tab's then, and after a
+    // restart the note saved here would look like an edit of it and replace it without a copy.
+    if (docFingerprint(doc) === this.state.notesSeen) return;
+    await this.keepNotesCopy(doc, this.d.now());
+    this.savedCopies.push({ doc, updated_at: this.d.now() }); // safe now: the next sync doesn't copy it again
   }
 
   /** Push a specific notes value to KEY_NOTES authoritatively (independent of getLocal()).
@@ -1681,7 +1684,9 @@ export class SyncManager {
     // still has an authoritative view instead of falling back to a possibly-unflushed read.
     if (this.localOverride !== null) this.localOverride = { ...merged };
     this.d.onMerged(merged);
-    if (saveAgain) await this.persistBestEffort();
+    // This time the state first: the note on this device still is the old one, and what was typed
+    // in it must not be stored next to a state that says it was based on the other note.
+    if (saveAgain) await this.persistBestEffort(false);
   }
 
   /** A resumed session's account owns the local data by construction (it has been the
@@ -1819,21 +1824,22 @@ export class SyncManager {
   /** Persist for cross-launch resume, tolerating failure. Used where the in-memory
    * session is already usable for this run (signup/login/token-refresh); a persistent
    * disk problem will still surface on the next sync cycle via persistIdentity(). */
-  private async persistBestEffort(): Promise<void> {
+  private async persistBestEffort(noteFirst = true): Promise<void> {
     try {
-      await this.persistIdentity();
+      await this.persistIdentity(noteFirst);
     } catch (e) {
       console.error("Focusbox: could not save session locally (will retry on next sync).", e);
     }
   }
 
-  private async persistIdentity(): Promise<void> {
+  private async persistIdentity(noteFirst = true): Promise<void> {
     if (!this.email || !this.adk) return;
     // The note first. If the app is closed in between, or the note can't be saved, a sync state
     // that is ahead of it makes the old note look newly typed at the next start, and it would
     // replace the newer text on every device.
     const session = this.session;
-    const noteSaved = await this.d.flushLocal();
+    const { state, notesUpdatedAt } = this; // typing during the save below is not in it yet
+    const noteSaved = !noteFirst || (await this.d.flushLocal());
     this.checkSession(session);
     if (!(await this.stillSignedIn())) throw new SessionEnded();
     await this.d.persist.save({
@@ -1842,9 +1848,9 @@ export class SyncManager {
       refreshToken: this.refreshToken,
       adk: adkToBase64(this.adk),
       deviceId: this.deviceId,
-      state: noteSaved ? this.state : unknownNotes(this.state),
+      state: noteSaved ? state : unknownNotes(state),
       settingsUpdatedAt: this.settingsUpdatedAt,
-      notesUpdatedAt: noteSaved ? this.notesUpdatedAt : 0,
+      notesUpdatedAt: noteSaved ? notesUpdatedAt : 0,
     });
     this.sessionSaved = true;
   }

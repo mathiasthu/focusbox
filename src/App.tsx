@@ -96,6 +96,7 @@ import type { StartFromOutside } from "./components/dot/DotView";
 import type { Added } from "./components/dot/DotCore";
 import type { SyncedTask } from "./lib/syncTypes";
 import { newTaskId, reconcileTasks, visibleTasks, type VisibleTask } from "./lib/taskMap";
+import { tasksFromOtherTab } from "./lib/merge";
 import { appendTaskLines } from "./lib/notesEdit";
 import { addLinesToNotes } from "./lib/notesAsk";
 import { useSync } from "./hooks/useSync";
@@ -389,7 +390,12 @@ export default function App() {
       if (stored.notesDamaged) return;
       // Something typed here that isn't saved yet is newer. It is saved in a moment, and the
       // other tab takes it then.
-      if (!savePending("tasks") && JSON.stringify(stored.tasks) !== JSON.stringify(tasksNow.current)) putTasks(stored.tasks);
+      if (!savePending("tasks")) {
+        const tasks = syncFailed.current ? tasksFromOtherTab(stored.tasks, tasksNow.current) : stored.tasks;
+        if (JSON.stringify(tasks) !== JSON.stringify(tasksNow.current)) putTasks(tasks);
+        // Its list replaced this tab's in the storage: both together go back there.
+        if (JSON.stringify(tasks) !== JSON.stringify(stored.tasks)) saveState({ tasks });
+      }
       if (savePending("notesDoc") || JSON.stringify(stored.notesDoc) === JSON.stringify(notesNow.current)) return;
       if (takeNotes.current?.(stored.notesDoc) === false) return;
       putNotes(stored.notesDoc);

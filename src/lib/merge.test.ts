@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeHabits, mergeTasks, mergeSettings, resolveNotes, sameDoc } from "./merge";
+import { mergeHabits, mergeTasks, tasksFromOtherTab, mergeSettings, resolveNotes, sameDoc } from "./merge";
 import type { SyncedTask, NotesValue, SettingsValue } from "./syncTypes";
 import { deleteHabit, renameHabit, toggleDay, type Habit } from "./habits";
 
@@ -299,5 +299,20 @@ describe("mergeHabits (metadata LWW on meta_at, per-day LWW union, tombstones)",
     );
     expect(out.map((x) => x.id)).toEqual(["c", "a", "b"]);
     expect(Object.keys(out[2].days)).toEqual([D1, D2]);
+  });
+});
+
+describe("tasksFromOtherTab", () => {
+  const t = (id: string, at: number, over = {}) => ({ id, text: id, done: false, order: at, updated_at: at, ...over });
+  it("keeps a task from each tab, newest state of both, and settles after one round", () => {
+    const one = [t("before", 1, { done: true, updated_at: 9 }), t("one", 3)];
+    const two = [t("before", 1), t("two", 2)];
+    const both = tasksFromOtherTab(two, one);
+    expect(both.map((x) => x.id)).toEqual(["before", "two", "one"]);
+    expect(both[0].done).toBe(true);
+    expect(tasksFromOtherTab(both, two)).toEqual(both); // so the tabs don't write back and forth
+  });
+  it("never brings erased data back", () => {
+    expect(tasksFromOtherTab([], [t("private", 1)])).toEqual([]);
   });
 });

@@ -2619,6 +2619,49 @@ describe("SyncManager: a full list of notes backups (19) and keepNotesCopy", () 
     expect((await notesOf(api, "tabs2@e.com")).copies).toEqual([doc("typed in the other tab")]);
   });
 
+  it("a note another tab typed AND uploaded is kept too when this tab never saw it, once", async () => {
+    // The saved sync state is the other tab's then. After closing both, the note saved over it
+    // looked like an edit of it, and the other tab's line was gone everywhere.
+    const api = new FakeBackend();
+    const session = { value: null as SyncPersist | null };
+    const one = makeDevice(api, "one", { notesDoc: doc("start") }, undefined, undefined, session);
+    await one.mgr.signup("tabs4@e.com", "pw");
+    const two = makeDevice(api, "two", { notesDoc: doc("start") }, undefined, undefined, session);
+    await two.mgr.init();
+    two.local.notesDoc = doc("start", "from tab two");
+    two.mgr.notifyNotesChanged(now());
+    await two.mgr.syncNow();
+    await one.mgr.keepOverwrittenNote(doc("start", "from tab two"));
+    expect((await notesOf(api, "tabs4@e.com")).copies).toEqual([doc("start", "from tab two")]);
+    one.local.notesDoc = doc("start", "from tab one");
+    one.mgr.notifyNotesChanged(now());
+    await one.mgr.syncNow();
+    expect((await notesOf(api, "tabs4@e.com")).copies).toEqual([doc("start", "from tab two")]);
+  });
+
+  it("typing while another device's note is being stored: the sync state is saved before the typed text", async () => {
+    // Closed in between, the typed text next to a state "based on the other note" would replace
+    // that note everywhere without a copy.
+    const api = new FakeBackend();
+    const install = makeInstall({ notesDoc: doc("start") });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("order@e.com", "pw");
+    const phone = makeDevice(api, "phone");
+    await phone.mgr.login("order@e.com", "pw");
+    phone.local.notesDoc = doc("start", "from the phone");
+    phone.mgr.notifyNotesChanged(now());
+    await phone.mgr.syncNow();
+    let onDisk = "";
+    a.ctl.duringSave = () => {
+      a.local.notesDoc = doc("start", "typed");
+      a.mgr.notifyNotesChanged(now());
+      a.ctl.duringSave = () => void (onDisk = JSON.stringify(install.disk));
+    };
+    await a.mgr.syncNow();
+    expect(onDisk).toContain("start");
+    expect(onDisk).not.toContain("typed");
+  });
+
   it("a tab left over from the previous account keeps nothing of the next one's", async () => {
     const api = new FakeBackend();
     const session = { value: null as SyncPersist | null };

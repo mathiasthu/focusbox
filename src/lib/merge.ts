@@ -84,6 +84,16 @@ export function mergeHabits(local: Habit[], remote: Habit[]): Habit[] {
 }
 
 /**
+ * Two browser tabs of an account whose sync isn't getting through: `stored` is what the other tab
+ * just saved, maybe without ever having seen a task added in this one, so the two lists are put
+ * together. An empty list is taken as it is: a list that ever held a task keeps its tombstone, so
+ * this means the other tab erased the data here, and nothing may bring it back.
+ */
+export function tasksFromOtherTab(stored: SyncedTask[], own: SyncedTask[]): SyncedTask[] {
+  return stored.length === 0 ? stored : mergeTasks(stored, own);
+}
+
+/**
  * Last-write-wins. A timestamp tie is broken on content, NOT on "keep local".
  *
  * "Keep local" is not commutative: two devices holding different settings at the same
