@@ -279,3 +279,17 @@ describe("appearance prefs in demo mode", () => {
     expect(getPlayerVisible()).toBe(true);
   });
 });
+
+describe("a page that is about to start again", () => {
+  it("writes nothing more, whatever is waiting and whatever comes", async () => {
+    vi.resetModules(); // it can't be undone, so a store of its own
+    const store = await import("./store");
+    localStorage.setItem("focusbox-state", "the next person's");
+    store.saveState({ notesDoc: note("old") });
+    store.stopSaving();
+    store.saveState({ tasks: [] });
+    await store.flushState();
+    expect(localStorage.getItem("focusbox-state")).toBe("the next person's");
+    localStorage.clear();
+  });
+});

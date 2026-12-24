@@ -46,6 +46,7 @@ const base: SyncController = {
   restoreConflict: none,
   discardConflict: none,
   keepNotesCopy: none,
+  ownsStoredData: async () => false,
   tookOtherTabsNote: none,
   keepOverwrittenNote: none,
   deleteAccount: none,

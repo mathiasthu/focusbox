@@ -262,9 +262,19 @@ export function watchSaving(fn: ((failing: boolean) => void) | null): void {
   onFailing = fn;
 }
 
+let stopped = false;
+
+/** The page is about to start again because the data here was erased or belongs to someone else
+ * now. Closing it saves what is still waiting, and that would put this page's old data back. */
+export function stopSaving(): void {
+  stopped = true;
+  pending = {};
+  if (saveTimer) clearTimeout(saveTimer);
+}
+
 /** Debounced, partial save. Call freely on every change. */
 export function saveState(partial: Partial<AppState>): void {
-  if (isDemo()) return; // ephemeral demo: never persist
+  if (isDemo() || stopped) return; // ephemeral demo: never persist
   pending = { ...pending, ...partial };
   Object.assign(newest, partial);
   if (saveTimer) clearTimeout(saveTimer);

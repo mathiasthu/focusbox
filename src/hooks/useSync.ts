@@ -4,8 +4,8 @@ import { createHttpApi, type FetchImpl } from "../lib/api";
 import { SYNC_API_URL } from "../lib/config";
 import { eraseDevice } from "../lib/eraseDevice";
 import { checkPassword } from "../lib/passwordPolicy";
-import { flushHabits } from "../lib/habitsStore";
-import { flushState, isTauri } from "../lib/store";
+import { flushHabits, stopSavingHabits } from "../lib/habitsStore";
+import { flushState, isTauri, stopSaving } from "../lib/store";
 import { clearSync, loadSync, newDeviceId, saveSync, SYNC_LS_KEY } from "../lib/syncStore";
 import { loadOwner, saveOwner } from "../lib/syncOwner";
 import {
@@ -60,6 +60,8 @@ export interface SyncController extends SyncSnapshot {
   discardConflict: (key: string) => Promise<void>;
   /** See SyncManager.keepNotesCopy. */
   keepNotesCopy: (doc: Record<string, unknown> | null, updatedAt: number) => Promise<void>;
+  /** See SyncManager.ownsStoredData. */
+  ownsStoredData: () => Promise<boolean>;
   /** See SyncManager.tookOtherTabsNote. */
   tookOtherTabsNote: (doc: Record<string, unknown> | null) => Promise<void>;
   /** See SyncManager.keepOverwrittenNote. */
@@ -132,11 +134,15 @@ export function useSync(args: {
           owner: { load: loadOwner, save: saveOwner },
           getLocal: () => getLocalRef.current(),
           onMerged: (m) => onMergedRef.current(m),
-          flushLocal: async () => (await Promise.all([flushState(), flushHabits()]))[0],
+          flushLocal: async () => !(await Promise.all([flushState(), flushHabits()])).includes(false),
           eraseDevice,
           // A plain reload, not reloadApp(): that one saves what is still waiting first, and
           // what this window holds may belong to an account that is gone from here by now.
-          restart: () => window.location.reload(),
+          restart: () => {
+            stopSaving();
+            stopSavingHabits();
+            window.location.reload();
+          },
           onChange: () => {
             if (alive) setSnap(mgr.snapshot());
           },
@@ -206,6 +212,7 @@ export function useSync(args: {
     restoreConflict: (key) => mgrRef.current?.restoreConflict(key) ?? Promise.resolve(),
     discardConflict: (key) => mgrRef.current?.discardConflict(key) ?? Promise.resolve(),
     keepNotesCopy: (doc, at) => mgrRef.current?.keepNotesCopy(doc, at) ?? Promise.resolve(),
+    ownsStoredData: () => mgrRef.current?.ownsStoredData() ?? Promise.resolve(false),
     tookOtherTabsNote: (doc) => mgrRef.current?.tookOtherTabsNote(doc) ?? Promise.resolve(),
     keepOverwrittenNote: (doc) => mgrRef.current?.keepOverwrittenNote(doc) ?? Promise.resolve(),
     deleteAccount: (alsoEraseLocal, includeKeys) =>

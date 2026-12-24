@@ -385,13 +385,21 @@ export default function App() {
   const syncIdle = sync.status === "signed-out" || sync.status === "paused" || sync.signInExpired || syncFailed.current;
   useEffect(() => {
     if (!loaded || !syncIdle || isTauri || demo) return;
+    let stopped = false;
+    // Only lists of one account are put together. The tab may have slept through someone else
+    // signing in, and then what is stored is theirs.
     const follow = () => {
+      if (!syncFailed.current) return take(false);
+      sync.ownsStoredData().then(take, () => take(false));
+    };
+    const take = (together: boolean) => {
+      if (stopped) return;
       const stored = readBrowserState() ?? { tasks: [], notesDoc: null };
       if (stored.notesDamaged) return;
       // Something typed here that isn't saved yet is newer. It is saved in a moment, and the
       // other tab takes it then.
       if (!savePending("tasks")) {
-        const tasks = syncFailed.current ? tasksFromOtherTab(stored.tasks, tasksNow.current) : stored.tasks;
+        const tasks = together ? tasksFromOtherTab(stored.tasks, tasksNow.current) : stored.tasks;
         if (JSON.stringify(tasks) !== JSON.stringify(tasksNow.current)) putTasks(tasks);
         // Its list replaced this tab's in the storage: both together go back there.
         if (JSON.stringify(tasks) !== JSON.stringify(stored.tasks)) saveState({ tasks });
@@ -404,7 +412,10 @@ export default function App() {
     };
     const stop = onOtherTabSaved(follow);
     follow(); // and what was saved before this tab began to listen
-    return stop;
+    return () => {
+      stopped = true;
+      stop();
+    };
   }, [loaded, syncIdle]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // "Your last changes aren't saved": until a save works again. And in a browser with two tabs

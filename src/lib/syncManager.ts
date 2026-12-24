@@ -1415,6 +1415,14 @@ export class SyncManager {
     return (await this.d.persist.load())?.state?.notesSeen === docFingerprint(doc);
   }
 
+  /** Browser tabs: is this tab's account still the one signed in, and the owner of what is stored?
+   * The working data changes hands before the new session is saved, so both have to match. */
+  async ownsStoredData(): Promise<boolean> {
+    if (!this.adk || !(await this.stillSignedIn()) || !this.adk) return false;
+    const tag = ownerTagFromAdk(this.adk);
+    return normalizeOwnerRecord(await this.d.owner.load())?.tag === tag;
+  }
+
   /** This tab now shows a note that another tab saved. It counts as typed here, because the other
    * tab may be closed before it can upload it. */
   async tookOtherTabsNote(doc: NotesValue["doc"]): Promise<void> {
@@ -1790,7 +1798,14 @@ export class SyncManager {
       local.tasks.length > 0 || local.notesDoc !== null || (local.habits ?? []).length > 0;
     this.dataSetAsideReason = rec.tag === UNKNOWN_OWNER_TAG ? "unknown" : "other-account";
     this.d.onMerged(mySnapshot);
-    await this.d.flushLocal();
+    if (!(await this.d.flushLocal())) {
+      // What is stored still is the other person's data, so it stays marked as nobody's. With an
+      // entry of its own in the stash (an empty one for a new account), the next start sees a
+      // switch that was cut short and finishes it, instead of taking that data for this account's.
+      const own = mine ?? { tasks: [], notesDoc: null, habits: [], savedAt: this.d.now() };
+      await this.d.owner.save({ ...rec, tag: UNKNOWN_OWNER_TAG, stash: { ...stash, [tag]: own } });
+      return mySnapshot;
+    }
     // It's the working data again now, not a stash entry (unless its note is damaged and is
     // still only there).
     if (mySnapshot.notesDoc === (mine?.notesDoc ?? null)) delete stash[tag];

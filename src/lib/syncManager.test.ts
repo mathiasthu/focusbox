@@ -1909,6 +1909,38 @@ describe("SyncManager: switching accounts, step by step on disk", () => {
   });
 });
 
+describe("SyncManager: an account switch on a device that can't save (full disk)", () => {
+  it.each([false, true])("the next start doesn't upload the first person's data as the second one's (used here before: %s)", async (before) => {
+    const api = new FakeBackend();
+    const install = makeInstall();
+    const session = { value: null as SyncPersist | null };
+    const anna = makeDevice(api, "anna", undefined, undefined, install);
+    const ben = makeDevice(api, "ben", undefined, undefined, install, session);
+    await ben.mgr.signup("ben@e.com", "pw");
+    if (!before) install.owner.value = null; // Ben's account is from another device
+    await ben.mgr.logout();
+    install.state.tasks = [];
+    install.state.notesDoc = null;
+    await anna.mgr.signup("anna@e.com", "pw");
+    install.state.tasks = [task("anna's secret")];
+    install.state.notesDoc = doc("anna's note");
+    install.disk = JSON.parse(JSON.stringify(install.state)) as LocalSnapshot;
+    await anna.mgr.logout();
+
+    ben.ctl.failFlush = true;
+    await ben.mgr.login("ben@e.com", "pw");
+    // Closed and opened again: the app starts from what was really stored, which is Anna's.
+    Object.assign(install.state, JSON.parse(JSON.stringify(install.disk)));
+    const later = makeDevice(api, "ben", undefined, undefined, install, session);
+    await later.mgr.init();
+    await later.mgr.syncNow();
+    const phone = makeDevice(api, "phone");
+    await phone.mgr.login("ben@e.com", "pw");
+    expect(JSON.stringify([phone.local.tasks, phone.local.notesDoc])).not.toContain("anna");
+    expect(JSON.stringify(install.owner.value!.stash)).toContain("anna's note"); // hers is set aside, not lost
+  });
+});
+
 describe("SyncManager: an account switch cut short while an older session is still saved", () => {
   it("does not take the next person's data for the first one's", async () => {
     const api = new FakeBackend();
@@ -2660,6 +2692,22 @@ describe("SyncManager: a full list of notes backups (19) and keepNotesCopy", () 
     await a.mgr.syncNow();
     expect(onDisk).toContain("start");
     expect(onDisk).not.toContain("typed");
+  });
+
+  it("a tab knows whether the stored data still is its own account's", async () => {
+    const api = new FakeBackend();
+    const session = { value: null as SyncPersist | null };
+    const install = makeInstall({ notesDoc: doc("start") });
+    const a = makeDevice(api, "A", undefined, undefined, install, session);
+    expect(await a.mgr.ownsStoredData()).toBe(false); // nobody signed in
+    await a.mgr.signup("mine@e.com", "pw");
+    expect(await a.mgr.ownsStoredData()).toBe(true);
+    const tag = install.owner.value!.tag;
+    install.owner.value = { ...install.owner.value!, tag: "someone-else" }; // their sign-in has begun
+    expect(await a.mgr.ownsStoredData()).toBe(false);
+    install.owner.value = { ...install.owner.value!, tag };
+    session.value = null; // logged out in another tab
+    expect(await a.mgr.ownsStoredData()).toBe(false);
   });
 
   it("a tab left over from the previous account keeps nothing of the next one's", async () => {

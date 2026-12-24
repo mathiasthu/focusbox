@@ -64,10 +64,19 @@ export async function loadHabits(): Promise<Habit[]> {
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let pending: Habit[] | null = null;
 
+let stopped = false;
+
+/** See stopSaving in store.ts. */
+export function stopSavingHabits(): void {
+  stopped = true;
+  pending = null;
+  if (saveTimer) clearTimeout(saveTimer);
+}
+
 /** Debounced save of the whole list. Call it from change handlers, not from an effect
  * on the state: an effect would also write the empty initial value before load. */
 export function saveHabits(habits: Habit[]): void {
-  if (isDemo()) return;
+  if (isDemo() || stopped) return;
   if (!loadOk) {
     if (!warnedNoSave) {
       warnedNoSave = true;
@@ -80,9 +89,11 @@ export function saveHabits(habits: Habit[]): void {
   saveTimer = setTimeout(() => void flush(), 500);
 }
 
-export function flushHabits(): Promise<void> {
+/** False when the save failed. */
+export async function flushHabits(): Promise<boolean> {
   if (saveTimer) clearTimeout(saveTimer);
-  return flush();
+  await flush();
+  return pending === null;
 }
 
 async function flush(): Promise<void> {
