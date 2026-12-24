@@ -1,10 +1,11 @@
 // What Claude is asked for the small moves of one task (useDotMoves.ts).
+import { cutText } from "./cutText";
 import { MAX_STEPS, MIN_STEPS } from "./notesThree";
 
 /** The id the answer is keyed by; the real task id is never needed. */
 export const MOVES_ID = "task";
 
-const cell = (s: string, max: number) => s.replace(/[\r\n|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+const cell = (s: string, max: number) => cutText(s.replace(/[\r\n|]+/g, " ").replace(/\s+/g, " ").trim(), max);
 
 export function movesSystemPrompt(): string {
   return [

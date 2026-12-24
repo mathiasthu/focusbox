@@ -190,7 +190,9 @@ function decodeEntities(s: string): string {
       if (!Number.isFinite(code) || code < 32 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return " ";
       return String.fromCodePoint(code);
     }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? whole;
+    const name = body.toLowerCase();
+    // Own names only: "&constructor;" would find a function every object has.
+    return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : whole;
   });
 }
 

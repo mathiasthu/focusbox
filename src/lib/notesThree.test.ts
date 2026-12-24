@@ -184,9 +184,9 @@ describe("parseSteps", () => {
 
 describe("prompts and steps text", () => {
   it("keeps a title with pipes and newlines on one row", () => {
-    const line = stepsUserPrompt([
-      { id: "a", content: "Do\nthis | that", project: "", priority: 1, due: null, deadline: null, labels: [], minutes: null, parentId: null },
-    ]).split("\n")[1];
+    const line = stepsUserPrompt({
+      id: "a", content: "Do\nthis | that", project: "", priority: 1, due: null, deadline: null, labels: [], minutes: null, parentId: null,
+    }).split("\n")[1];
     expect(line).toBe("a | Do this that | -");
   });
   it("cleans a step", () => {
@@ -194,6 +194,17 @@ describe("prompts and steps text", () => {
     expect(cleanStep("[ ] Open it")).toBe("Open it");
     expect(cleanStep(7)).toBe("");
     expect(cleanStep("x".repeat(500)).length).toBe(120);
+  });
+  it("never leaves half an emoji: the notes would stop saving", () => {
+    const half = (s: string) => /\\ud[89a-f]/i.test(JSON.stringify(s));
+    for (let n = 117; n < 122; n++) {
+      expect(half(cleanStep(`${"x".repeat(n)}😀 more`))).toBe(false);
+      expect(half(stepsUserPrompt({
+        id: "a", content: `${"x".repeat(n + 20)}😀 more`, project: "", priority: 1, due: null, deadline: null, labels: [], minutes: null, parentId: null,
+      }))).toBe(false);
+    }
+    expect(cleanStep(`${"x".repeat(118)}😀 more`)).toBe(`${"x".repeat(118)}😀`);
+    expect(cleanStep("Call \uD83D Sam")).toBe("Call \uFFFD Sam");
   });
 });
 

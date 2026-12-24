@@ -17,6 +17,11 @@ import { localRank, wordCount, type TodayTask } from "./todayRank";
 
 const TODAY = "2026-12-11";
 
+/** A lone half of an emoji: what the desktop bridge refuses to pass on. */
+const half = (v: unknown) => /\\ud[89a-f]/i.test(JSON.stringify(v));
+/** The same text with an emoji at every place around a limit. */
+const around = (max: number) => [-2, -1, 0, 1].map((n) => `${"x".repeat(max + n)}😀 and more`);
+
 function task(id: string, p: Partial<TodayTask> = {}): TodayTask {
   return {
     id,
@@ -180,6 +185,31 @@ describe("prompts", () => {
     expect(rankUserPrompt([TASKS[0]], TODAY, "Fri")).toContain("Today is Fri 2026-12-11.");
   });
 
+  it("a long title, label or event never ends in half an emoji", () => {
+    for (const t of around(140)) expect(half(taskLine(task("q", { content: t })))).toBe(false);
+    for (const t of around(40)) expect(half(taskLine(task("q", { project: t })))).toBe(false);
+    for (const t of around(60)) expect(half(taskLine(task("q", { labels: [t] })))).toBe(false);
+    for (const title of around(80)) {
+      expect(half(askUserPrompt("What now?", "14:05", [], [{ start: "12:00", end: "13:00", title, kind: "busy" }]))).toBe(false);
+    }
+    for (const q of around(500)) {
+      expect(half(askUserPrompt(q, "14:05", [], []))).toBe(false);
+      expect(half(askHistory([{ question: q, answer: null }]))).toBe(false);
+    }
+  });
+
+  it("the ranking prompt always fits: the last tasks go when it is too long", () => {
+    const size = (s: string) => new TextEncoder().encode(rankSystemPrompt() + s).length;
+    const many = Array.from({ length: 150 }, (_, i) => task(`id${i}`, { content: "ก".repeat(140), project: "ก".repeat(40) }));
+    const p = rankUserPrompt(many, TODAY, "Fri");
+    expect(size(p)).toBeLessThanOrEqual(60_000);
+    expect(p).toContain("id0 |");
+    expect(p).toContain("id100 |");
+    expect(p).not.toContain("id149 |");
+    const short = Array.from({ length: 150 }, (_, i) => task(`id${i}`));
+    expect(rankUserPrompt(short, TODAY, "Fri")).toContain("id149 |");
+  });
+
   it("quick prompts name the Up next task", () => {
     const up = localRank(TASKS, TODAY)[0];
     expect(quickQuestion("Break this down", up)).toContain("(id a)");
@@ -195,6 +225,181 @@ describe("asksForNotes", () => {
   it("only when the message itself says so", () => {
     for (const q of ["Put that and the two other tasks in my notes", "add it to my Notes", "note: call Sam", "write that down"]) expect(asksForNotes(q)).toBe(true);
     for (const q of ["What now?", "does that match with calander?", "Something else, not that", "what's notable today", ""]) expect(asksForNotes(q)).toBe(false);
+  });
+
+  it.each([
+    "note: call Sam",
+    "Note to self: bring the charger",
+    "write that down",
+    "Write it down please",
+    "ok write these down",
+    "write down the three steps",
+    "jot this down",
+    "Make a note of that",
+    "can you make a note to call Sam?",
+    "add this to my notes",
+    "Add that to the notes, please.",
+    "add to my notes",
+    "add to my notes: buy milk and call Sam",
+    "add to my notes that Sam wants the slides on Friday",
+    "Put this in my notes",
+    "put the plan for tomorrow in my notes",
+    "put a reminder to call Sam in my notes",
+    "Put these three in my notes as a checklist",
+    "Save this to my notes for later",
+    "write a short plan in my notes",
+    "yes, put it in my notes",
+    "Perfect! Add that to my notes.",
+    "go ahead and add it to my notes",
+    "I'd like you to add this to my notes",
+    "can you put these in my notes?",
+    "Could you please add this to my notes?",
+    "Will you write this in my notes?",
+    "Break this down and put it in my notes",
+    "Plan my evening, then add it to my notes",
+    "What's left today? Put it in my notes.",
+    "Which ones are overdue, and can you add them to my notes?",
+    "Can you plan my evening and put it in my notes?",
+    "add this to my notes and start with the bank",
+    "Put it in the notes, don't change the tasks",
+    "skriv ned dette",
+    "Legg dette i notatene mine",
+    "skriv det i notatene",
+    "kan du legge dette i notatene mine?",
+    "notat: ring Sam",
+    "noter at Sam ringte",
+    "add these to notes",
+    "Add that to my notes!",
+    "put it in notes",
+    "Could you add all of that to my notes?",
+    "can you write that down for me?",
+    "Save the plan to my notes",
+    "Note: ask Ann about the invoice?",
+    "Write this down: Sam prefers mornings",
+    "Add a line about the invoice to my notes",
+    "Add a reminder to call Sam to my notes",
+    "drop that into my notes",
+    "Type this in my notes please",
+    "I want you to put this in my notes",
+    "nice, add it to my notes",
+    "that works, add it to my notes",
+    "I like it, put that in my notes",
+    "Add \"reply to Ann\" to my notes",
+    "Give me three ideas and add them to my notes",
+    "please note that down",
+    "note this down: bring charger",
+    "legg til melk i notatene mine",
+    "kan du skrive ned dette?",
+    "skriv dette ned",
+    "kan du notere dette?",
+    "putt planen i notatene",
+    "Legg det til i notatene",
+    "Add it to my note",
+    "Move this into my notes",
+    "Put the first two in my notes and the rest tomorrow",
+    "add the three steps above to my notes",
+    "Make a note: call Sam",
+    "take a note of this",
+    "write in my notes that Sam called",
+    "ok cool, write it in my notes",
+  ])("writes: %s", (q) => expect(asksForNotes(q)).toBe(true));
+
+  it.each([
+    "Any notes from Ann I should read first?",
+    "what do my notes say about the launch?",
+    "What did I write in my notes yesterday?",
+    "what is in my notes",
+    "Did I add that to my notes?",
+    "Did you put this in my notes?",
+    "Should I put this in my notes?",
+    "Can I add this to my notes?",
+    "Can you write in my notes?",
+    "How do I add things to my notes?",
+    "Which of these should I finish and add to my notes?",
+    "What should I read and add to my notes?",
+    "Is there a notepad app?",
+    "What does the release note task mean?",
+    "Write the release notes",
+    "Add this to the release notes",
+    "I'm stuck on Put the meeting notes in the wiki",
+    "Put the notes from Ann in my calendar",
+    "Move my notes to Todoist",
+    "Copy the lines in my notes to Todoist",
+    "Add minutes to the tasks in my notes",
+    "Write steps for the tasks in my notes",
+    "Add a note to the invoice task",
+    "Don't add this to my notes",
+    "please don't write that down",
+    "Don't tidy up and add it to my notes",
+    "Read my notes",
+    "Summarise my notes",
+    "take notes in the call or listen?",
+    "Give me 30 minutes for my notes",
+    "I need to call the bank and add the answer to my notes",
+    "Ann said to read the doc and add comments to the notes",
+    "Add this to my notes?",
+    "write an email to slow down the project",
+    "noter fra Ann?",
+    "Hva står i notatene mine?",
+    "Har jeg noen notater fra Ann?",
+    "Skal jeg skrive dette i notatene?",
+    "ikke legg dette i notatene",
+    "are there notes about the bank?",
+    "Do my notes mention Ann?",
+    "where are my notes",
+    "open the notes",
+    "delete the line in my notes",
+    "remove that from my notes",
+    "clear my notes",
+    "find the invoice number in my notes",
+    "check my notes and tell me what's next",
+    "Use my notes to plan the day",
+    "Based on my notes, what should I do?",
+    "what can you write in my notes?",
+    "Can you see my notes?",
+    "Can you read my notes?",
+    "could you check if I put this in my notes?",
+    "Can you tell me what to write in my notes?",
+    "can you add something to my calendar?",
+    "Was that added to my notes?",
+    "Why did you add that to my notes?",
+    "Who put this in my notes?",
+    "I already put this in my notes",
+    "I put this in my notes yesterday",
+    "I added it to my notes",
+    "Put 30 minutes on my notes",
+    "Put time in my calendar to read my notes",
+    "Remind me to write that down",
+    "How long does it take to write that down?",
+    "Any notes?",
+    "notes",
+    "Notes from the meeting: done",
+    "notes: any from Ann?",
+    "Summarise the call notes and send them",
+    "Turn my notes into a plan",
+    "I should add this to my notes",
+    "maybe I should write that down",
+    "Is it worth writing that down?",
+    "note the time of my next event",
+    "Add notes to the event",
+    "Add the meeting notes to the wiki",
+    "Plan 20 min to tidy up and add tags to the notes",
+    "what does \"add this to my notes\" do?",
+    "Break down \"Put the plan in my notes\"",
+    "Lag en plan fra notatene mine",
+    "Hvilke notater har jeg?",
+    "Kan jeg legge dette i notatene?",
+    "finn telefonnummeret i notatene",
+    "note to self, buy milk",
+    "Put a list of what we discussed in my notes",
+    "Ann wants me to finish the deck, then add it to the notes",
+    "Finish the deck and add the summary to the notes for Ann",
+  ])("leaves it behind the button: %s", (q) => expect(asksForNotes(q)).toBe(false));
+
+  it("is quick on a long odd message", () => {
+    const t0 = Date.now();
+    for (const q of ["and add ".repeat(62), "please ".repeat(71), "add a to ".repeat(55), "write it ".repeat(55), ", put a in ".repeat(45)]) asksForNotes(q);
+    expect(Date.now() - t0).toBeLessThan(200);
   });
 });
 
@@ -269,6 +474,18 @@ describe("parseAnswer", () => {
     expect(parseAnswer(JSON.stringify({ kind: "notes", title: "", body: "", steps }), known)!.steps).toHaveLength(20);
     expect(parseAnswer(JSON.stringify({ kind: "plan", title: "", body: "", steps }), known)!.steps).toHaveLength(8);
     expect(parseAnswer('{"kind":"notes","title":"","body":"Nothing to add.","steps":[]}', known)!.kind).toBe("text");
+  });
+
+  it("never keeps half an emoji, cut here or sent that way", () => {
+    const read = (o: object) => parseAnswer(JSON.stringify({ kind: "notes", title: "", body: "", taskId: "", minutes: 0, steps: [], ...o }), known);
+    for (const text of around(200)) expect(half(read({ steps: [{ text, minutes: 0 }] })!.steps)).toBe(false);
+    for (const title of around(160)) expect(half(read({ kind: "do", title }))).toBe(false);
+    for (const body of around(2000)) {
+      expect(half(read({ kind: "text", body }))).toBe(false);
+      expect(half(parseAnswer(body, known))).toBe(false);
+    }
+    expect(read({ steps: [{ text: "Call \uD83D Sam", minutes: 0 }] })!.steps[0].text).toBe("Call \uFFFD Sam");
+    expect(read({ steps: [{ text: "Call 😀 Sam", minutes: 0 }] })!.steps[0].text).toBe("Call 😀 Sam");
   });
 
   it("steps without steps become text; empty is null", () => {

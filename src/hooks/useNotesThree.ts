@@ -13,7 +13,7 @@
 // steps and no subtasks. The notes are only ever added to, in one transaction.
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import type { Editor } from "@tiptap/react";
-import { getBridge, newRequestId, type TodayStatus } from "../lib/todayBridge";
+import { getBridge, newRequestId, type TodayBridge, type TodayStatus } from "../lib/todayBridge";
 import { MODEL_IDS, type NotesMode } from "../lib/todaySettings";
 import type { RankedTask, TodayTask } from "../lib/todayRank";
 import type { NotesDoc } from "../lib/store";
@@ -93,6 +93,34 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+/**
+ * Claude's small steps by task id. Each task has its own request, side by side: the steps of a task
+ * become subtasks in its project, so nothing of the other two may come near them. A request that
+ * fails, is refused or takes too long leaves only its own task without steps.
+ */
+export async function stepsByTask(
+  b: Pick<TodayBridge, "claude">,
+  tasks: TodayTask[],
+  timeoutMs = STEPS_TIMEOUT_MS,
+): Promise<Map<string, string[]>> {
+  const found = await Promise.all(
+    tasks.map(async (t) => {
+      try {
+        const reply = await withTimeout(
+          b.claude(MODEL_IDS.haiku, stepsSystemPrompt(), stepsUserPrompt(t), STEPS_SCHEMA, 8000),
+          timeoutMs,
+        );
+        if (reply.stopReason === "refusal" || reply.stopReason === "max_tokens") return [];
+        return [...parseSteps(reply.text, new Set([t.id]))];
+      } catch (e) {
+        console.warn("Focusbox: Today's 3 steps unavailable", e);
+        return [];
+      }
+    }),
+  );
+  return new Map(found.flat());
+}
+
 export function useNotesThree({ enabled, mode, editorRef, status, tasks, three }: Args) {
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
@@ -123,25 +151,7 @@ export function useNotesThree({ enabled, mode, editorRef, status, tasks, three }
     // A task that already has subtasks in Todoist keeps them; we add no second set.
     const want = items.filter((t) => all.has(t.id) && !known.some((k) => k.parentId === t.id));
     if (!want.length) return;
-    let byId: Map<string, string[]>;
-    try {
-      const b = await getBridge();
-      const reply = await withTimeout(
-        b.claude(
-          MODEL_IDS.haiku,
-          stepsSystemPrompt(),
-          stepsUserPrompt(want.map((t) => all.get(t.id) as TodayTask)),
-          STEPS_SCHEMA,
-          8000,
-        ),
-        STEPS_TIMEOUT_MS,
-      );
-      if (reply.stopReason === "refusal" || reply.stopReason === "max_tokens") return;
-      byId = parseSteps(reply.text, new Set(want.map((t) => t.id)));
-    } catch (e) {
-      console.warn("Focusbox: Today's 3 steps unavailable", e);
-      return;
-    }
+    const byId = await stepsByTask(await getBridge(), want.map((t) => all.get(t.id) as TodayTask));
     // The steps go in the notes first, as plain checkboxes; the Todoist subtasks are created
     // after the insert is final (see `attachSubtasks`), so none is left without a checklist.
     for (const t of want) {

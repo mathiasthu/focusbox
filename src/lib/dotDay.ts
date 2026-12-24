@@ -1,6 +1,7 @@
 // What the new look remembers on this device: how far each task got, what was finished today and
 // the order the user chose. Not synced on purpose (the sync server takes no new keys, and it is
 // this computer's day). Pure logic; useDotDay.ts reads and writes it.
+import { cutText } from "./cutText";
 import { dayKey } from "./habits";
 import { norm } from "./notesThree";
 
@@ -157,7 +158,7 @@ export function nextMove(p: Place, title = ""): Place {
 
 /** Change the move on screen. Nothing typed keeps the old one. */
 export function rewrite(p: Place, text: string): Place {
-  const s = text.replace(/\s+/g, " ").trim().slice(0, STEP_MAX);
+  const s = cutText(text.replace(/\s+/g, " ").trim(), STEP_MAX);
   if (!s) return p;
   if (!p.steps.length) return { ...p, steps: [s] };
   return { ...p, steps: p.steps.map((x, i) => (i === p.step ? s : x)) };
@@ -165,7 +166,7 @@ export function rewrite(p: Place, text: string): Place {
 
 /** Another small move after the last one. */
 export function addMove(p: Place, text: string): Place {
-  const s = text.replace(/\s+/g, " ").trim().slice(0, STEP_MAX);
+  const s = cutText(text.replace(/\s+/g, " ").trim(), STEP_MAX);
   if (!s) return p;
   const steps = [...p.steps, s];
   return { ...p, steps, step: steps.length - 1, open: false, mine: [...(p.mine ?? []), s] };

@@ -38,6 +38,10 @@ describe("moving on", () => {
   it("the pencil", () => {
     expect(rewrite(place(["a", "b"], { step: 1 }), "  new\nwords ").steps).toEqual(["a", "new words"]);
     expect(rewrite(place([]), "first").steps).toEqual(["first"]);
+    for (let n = 117; n < 122; n++) {
+      const text = `${"x".repeat(n)}😀 more`;
+      expect(JSON.stringify([rewrite(place(["a"]), text), addMove(place(["a"]), text)])).not.toMatch(/\\ud[89a-f]/i);
+    }
     expect(rewrite(place(["a"]), "   ").steps).toEqual(["a"]);
   });
   it("Claude's moves never replace what is on screen", () => {
