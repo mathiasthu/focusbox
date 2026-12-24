@@ -1418,12 +1418,14 @@ export class SyncManager {
   /** This tab now shows a note that another tab saved. It counts as typed here, because the other
    * tab may be closed before it can upload it. */
   async tookOtherTabsNote(doc: NotesValue["doc"]): Promise<void> {
+    if (!(await this.stillSignedIn())) return; // someone else's by now, and this tab starts again
     // With today's date a note that is on the server already would win over newer ones.
     if (!(await this.uploadedByATab(doc))) this.notifyNotesChanged(this.d.now());
   }
 
   /** This tab is about to save over a note from another tab that it never showed. */
   async keepOverwrittenNote(doc: Record<string, unknown>): Promise<void> {
+    if (!(await this.stillSignedIn())) return;
     // Uploaded: the next sync here meets it on the server and deals with it.
     if (!(await this.uploadedByATab(doc))) await this.keepNotesCopy(doc, this.d.now());
   }

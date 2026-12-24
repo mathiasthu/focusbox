@@ -2619,6 +2619,20 @@ describe("SyncManager: a full list of notes backups (19) and keepNotesCopy", () 
     expect((await notesOf(api, "tabs2@e.com")).copies).toEqual([doc("typed in the other tab")]);
   });
 
+  it("a tab left over from the previous account keeps nothing of the next one's", async () => {
+    const api = new FakeBackend();
+    const session = { value: null as SyncPersist | null };
+    const old = makeDevice(api, "old", { notesDoc: doc("start") }, undefined, undefined, session);
+    await old.mgr.signup("first@e.com", "pw");
+    session.value = null; // logged out in another tab, where the next person signs in
+    const next = makeDevice(api, "next", { notesDoc: doc("start") }, undefined, undefined, session);
+    await next.mgr.signup("second@e.com", "pw");
+    await old.mgr.keepOverwrittenNote(doc("private to the second"));
+    await old.mgr.tookOtherTabsNote(doc("private to the second"));
+    expect(api.conflictKeys("first@e.com")).toHaveLength(0);
+    expect(old.mgr.snapshot()).toMatchObject({ status: "signed-out", keptNotes: 0 });
+  });
+
   it("a note taken over from another tab counts as typed here, unless that tab uploaded it", async () => {
     const api = new FakeBackend();
     const session = { value: null as SyncPersist | null };

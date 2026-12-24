@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SyncedTask } from "./syncTypes";
 import { migrateTasks } from "./taskMap";
 import { isDemo, demoTasks, demoNotesDoc } from "./demo";
+import { loadOwner, UNKNOWN_OWNER_TAG } from "./syncOwner"; // which reads through this file, only when called
 import { isNotesDoc } from "./notesDoc";
 import { mendText } from "./cutText";
 
@@ -163,12 +164,26 @@ export function onOtherTabSaved(fn: () => void): () => void {
 export interface AsideNotes {
   at: number;
   notes: unknown;
+  /** Whose notes they were (see syncOwner.ts); missing when that isn't known. */
+  owner?: string;
 }
 
-/** What was set aside on the recovery screen, oldest first. */
-export async function notesAside(): Promise<AsideNotes[]> {
+/** The account the notes on this device belong to right now, or undefined for nobody's. */
+async function currentOwner(): Promise<string | undefined> {
+  const tag = (await loadOwner())?.tag;
+  return tag && tag !== UNKNOWN_OWNER_TAG ? tag : undefined;
+}
+
+async function allAside(): Promise<AsideNotes[]> {
   const list = isTauri ? await storeGet(ASIDE_KEY) : JSON.parse(localStorage.getItem(LS_ASIDE_KEY) ?? "[]");
   return Array.isArray(list) ? list : [];
+}
+
+/** What was set aside on the recovery screen, oldest first. Notes of an account that isn't the one
+ * in use stay stored but out of sight: on a shared computer they are someone else's. */
+export async function notesAside(): Promise<AsideNotes[]> {
+  const [list, owner] = await Promise.all([allAside(), currentOwner()]);
+  return list.filter((n) => !n.owner || n.owner === owner);
 }
 
 async function saveAside(list: AsideNotes[]): Promise<void> {
@@ -177,9 +192,9 @@ async function saveAside(list: AsideNotes[]): Promise<void> {
 }
 
 /** `at` is also how an entry is found again, so no two are the same. */
-const withAside = (list: AsideNotes[], notes: unknown): AsideNotes[] => [
+const withAside = (list: AsideNotes[], notes: unknown, owner: string | undefined): AsideNotes[] => [
   ...list,
-  { at: Math.max(Date.now(), ...list.map((n) => n.at + 1)), notes },
+  { at: Math.max(Date.now(), ...list.map((n) => n.at + 1)), notes, ...(owner && { owner }) },
 ];
 
 const hasText = (notes: NotesDoc) => JSON.stringify(notes).includes('"text":');
@@ -192,10 +207,10 @@ export async function restoreNotesAside(
   current: NotesDoc,
   show: (notes: Record<string, unknown>) => void,
 ): Promise<void> {
-  const list = await notesAside();
-  const notes = list.find((n) => n.at === at)?.notes;
+  const notes = (await notesAside()).find((n) => n.at === at)?.notes;
   if (!isNotesDoc(notes)) throw new Error("these notes can't be opened");
-  const kept = hasText(current) ? withAside(list, current) : list;
+  const list = await allAside();
+  const kept = hasText(current) ? withAside(list, current, await currentOwner()) : list;
   if (kept !== list) await saveAside(kept);
   show(notes);
   if (await flushState()) await saveAside(kept.filter((n) => n.at !== at));
@@ -205,10 +220,11 @@ export async function restoreNotesAside(
  * start with an empty page. Nothing is deleted. Rejects when that can't be written. */
 export async function setNotesAside(): Promise<void> {
   await flushState(); // the newest version is the one to keep
-  const list = await notesAside();
+  const list = await allAside();
+  const owner = await currentOwner();
   if (isTauri) {
     const notes = await storeGet("notesDoc");
-    if (notes != null) await storeSet({ [ASIDE_KEY]: withAside(list, notes), notesDoc: null });
+    if (notes != null) await storeSet({ [ASIDE_KEY]: withAside(list, notes, owner), notesDoc: null });
     return;
   }
   const raw = localStorage.getItem(LS_KEY) ?? "{}";
@@ -216,7 +232,7 @@ export async function setNotesAside(): Promise<void> {
   const notes = current ? current.notesDoc : raw; // unreadable as a whole: all of it is kept
   if (notes == null) return;
   // Two writes: the copy first, so a full storage can never cost the notes.
-  await saveAside(withAside(list, notes));
+  await saveAside(withAside(list, notes, owner));
   localStorage.setItem(LS_KEY, JSON.stringify({ ...current, notesDoc: null }));
 }
 

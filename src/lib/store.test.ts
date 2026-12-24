@@ -116,6 +116,26 @@ describe("notes that can't be opened (web)", () => {
 });
 
 describe("notes set aside on the recovery screen (web)", () => {
+  it("show only for the account they belong to, and are never thrown away for another", async () => {
+    const use = (tag: string | null) => localStorage.setItem("focusbox-sync-owner", JSON.stringify({ tag, stash: {} }));
+    use("anna");
+    saveState({ notesDoc: note("anna's") });
+    await setNotesAside();
+    use("ben");
+    expect(await notesAside()).toEqual([]);
+    saveState({ notesDoc: note("ben's") });
+    await setNotesAside();
+    const [bens] = await notesAside();
+    await restoreNotesAside(bens.at, null, () => {});
+    use("anna");
+    expect((await notesAside()).map((n) => n.notes)).toEqual([note("anna's")]);
+    use(null);
+    saveState({ notesDoc: note("nobody's yet") });
+    await setNotesAside();
+    use("anna"); // signed up after that: her own text from before
+    expect(await notesAside()).toHaveLength(2);
+    localStorage.removeItem("focusbox-sync-owner");
+  });
   const show = (doc: Record<string, unknown>) => saveState({ notesDoc: doc });
 
   it("come back, and what is on the page takes their place", async () => {
