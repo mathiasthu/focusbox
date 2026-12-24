@@ -1820,13 +1820,17 @@ export class SyncManager {
 
   /** The save that failed during an account switch has worked since: what is stored is this
    * account's data now, and the record may say so. */
-  private async finishClaim(): Promise<void> {
+  private async finishClaim(session: number): Promise<void> {
     const tag = this.unfinishedClaim;
     if (!tag || !this.adk || ownerTagFromAdk(this.adk) !== tag) return;
     await this.inTurn(async () => {
       const rec = normalizeOwnerRecord(await this.d.owner.load());
-      if (rec?.tag === UNKNOWN_OWNER_TAG) {
-        const { [tag]: _placeholder, ...stash } = rec.stash;
+      this.checkSession(session);
+      const own = rec?.stash[tag];
+      if (rec?.tag === UNKNOWN_OWNER_TAG && own) {
+        const { [tag]: _working, ...others } = rec.stash;
+        // As above: a damaged note is still only in the stash, so that entry stays.
+        const stash = usableDoc(own.notesDoc) === own.notesDoc ? others : rec.stash;
         await this.d.owner.save({ ...rec, tag, stash });
         this.stashedOwners = describeStash(stash);
       }
@@ -1875,9 +1879,9 @@ export class SyncManager {
     const session = this.session;
     const { state, notesUpdatedAt } = this; // typing during the save below is not in it yet
     const noteSaved = !noteFirst || (await this.d.flushLocal());
-    if (noteFirst && noteSaved) await this.finishClaim();
     this.checkSession(session);
     if (!(await this.stillSignedIn())) throw new SessionEnded();
+    if (noteFirst && noteSaved) await this.finishClaim(session);
     await this.d.persist.save({
       email: this.email,
       accessToken: this.accessToken,
