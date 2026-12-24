@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { SyncController } from "../hooks/useSync";
-import { checkPassword } from "../lib/passwordPolicy";
+import { checkPassword, MIN_PASSWORD_LENGTH } from "../lib/passwordPolicy";
+import NewPassword, { useNewPassword } from "./NewPassword";
 
 export default function RecoverForm({
   sync,
@@ -11,16 +12,18 @@ export default function RecoverForm({
 }) {
   const [email, setEmail] = useState(sync.email ?? "");
   const [recoveryKey, setRecoveryKey] = useState("");
-  const [password, setPassword] = useState("");
+  const password = useNewPassword();
   const [busy, setBusy] = useState(false);
-  const pw = checkPassword(password, email);
+  const ready = !!email.trim() && !!recoveryKey.trim() && checkPassword(password.value, email).acceptable;
 
+  // Also for Enter, which doesn't care that the button is disabled.
   async function submit() {
-    if (busy) return;
+    if (busy || !ready) return;
     setBusy(true);
     try {
-      await sync.recover(email.trim(), recoveryKey.trim(), password);
-      setPassword("");
+      await sync.recover(email.trim(), recoveryKey.trim(), password.value);
+      password.clear();
+      onBack(); // or this form is what shows after the next log-out
       setRecoveryKey("");
     } catch {
       /* surfaced via sync.lastError */
@@ -34,8 +37,8 @@ export default function RecoverForm({
       <span className="setting__label">Reset password with recovery key</span>
       <span className="setting__hint">
         Enter the recovery key you saved at signup and a new password. Without the key we can't
-        reset it for you. The key you enter here is used up — a replacement is shown once when
-        the reset finishes.
+        reset it for you. The key you enter here is used up, and a replacement is shown once when
+        the reset finishes. Your other devices have to log in again.
       </span>
       <input
         className="account__input"
@@ -55,21 +58,15 @@ export default function RecoverForm({
         onChange={(e) => setRecoveryKey(e.target.value)}
         disabled={busy}
       />
-      <input
-        className="account__input"
-        type="password"
-        autoComplete="new-password"
+      <NewPassword
+        password={password}
+        email={email}
         placeholder="New password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
+        hint={`At least ${MIN_PASSWORD_LENGTH} characters.`}
+        autoComplete="new-password"
         disabled={busy}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") void submit();
-        }}
+        onEnter={() => void submit()}
       />
-      {password.length > 0 && pw.message && (
-        <span className={pw.acceptable ? "setting__hint" : "account__error"}>{pw.message}</span>
-      )}
       {sync.lastError && <span className="account__error">{sync.lastError}</span>}
       <div className="account__row">
         <button className="account__btn" onClick={onBack} disabled={busy}>
@@ -78,7 +75,7 @@ export default function RecoverForm({
         <button
           className="account__btn account__btn--primary"
           onClick={() => void submit()}
-          disabled={busy || !email.trim() || !recoveryKey.trim() || !pw.acceptable}
+          disabled={busy || !ready}
         >
           {busy ? "…" : "Reset password"}
         </button>

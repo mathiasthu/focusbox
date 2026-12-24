@@ -947,6 +947,11 @@ body.col-resizing * {
   border-radius: var(--radius-lg);
   padding: 10px 12px;
 }
+/* A button with its explanation beside it. */
+.account__row--text {
+  align-items: center;
+  gap: 6px 10px;
+}
 .account__billing {
   display: flex;
   flex-direction: column;
@@ -974,6 +979,11 @@ body.col-resizing * {
 }
 .account__link:hover {
   color: var(--accent);
+}
+/* Inside a line of text: the size of that line. */
+.account__link--inline {
+  padding: 0;
+  font-size: inherit;
 }
 .account__conflicts {
   display: flex;
@@ -1016,12 +1026,17 @@ body.col-resizing * {
 .account__btn--danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
+.account__choice,
 .account__danger {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
+}
+.account__choice {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
 }
 .account__checkbox {
   display: flex;
@@ -2032,6 +2047,9 @@ body.col-resizing * {
   overscroll-behavior: contain;
   padding: 20px 20px 32px;
 }
+.mobile-notes__body .start-prompt {
+  margin: 0 0 16px;
+}
 .mobile-notes__count {
   margin: 0 0 12px;
   color: var(--ink-soft);
@@ -2700,6 +2718,14 @@ body.col-resizing * {
 .guard-stats__block {
   margin-top: 8px;
   font-size: var(--text-sm);
+}
+.guard-stats__clear {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 .guard-stats__block ul {
   margin: 4px 0 0;

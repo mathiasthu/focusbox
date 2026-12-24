@@ -25,25 +25,13 @@ import type { GuardPrefs } from "../lib/focusGuard";
 import type { GuardExtras } from "./FocusGuardSettings";
 import type { SyncController } from "../hooks/useSync";
 
-function isStripeUrl(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" && (u.hostname === "stripe.com" || u.hostname.endsWith(".stripe.com"));
-  } catch {
-    return false;
-  }
-}
-
-async function openExternal(url: string) {
-  if (!isStripeUrl(url)) {
-    console.error("Focusbox: refusing to open a non-Stripe URL.", url);
-    return;
-  }
+// Opens the "Support" page. The address is a fixed constant, so there is nothing to check.
+async function openSupport() {
   if ("__TAURI_INTERNALS__" in window) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
-    await openUrl(url);
+    await openUrl(SUPPORT_URL);
   } else {
-    window.location.assign(url);
+    window.location.assign(SUPPORT_URL);
   }
 }
 
@@ -448,7 +436,7 @@ function SettingsDialog({
             {!demo && (
               <div className="setting setting--col">
                 <span className="setting__label">Enjoying Focusbox?</span>
-                <button className="support" onClick={() => openExternal(SUPPORT_URL)}>
+                <button className="support" onClick={() => void openSupport()}>
                   <span className="support__heart">♥</span> Support Focusbox
                 </button>
                 <span className="setting__hint">

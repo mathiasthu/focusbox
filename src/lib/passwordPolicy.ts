@@ -87,6 +87,43 @@ function containsCommon(pw: string): boolean {
   return COMMON.some((c) => lower.includes(c));
 }
 
+/** Digits and signs people use in place of a letter. */
+const SWAPS = new Map(Object.entries({ "0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", $: "s", "!": "i" }));
+
+/** Undo the swaps, but only inside a word: "L1verp00l" is one word, and the year behind it
+ * is still a year. */
+function undoSwaps(pw: string): string {
+  const chars = [...pw];
+  const letter = (c: string | undefined) => c !== undefined && /\p{L}/u.test(c);
+  return chars
+    .map((c, i) => {
+      if (!SWAPS.has(c)) return c;
+      let l = i - 1;
+      let r = i + 1;
+      while (SWAPS.has(chars[l])) l--;
+      while (SWAPS.has(chars[r])) r++;
+      return letter(chars[l]) && letter(chars[r]) ? SWAPS.get(c)! : c;
+    })
+    .join("");
+}
+
+/** Above this many letters in a row it is no longer one word but a sentence without spaces. */
+const LONGEST_WORD = 20;
+const FEW_EXTRAS = 10;
+
+/** One word with some digits or signs around it ("Liverpool2024"), or only a number. Lists
+ * with every such combination exist, so length and mixed characters don't help here. */
+function isOneWord(pw: string): boolean {
+  if (/^[\d\s.\-/+()]+$/.test(pw)) return true;
+  const plain = undoSwaps(pw);
+  const runs = plain.match(/\p{L}+/gu) ?? [];
+  if (runs.length !== 1 || runs[0].length > LONGEST_WORD) return false;
+  // A capital in the middle means more than one word, or a random string.
+  if (!/^(\p{Lu}?\p{Ll}+|\p{Lu}+)$/u.test(runs[0])) return false;
+  const extras = plain.replace(runs[0], "").replace(/(.)\1+/g, "$1"); // "!!!!" is as easy as "!"
+  return extras.length <= FEW_EXTRAS;
+}
+
 /** The local part of the email, if it is long enough to be a meaningful match. */
 function emailStem(email: string | undefined): string | null {
   const local = (email ?? "").trim().toLowerCase().split("@")[0] ?? "";
@@ -126,15 +163,26 @@ export function checkPassword(password: string, email?: string): PasswordVerdict
       message: "That's a short pattern repeated. Try a phrase of a few unrelated words.",
     };
   }
+  if (isOneWord(password)) {
+    return {
+      acceptable: false,
+      strength: "weak",
+      message: "One word with a few extras is guessed quickly. Try a phrase of a few unrelated words.",
+    };
+  }
 
   // Acceptable from here on; the rest is encouragement, not a gate.
   const classes = classesUsed(password);
+  // Two words and a year mix every kind of character and are still a short guess.
+  const words = (password.match(/\p{Lu}?\p{Ll}+|\p{Lu}+/gu) ?? []).length;
   const strength: PasswordStrength =
-    password.length >= 20 || (password.length >= 16 && classes >= 3)
-      ? "strong"
-      : password.length >= 16 || classes >= 3
-        ? "good"
-        : "fair";
+    words < 3
+      ? "fair"
+      : password.length >= 20 || (password.length >= 16 && classes >= 3)
+        ? "strong"
+        : password.length >= 16 || classes >= 3
+          ? "good"
+          : "fair";
   return {
     acceptable: true,
     strength,
@@ -143,4 +191,23 @@ export function checkPassword(password: string, email?: string): PasswordVerdict
         ? "Fine, but a longer passphrase of several words would be much stronger."
         : null,
   };
+}
+
+/** 32 characters, so one random byte maps to them evenly. No l or o, which read as 1 and 0. */
+const SUGGEST_CHARS = "abcdefghijkmnpqrstuvwxyz23456789";
+const SUGGEST_GROUPS = 4;
+const SUGGEST_GROUP_LENGTH = 5;
+
+/** A random password (100 bits) that can be typed over from a screen: "k7wma-3xqrt-...". */
+export function suggestPassword(): string {
+  for (;;) {
+    const bytes = crypto.getRandomValues(new Uint8Array(SUGGEST_GROUPS * SUGGEST_GROUP_LENGTH));
+    const chars = Array.from(bytes, (b) => SUGGEST_CHARS[b & 31]);
+    const groups = Array.from({ length: SUGGEST_GROUPS }, (_, i) =>
+      chars.slice(i * SUGGEST_GROUP_LENGTH, (i + 1) * SUGGEST_GROUP_LENGTH).join(""),
+    );
+    const pw = groups.join("-");
+    // Chance can spell a common password or a row of digits; those would be refused above.
+    if (checkPassword(pw).strength === "strong") return pw;
+  }
 }

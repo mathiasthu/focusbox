@@ -44,6 +44,9 @@ export interface RecoverCompleteBody {
 /** Authenticated recovery-key rotation: re-wraps the SAME ADK under fresh recovery bytes.
  * No blob is re-encrypted and other devices are unaffected. */
 export interface RecoveryRotateBody {
+  /** The login proof made from the current password. The key is a way into the account by
+   * itself, so holding a login token is not enough to replace it. Older servers ignore it. */
+  auth_hash: string;
   recovery_wrapped_adk: string;
   recovery_auth_hash: string;
 }
@@ -79,10 +82,13 @@ export interface PushResult {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** The server's own reason (`detail.error`), when it gave one. */
+  code: string | null;
+  constructor(status: number, message: string, code: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -96,7 +102,7 @@ export class UnauthorizedError extends ApiError {
 export class ConflictError extends ApiError {
   currentVersion: number;
   constructor(currentVersion: number) {
-    super(409, "version_conflict");
+    super(409, "version_conflict", "version_conflict");
     this.name = "ConflictError";
     this.currentVersion = currentVersion;
   }
@@ -116,6 +122,8 @@ export interface AccountInfo {
   sync_enabled: boolean;
   subscription_status: string;
   current_period_end: string | null;
+  /** May this account still start the free trial? Missing on older servers: counts as yes. */
+  trial_available?: boolean;
 }
 
 export type Plan = "monthly" | "annual";
@@ -140,7 +148,8 @@ export interface SyncApi {
 export interface AuthApi {
   signup(email: string, body: Omit<SignupBody, "email">): Promise<Tokens>;
   login(email: string, authHash: string): Promise<LoginResult>;
-  refresh(refreshToken: string): Promise<{ access_token: string }>;
+  /** `refresh_token` is a new one, good for another 30 days. Missing on older servers. */
+  refresh(refreshToken: string): Promise<{ access_token: string; refresh_token?: string }>;
   recoverStart(email: string, recoveryAuthHash: string): Promise<RecoverStartResult>;
   recoverComplete(body: RecoverCompleteBody): Promise<Tokens>;
 }
@@ -149,34 +158,88 @@ export interface AuthApi {
  * fetch (Rust-side, no CORS); in the browser/tests the global `fetch` is used. */
 export type FetchImpl = typeof fetch;
 
-async function request(
+/**
+ * How long one request may take, reading the answer included. Long enough for a large note
+ * on a slow line; without a limit, a server that accepts a request and never answers leaves
+ * sync on "Syncing" until the app is restarted.
+ */
+export const REQUEST_TIMEOUT_MS = 120_000;
+
+/** The parts of an error answer the app acts on. `detail` can also be a plain sentence. */
+function readReason(text: string): { code: string | null; currentVersion: unknown } {
+  try {
+    const detail = JSON.parse(text)?.detail;
+    return {
+      code: typeof detail?.error === "string" ? detail.error : null,
+      currentVersion: detail?.current_version,
+    };
+  } catch {
+    return { code: null, currentVersion: undefined };
+  }
+}
+
+/** One request, start to end. Returns the parsed answer, or undefined with `noReply`.
+ * Rejects with an ApiError when the server answered no, and with a TypeError when there was
+ * no usable answer at all. */
+async function request<T>(
   baseUrl: string,
   path: string,
   fetchImpl: FetchImpl,
-  opts: { method?: string; token?: string; body?: unknown } = {},
-): Promise<Response> {
+  opts: { method?: string; token?: string; body?: unknown; noReply?: boolean } = {},
+): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (opts.token) headers["Authorization"] = `Bearer ${opts.token}`;
-  const resp = await fetchImpl(`${baseUrl}${path}`, {
+  const abort = new AbortController();
+  // The API never redirects. The desktop plugin checks its allowed addresses only for the
+  // first one, so following a redirect would let the server point the app at anything else
+  // on the user's network. `maxRedirections` is the plugin's option, `redirect` the browser's.
+  const init: RequestInit & { maxRedirections: number } = {
     method: opts.method ?? "GET",
     headers,
     body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
-  if (resp.status === 401 || resp.status === 403) throw new UnauthorizedError();
-  if (resp.status === 402) throw new PaymentRequiredError();
-  if (resp.status === 409) {
-    let current = 0;
-    try {
-      const data = await resp.json();
-      current = data?.detail?.current_version ?? 0;
-    } catch {
-      /* ignore parse error */
-    }
-    throw new ConflictError(current);
+    redirect: "error",
+    maxRedirections: 0,
+    signal: abort.signal,
+  };
+  let status: number;
+  let ok: boolean;
+  let text: string;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        abort.abort();
+        reject(new TypeError("the request took too long"));
+      }, REQUEST_TIMEOUT_MS);
+    });
+    const answer = async () => {
+      const resp = await fetchImpl(`${baseUrl}${path}`, init);
+      return { status: resp.status, ok: resp.ok, text: await resp.text() };
+    };
+    ({ status, ok, text } = await Promise.race([answer(), timeout]));
+  } catch (e) {
+    // A browser rejects with a TypeError, the desktop plugin with plain text. Callers retry
+    // on a TypeError, so give both the same shape.
+    throw e instanceof TypeError ? e : new TypeError(e instanceof Error ? e.message : String(e));
+  } finally {
+    clearTimeout(timer);
   }
-  if (!resp.ok) throw new ApiError(resp.status, `request failed: ${resp.status}`);
-  return resp;
+  if (status === 401 || status === 403) throw new UnauthorizedError();
+  if (status === 402) throw new PaymentRequiredError();
+  if (!ok) {
+    const { code, currentVersion } = readReason(text);
+    // Other 409s exist (a used email address, a running subscription) and mean something else.
+    if (status === 409 && code === "version_conflict") throw new ConflictError(currentVersion as number);
+    throw new ApiError(status, `request failed: ${status}`, code);
+  }
+  if (opts.noReply) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    // A 200 that isn't ours, such as the log-in page of a hotel network.
+    throw new TypeError("the answer was not readable");
+  }
 }
 
 export function createHttpApi(
@@ -185,82 +248,75 @@ export function createHttpApi(
 ): SyncApi & AuthApi & BillingApi {
   return {
     async signup(email, body) {
-      const r = await request(baseUrl, "/v1/auth/signup", fetchImpl, {
+      return request(baseUrl, "/v1/auth/signup", fetchImpl, {
         method: "POST",
         body: { email, ...body },
       });
-      return r.json();
     },
     async login(email, authHash) {
-      const r = await request(baseUrl, "/v1/auth/login", fetchImpl, {
+      return request(baseUrl, "/v1/auth/login", fetchImpl, {
         method: "POST",
         body: { email, auth_hash: authHash },
       });
-      return r.json();
     },
     async refresh(refreshToken) {
-      const r = await request(baseUrl, "/v1/auth/refresh", fetchImpl, {
+      return request(baseUrl, "/v1/auth/refresh", fetchImpl, {
         method: "POST",
         body: { refresh_token: refreshToken },
       });
-      return r.json();
     },
     async recoverStart(email, recoveryAuthHash) {
-      const r = await request(baseUrl, "/v1/auth/recover/start", fetchImpl, {
+      return request(baseUrl, "/v1/auth/recover/start", fetchImpl, {
         method: "POST",
         body: { email, recovery_auth_hash: recoveryAuthHash },
       });
-      return r.json();
     },
     async recoverComplete(body) {
-      const r = await request(baseUrl, "/v1/auth/recover/complete", fetchImpl, {
+      return request(baseUrl, "/v1/auth/recover/complete", fetchImpl, {
         method: "POST",
         body,
       });
-      return r.json();
     },
     async getManifest(token) {
-      const r = await request(baseUrl, "/v1/sync", fetchImpl, { token });
-      return (await r.json()).blobs;
+      const r = await request<{ blobs?: ManifestEntry[] } | null>(baseUrl, "/v1/sync", fetchImpl, { token });
+      if (!Array.isArray(r?.blobs)) throw new TypeError("the answer was not readable");
+      return r.blobs;
     },
     async getBlob(token, key) {
-      const r = await request(baseUrl, `/v1/sync/${encodeURIComponent(key)}`, fetchImpl, { token });
-      return r.json();
+      return request(baseUrl, `/v1/sync/${encodeURIComponent(key)}`, fetchImpl, { token });
     },
     async pushBlob(token, body) {
-      const r = await request(baseUrl, "/v1/sync", fetchImpl, { method: "POST", token, body });
-      return r.json();
+      return request(baseUrl, "/v1/sync", fetchImpl, { method: "POST", token, body });
     },
     async deleteBlob(token, key) {
       await request(baseUrl, `/v1/sync/${encodeURIComponent(key)}`, fetchImpl, {
         method: "DELETE",
         token,
+        noReply: true,
       });
     },
     async getAccount(token) {
-      const r = await request(baseUrl, "/v1/account/me", fetchImpl, { token });
-      return r.json();
+      return request(baseUrl, "/v1/account/me", fetchImpl, { token });
     },
     async createCheckout(token, plan) {
-      const r = await request(baseUrl, "/v1/billing/checkout", fetchImpl, {
+      return request(baseUrl, "/v1/billing/checkout", fetchImpl, {
         method: "POST",
         token,
         body: { plan },
       });
-      return r.json();
     },
     async createPortal(token) {
-      const r = await request(baseUrl, "/v1/billing/portal", fetchImpl, { method: "POST", token });
-      return r.json();
+      return request(baseUrl, "/v1/billing/portal", fetchImpl, { method: "POST", token });
     },
     async deleteAccount(token) {
-      await request(baseUrl, "/v1/account", fetchImpl, { method: "DELETE", token });
+      await request(baseUrl, "/v1/account", fetchImpl, { method: "DELETE", token, noReply: true });
     },
     async rotateRecovery(token, body) {
       await request(baseUrl, "/v1/account/recovery/rotate", fetchImpl, {
         method: "POST",
         token,
         body,
+        noReply: true,
       });
     },
   };

@@ -119,6 +119,15 @@ describe("resolveNotes (LWW + conflict-copy)", () => {
     expect(r.current.doc).toEqual({ v: "same" });
   });
 
+  it("sameDoc ignores the order of the fields, which the desktop app's file changes", () => {
+    const written = { type: "doc", content: [{ type: "text", text: "a", marks: [{ type: "bold" }] }] };
+    const readBack = { content: [{ marks: [{ type: "bold" }], text: "a", type: "text" }], type: "doc" };
+    expect(sameDoc(n(written, 1), n(readBack, 1))).toBe(true);
+    expect(sameDoc(n(written, 1), n({ ...readBack, content: [] }, 1))).toBe(false);
+    // the order of a list does matter
+    expect(sameDoc(n({ content: [1, 2] }, 1), n({ content: [2, 1] }, 1))).toBe(false);
+  });
+
   it("sameDoc deep-compares", () => {
     expect(sameDoc(n({ a: [1, 2] }, 1), n({ a: [1, 2] }, 9))).toBe(true);
     expect(sameDoc(n({ a: [1, 2] }, 1), n({ a: [1, 3] }, 9))).toBe(false);

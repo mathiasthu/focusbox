@@ -1,6 +1,15 @@
-import { decryptBlob, encryptBlob } from "./crypto";
-import { mergeHabits, mergeSettings, mergeTasks, resolveNotes } from "./merge";
+import { encryptBlob, fingerprint, openBlob } from "./crypto";
+import {
+  canonicalJson,
+  mergeHabits,
+  mergeSettings,
+  mergeTasks,
+  resolveNotes,
+  sameDoc,
+  type NotesLineage,
+} from "./merge";
 import { normalizeHabits, type Habit } from "./habits";
+import { isNotesDoc } from "./notesDoc";
 import {
   KEY_HABITS,
   KEY_NOTES,
@@ -24,15 +33,41 @@ export interface LocalData {
   habits: Habit[];
 }
 
-export interface SyncState {
+export interface SyncState extends NotesLineage {
   /** last-synced server version per blob key */
   versions: Record<string, number>;
   /** updated_at of the last successfully-synced notes (baseline for conflict detection) */
   notesBaseUpdatedAt: number | null;
+  /** fingerprint of that note, and of the note on this device it replaced (see typedUnsynced) */
+  notesSeen?: string;
+  notesBefore?: string;
 }
 
 export function emptySyncState(): SyncState {
   return { versions: {}, notesBaseUpdatedAt: null };
+}
+
+/** The part of the state that describes the last synced note. */
+export function notesBaseline(s: SyncState): Omit<SyncState, "versions"> {
+  const { versions: _versions, ...notes } = s;
+  return notes;
+}
+
+export const docFingerprint = (doc: NotesValue["doc"]): string => fingerprint(canonicalJson(doc ?? null));
+
+/**
+ * At start: does the saved note hold text that was never synced?
+ *
+ * The time of an edit is only saved with a sync. After typing and quitting straight away, the
+ * note on disk is new but still carries the time of the old one, and would count as unchanged.
+ * The other way round, the app can close between saving the sync state and saving the note that
+ * came with it. Then the note on disk is the one from before, and nothing was typed.
+ * State saved by 0.2.66 can't tell, so it counts as typed: at worst that makes one backup.
+ */
+export function typedUnsynced(state: SyncState, doc: NotesValue["doc"]): boolean {
+  if (doc === null || state.notesBaseUpdatedAt === null) return false;
+  const print = docFingerprint(doc);
+  return print !== state.notesSeen && print !== state.notesBefore;
 }
 
 export interface SyncResult {
@@ -53,9 +88,21 @@ export class SyncIntegrityError extends Error {
   }
 }
 
+/** Every attempt to upload one blob found a newer version on the server. Worth another try
+ * later; what it must not do is count as synced. */
+export class SyncBusyError extends Error {
+  constructor(key: string) {
+    super(`"${key}" kept changing on the server`);
+    this.name = "SyncBusyError";
+  }
+}
+
 function stableEq(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Non-timestamp numeric field: finite, but no clamp (ordering has no clock semantics). */
 function finite(n: unknown, fallback: number): number {
@@ -79,13 +126,41 @@ interface Normalization {
   rewrote: boolean;
 }
 
-function normalizeTask(t: SyncedTask, now: number, n: Normalization): SyncedTask {
-  const updated_at = clampStamp(t.updated_at, 0, now);
+/**
+ * One remote task made safe to show: the list and the notes assume text is a string. Only
+ * what is wrong is replaced; fields this version doesn't know stay, because an older or newer
+ * app that wrote them would otherwise put them back on every sync.
+ */
+function normalizeTask(raw: unknown, now: number, n: Normalization): SyncedTask | null {
+  if (!isObj(raw) || (typeof raw.id !== "string" && typeof raw.id !== "number")) {
+    n.rewrote = true; // nothing to merge it by
+    return null;
+  }
+  const t = raw as unknown as SyncedTask;
+  const id = String(t.id);
+  const text = typeof t.text === "string" ? t.text : typeof t.text === "number" ? String(t.text) : "";
+  const done = t.done === true;
   const order = finite(t.order, 0);
+  let updated_at = clampStamp(t.updated_at, 0, now);
   // NaN !== NaN, so a garbage value counts as rewritten too — which is what we want.
-  if (updated_at !== t.updated_at || order !== t.order) n.rewrote = true;
-  return { ...t, updated_at, order };
+  const repaired = id !== t.id || text !== t.text || done !== t.done || order !== t.order;
+  if (repaired || updated_at !== t.updated_at) n.rewrote = true;
+  // A device that still holds the broken item keeps its own copy on a tie, so be newer.
+  if (repaired) updated_at += 1;
+  return { ...t, id, text, done, updated_at, order };
 }
+
+function normalizeTasks(raw: unknown, now: number, n: Normalization): SyncedTask[] {
+  if (!isObj(raw) || !Array.isArray(raw.items)) {
+    n.rewrote = true;
+    return [];
+  }
+  return raw.items.map((t) => normalizeTask(t, now, n)).filter((t) => t !== null);
+}
+
+/** Every version has written at least a theme and an accent. */
+const isSettings = (v: unknown): v is SettingsValue =>
+  isObj(v) && typeof v.theme === "string" && typeof v.accent === "string";
 
 /**
  * Remote habits through the same parse as a local load (malformed entries dropped, fields
@@ -100,18 +175,30 @@ function normalizeRemoteHabits(raw: unknown, now: number, n: Normalization): Hab
   return out;
 }
 
+/** The same note as far as the user can tell; `prev` doesn't count. */
+function sameNote(a: NotesValue, b: NotesValue): boolean {
+  return a.updated_at === b.updated_at && a.doc !== undefined && b.doc !== undefined && sameDoc(a, b);
+}
+
 function normalizeStamp(raw: unknown, now: number, n: Normalization): number {
   const value = clampStamp(raw, 0, now);
   if (value !== raw) n.rewrote = true;
   return value;
 }
 
-async function pull<T>(
+/**
+ * One blob, decrypted. `value` is whatever a client once wrote: check it before use.
+ * `known` is the version it must at least have. A blob in the old format counts as rewritten,
+ * so it is stored again in the new one.
+ */
+async function pull(
   api: SyncApi,
   token: string,
   adk: Uint8Array,
   key: string,
-): Promise<{ value: T; version: number }> {
+  known: number,
+  n: Normalization,
+): Promise<{ value: unknown; version: number }> {
   const blob = await api.getBlob(token, key);
   // The server does not get to decide which blob this is. A response labelled with a
   // different key than the one requested is a misroute — the precondition for serving
@@ -121,8 +208,10 @@ async function pull<T>(
   if (blob.key !== key) {
     throw new SyncIntegrityError(`sync server answered "${key}" with blob "${blob.key}"`);
   }
-  const plain = decryptBlob(blob.ciphertext, blob.nonce, adk, key);
-  return { value: JSON.parse(plain) as T, version: blob.version };
+  const version = checkedVersion(key, blob.version, known);
+  const { text, oldFormat } = openBlob(blob.ciphertext, blob.nonce, adk, key);
+  if (oldFormat) n.rewrote = true;
+  return { value: JSON.parse(text), version };
 }
 
 async function pushValue(
@@ -140,7 +229,34 @@ async function pushValue(
     nonce,
     base_version: baseVersion,
   });
-  return res.version;
+  return checkedVersion(key, res.version, baseVersion + 1);
+}
+
+/** Far beyond what any account can reach at one upload per version. */
+const MAX_VERSION = 1_000_000_000;
+
+const isVersion = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= MAX_VERSION;
+
+/**
+ * A version number from the server, refused when it can't be one or is older than what this
+ * client already knows.
+ *
+ * Checked before it is used or remembered: one false, huge number used to be stored as the
+ * version to never go below, and from then on every honest answer looked like a rollback.
+ */
+function checkedVersion(key: string, claimed: unknown, known: number): number {
+  if (!isVersion(claimed)) throw new SyncIntegrityError(`sync server gave "${key}" an impossible version`);
+  if (claimed < known) {
+    throw new SyncIntegrityError(`sync server rolled "${key}" back from version ${known} to ${claimed}`);
+  }
+  return claimed;
+}
+
+/** Another device was faster: the version to start again from. Any other error goes on. */
+function versionAfterConflict(e: unknown, key: string, known: number): number {
+  if (e instanceof ConflictError) return checkedVersion(key, e.currentVersion, known);
+  throw e;
 }
 
 /**
@@ -157,27 +273,27 @@ function serverVersionFor(
   manifest: Map<string, number>,
   known: Record<string, number>,
 ): number {
-  const claimed = manifest.get(key) ?? 0;
-  const persisted = known[key] ?? 0;
-  if (claimed < persisted) {
-    throw new SyncIntegrityError(
-      `sync server rolled "${key}" back from version ${persisted} to ${claimed}`,
-    );
-  }
-  return claimed;
+  // An impossible number saved by an earlier version is no knowledge at all.
+  const persisted = isVersion(known[key]) ? known[key] : 0;
+  return checkedVersion(key, manifest.has(key) ? manifest.get(key) : 0, persisted);
 }
 
-/** A conflict copy is a best-effort safety net, never the point of the cycle. A server
- * that refuses the write (quota 413, copy cap, …) must not abort the sync that is about
- * to preserve the user's actual note — but a network/5xx failure still propagates, so
- * the normal retry path sees it. */
-function tolerateConflictCopyFailure(e: unknown): void {
-  if (e instanceof ConflictError) return;
-  if (e instanceof ApiError && e.status < 500) {
-    console.warn("Focusbox: couldn't save a notes backup copy; continuing.", e);
-    return;
-  }
-  throw e;
+/** Did the server say no to a backup copy (too many of them, too large)? Asking again won't
+ * help then. A network or server failure is different: the whole run is tried again. So are
+ * an expired sign-in (401) and a lapsed subscription (402), which have their own handling. */
+export function isRefusedCopy(e: unknown): boolean {
+  return e instanceof ApiError && e.status < 500 && e.status !== 401 && e.status !== 402;
+}
+
+/** `prev` for the next note this device uploads (see NotesValue.prev). */
+export function nextNotesFrom(state: SyncState): number | undefined {
+  return state.notesMine ? state.notesFrom : (state.notesBaseUpdatedAt ?? undefined);
+}
+
+/** The notes blob for a note this device wrote. No `prev` key at all when it is unknown. */
+export function ownNotesValue(note: NotesValue, from: number | undefined): NotesValue {
+  const value: NotesValue = { doc: note.doc ?? null, updated_at: note.updated_at };
+  return from === undefined ? value : { ...value, prev: from };
 }
 
 /** Sync one full cycle: pull changed blobs, merge, push local contributions. */
@@ -189,14 +305,33 @@ export async function syncOnce(opts: {
   state: SyncState;
   /** this device's clock, for the remote-timestamp skew clamp */
   now: number;
+  /** Keep a backup copy the server refused. Must have saved it when it resolves; if it can't,
+   * or isn't given, the run stops before the note it came from is overwritten. */
+  keepCopy?: (note: NotesValue) => Promise<void>;
+  /** Backups already written by earlier runs that did not finish. Pass the same list again on
+   * a retry, or every retry on a bad connection adds the same backup once more. */
+  saved?: NotesValue[];
 }): Promise<SyncResult> {
   const { api, token, adk, now } = opts;
   const local: LocalData = { ...opts.local };
-  const state: SyncState = {
-    versions: { ...opts.state.versions },
-    notesBaseUpdatedAt: opts.state.notesBaseUpdatedAt,
-  };
+  const state: SyncState = { ...opts.state, versions: { ...opts.state.versions } };
   const conflicts: string[] = [];
+  const saved = opts.saved ?? [];
+
+  /** Put a note that is about to lose its place somewhere safe. */
+  async function backUp(note: NotesValue): Promise<void> {
+    if (saved.some((s) => sameDoc(s, note))) return;
+    const copy: NotesValue = { doc: note.doc, updated_at: note.updated_at };
+    const ckey = newNotesConflictKey();
+    try {
+      await pushValue(api, token, adk, ckey, copy, 0);
+      conflicts.push(ckey);
+    } catch (e) {
+      if (!isRefusedCopy(e) || !opts.keepCopy) throw e;
+      await opts.keepCopy(copy);
+    }
+    saved.push(copy);
+  }
 
   const manifest = await api.getManifest(token);
   const mv = new Map(manifest.map((m) => [m.key, m.version]));
@@ -207,19 +342,20 @@ export async function syncOnce(opts: {
   // ---- tasks: per-item LWW union ----
   {
     let serverV = serverVersionFor(KEY_TASKS, mv, opts.state.versions);
-    for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
+    for (let attempt = 0; ; attempt++) {
+      if (attempt === MAX_CONFLICT_RETRIES) throw new SyncBusyError(KEY_TASKS);
       let remote: SyncedTask[] = [];
       let baseV = 0;
       const norm: Normalization = { rewrote: false };
       if (serverV > 0) {
-        const pr = await pull<TasksBlob>(api, token, adk, KEY_TASKS);
-        remote = (pr.value.items ?? []).map((t) => normalizeTask(t, now, norm));
+        const pr = await pull(api, token, adk, KEY_TASKS, serverV, norm);
+        remote = normalizeTasks(pr.value, now, norm);
         baseV = pr.version;
       }
       const merged = mergeTasks(local.tasks, remote);
       if (serverV > 0 && !norm.rewrote && stableEq(merged, remote)) {
         local.tasks = merged;
-        state.versions[KEY_TASKS] = serverV;
+        state.versions[KEY_TASKS] = baseV;
         break;
       }
       try {
@@ -228,11 +364,7 @@ export async function syncOnce(opts: {
         state.versions[KEY_TASKS] = v;
         break;
       } catch (e) {
-        if (e instanceof ConflictError) {
-          serverV = e.currentVersion;
-          continue;
-        }
-        throw e;
+        serverV = versionAfterConflict(e, KEY_TASKS, serverV);
       }
     }
   }
@@ -240,19 +372,23 @@ export async function syncOnce(opts: {
   // ---- settings: LWW ----
   {
     let serverV = serverVersionFor(KEY_SETTINGS, mv, opts.state.versions);
-    for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
+    for (let attempt = 0; ; attempt++) {
+      if (attempt === MAX_CONFLICT_RETRIES) throw new SyncBusyError(KEY_SETTINGS);
       let remote: SettingsValue | null = null;
       let baseV = 0;
       const norm: Normalization = { rewrote: false };
+      let mine = local.settings;
       if (serverV > 0) {
-        const pr = await pull<SettingsValue>(api, token, adk, KEY_SETTINGS);
-        remote = { ...pr.value, updated_at: normalizeStamp(pr.value.updated_at, now, norm) };
+        const pr = await pull(api, token, adk, KEY_SETTINGS, serverV, norm);
+        const stamp = normalizeStamp(isObj(pr.value) ? pr.value.updated_at : undefined, now, norm);
+        if (isSettings(pr.value)) remote = { ...pr.value, updated_at: stamp };
+        else mine = { ...mine, updated_at: Math.max(mine.updated_at, stamp + 1) }; // not settings at all: put ours there
         baseV = pr.version;
       }
-      const merged = remote ? mergeSettings(local.settings, remote) : local.settings;
+      const merged = remote ? mergeSettings(mine, remote) : mine;
       if (serverV > 0 && !norm.rewrote && stableEq(merged, remote)) {
         local.settings = merged;
-        state.versions[KEY_SETTINGS] = serverV;
+        state.versions[KEY_SETTINGS] = baseV;
         break;
       }
       try {
@@ -261,11 +397,7 @@ export async function syncOnce(opts: {
         state.versions[KEY_SETTINGS] = v;
         break;
       } catch (e) {
-        if (e instanceof ConflictError) {
-          serverV = e.currentVersion;
-          continue;
-        }
-        throw e;
+        serverV = versionAfterConflict(e, KEY_SETTINGS, serverV);
       }
     }
   }
@@ -273,52 +405,66 @@ export async function syncOnce(opts: {
   // ---- notes: LWW with conflict-copy ----
   {
     let serverV = serverVersionFor(KEY_NOTES, mv, opts.state.versions);
-    for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
-      let remote: NotesValue | null = null;
+    for (let attempt = 0; ; attempt++) {
+      if (attempt === MAX_CONFLICT_RETRIES) throw new SyncBusyError(KEY_NOTES);
+      let remote: NotesValue | null = null; // stays null when the server has no notes yet
       let baseV = 0;
       const norm: Normalization = { rewrote: false };
+      let mine = local.notes;
+      let from = nextNotesFrom(state);
       if (serverV > 0) {
-        const pr = await pull<NotesValue>(api, token, adk, KEY_NOTES);
-        remote = { ...pr.value, updated_at: normalizeStamp(pr.value.updated_at, now, norm) };
+        const pr = await pull(api, token, adk, KEY_NOTES, serverV, norm);
         baseV = pr.version;
-      }
-      if (!remote) {
-        // No server notes yet: establish it from local.
-        const v = await pushValue(api, token, adk, KEY_NOTES, local.notes, 0);
-        state.versions[KEY_NOTES] = v;
-        state.notesBaseUpdatedAt = local.notes.updated_at;
-        break;
-      }
-      const res = resolveNotes(local.notes, remote, state.notesBaseUpdatedAt);
-      if (res.conflict) {
-        const ckey = newNotesConflictKey();
-        // best-effort: never let a failed backup copy abort the cycle that preserves
-        // the note the user actually kept
-        try {
-          await pushValue(api, token, adk, ckey, res.conflict, 0);
-          conflicts.push(ckey);
-        } catch (e) {
-          tolerateConflictCopyFailure(e);
+        const raw = isObj(pr.value) ? pr.value : {};
+        const stamp = normalizeStamp(raw.updated_at, now, norm);
+        if (raw.doc == null || isNotesDoc(raw.doc)) {
+          remote = { ...(raw as unknown as NotesValue), updated_at: stamp };
+        } else {
+          // Damaged: showing it would take the whole window down. Set it aside and put ours
+          // in its place, newer than the damaged one so that devices holding it take ours.
+          await backUp({ doc: raw.doc as NotesValue["doc"], updated_at: stamp });
+          mine = { doc: mine.doc, updated_at: Math.max(mine.updated_at, stamp + 1) };
+          // Ours can be older than the note the damaged one replaced. Say so, and a device that
+          // has that note keeps a copy of it.
+          from = state.notesBaseUpdatedAt ?? undefined;
         }
       }
-      if (!norm.rewrote && stableEq(res.current, remote)) {
+      const res = remote
+        ? resolveNotes(mine, remote, state.notesBaseUpdatedAt, state)
+        : { current: mine, conflict: undefined };
+      if (res.conflict) await backUp(res.conflict);
+      const takesRemote = res.current === remote;
+      // Compared on what the user sees. An older app stores a note again without `prev`; if
+      // that counted as a change, the two versions would keep correcting each other.
+      if (remote && !norm.rewrote && sameNote(res.current, remote)) {
+        // Our own last upload, seen again, says nothing new about where it came from.
+        if (remote.updated_at !== state.notesBaseUpdatedAt || !sameDoc(remote, local.notes)) {
+          state.notesFrom = remote.prev;
+          state.notesMine = false;
+          state.notesBefore = docFingerprint(local.notes.doc);
+        }
+        state.notesSeen = docFingerprint(res.current.doc);
         local.notes = res.current;
-        state.versions[KEY_NOTES] = serverV;
+        state.versions[KEY_NOTES] = baseV;
         state.notesBaseUpdatedAt = res.current.updated_at;
         break;
       }
+      // The note that was there is in a backup now, or says the same as ours: nothing of it is
+      // lost, so this edit counts as made after it.
+      if (remote && !takesRemote && (res.conflict || sameDoc(mine, remote))) from = remote.updated_at;
+      const value = takesRemote ? res.current : ownNotesValue(res.current, from);
       try {
-        const v = await pushValue(api, token, adk, KEY_NOTES, res.current, baseV);
+        const v = await pushValue(api, token, adk, KEY_NOTES, value, baseV);
+        state.notesBefore = takesRemote ? docFingerprint(local.notes.doc) : undefined;
+        state.notesSeen = docFingerprint(value.doc);
         local.notes = res.current;
         state.versions[KEY_NOTES] = v;
-        state.notesBaseUpdatedAt = res.current.updated_at;
+        state.notesBaseUpdatedAt = value.updated_at;
+        state.notesFrom = value.prev;
+        state.notesMine = !takesRemote;
         break;
       } catch (e) {
-        if (e instanceof ConflictError) {
-          serverV = e.currentVersion;
-          continue;
-        }
-        throw e;
+        serverV = versionAfterConflict(e, KEY_NOTES, serverV);
       }
     }
   }
@@ -328,19 +474,20 @@ export async function syncOnce(opts: {
   // hold up the tasks/settings/notes pushes above it in the same cycle.
   {
     let serverV = serverVersionFor(KEY_HABITS, mv, opts.state.versions);
-    for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
+    for (let attempt = 0; ; attempt++) {
+      if (attempt === MAX_CONFLICT_RETRIES) throw new SyncBusyError(KEY_HABITS);
       let remote: Habit[] = [];
       let baseV = 0;
       const norm: Normalization = { rewrote: false };
       if (serverV > 0) {
-        const pr = await pull<HabitsBlob>(api, token, adk, KEY_HABITS);
-        remote = normalizeRemoteHabits(pr.value?.items ?? [], now, norm);
+        const pr = await pull(api, token, adk, KEY_HABITS, serverV, norm);
+        remote = normalizeRemoteHabits(isObj(pr.value) ? pr.value.items : undefined, now, norm);
         baseV = pr.version;
       }
       const merged = mergeHabits(local.habits, remote);
       if (serverV > 0 && !norm.rewrote && stableEq(merged, remote)) {
         local.habits = merged;
-        state.versions[KEY_HABITS] = serverV;
+        state.versions[KEY_HABITS] = baseV;
         break;
       }
       try {
@@ -349,11 +496,7 @@ export async function syncOnce(opts: {
         state.versions[KEY_HABITS] = v;
         break;
       } catch (e) {
-        if (e instanceof ConflictError) {
-          serverV = e.currentVersion;
-          continue;
-        }
-        throw e;
+        serverV = versionAfterConflict(e, KEY_HABITS, serverV);
       }
     }
   }

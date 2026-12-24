@@ -27,11 +27,29 @@ export interface OwnerStash {
   savedAt: number;
 }
 
+/** A notes backup that could not be uploaded, usually because the account has too many. */
+export interface KeptNote {
+  id: string;
+  doc: Record<string, unknown> | null;
+  updated_at: number;
+}
+
 export interface OwnerRecord {
   /** owner tag of the account the CURRENT working tasks/notes/habits belong to (null = unowned) */
   tag: string | null;
   /** owner tag → that account's set-aside working data */
   stash: Record<string, OwnerStash>;
+  /** owner tag → notes backups that exist only on this device. Absent when there are none. They
+   * live here because they must outlive a sign-out and never show up in another account. */
+  kept?: Record<string, KeptNote[]>;
+}
+
+/** The record with one account's kept backups replaced. */
+export function withKept(rec: OwnerRecord, tag: string, notes: KeptNote[]): OwnerRecord {
+  const { [tag]: _old, ...others } = rec.kept ?? {};
+  const kept = notes.length ? { ...others, [tag]: notes } : others;
+  const { kept: _kept, ...rest } = rec;
+  return Object.keys(kept).length ? { ...rest, kept } : rest;
 }
 
 /** How many departed accounts keep a stash before the oldest is dropped. */
@@ -73,8 +91,15 @@ export function normalizeOwnerRecord(raw: unknown): OwnerRecord | null {
     r.stash !== null && typeof r.stash === "object"
       ? (r.stash as Record<string, OwnerStash>)
       : {};
-  if (typeof r.tag !== "string" && r.tag !== null) return { tag: UNKNOWN_OWNER_TAG, stash };
-  return { tag: r.tag, stash };
+  const kept: Record<string, KeptNote[]> = {};
+  if (r.kept !== null && typeof r.kept === "object") {
+    for (const [tag, notes] of Object.entries(r.kept)) {
+      if (Array.isArray(notes)) kept[tag] = notes.filter((k) => typeof k?.id === "string");
+    }
+  }
+  const rest = Object.keys(kept).length ? { stash, kept } : { stash };
+  if (typeof r.tag !== "string" && r.tag !== null) return { tag: UNKNOWN_OWNER_TAG, ...rest };
+  return { tag: r.tag, ...rest };
 }
 
 /** Deliberately does NOT swallow read errors: silently reporting "no owner" on a failed

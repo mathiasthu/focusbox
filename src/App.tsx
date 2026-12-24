@@ -23,6 +23,7 @@ import TaskList from "./components/TaskList";
 import HabitTracker from "./components/HabitTracker";
 import HabitsPill from "./components/HabitsPill";
 import UndoToast from "./components/UndoToast";
+import SyncNotice from "./components/SyncNotice";
 import { useHabitDelete } from "./hooks/useHabitDelete";
 import TodayColumn, { DayCalendar } from "./components/TodayColumn";
 import UpNextCard from "./components/UpNextCard";
@@ -1296,6 +1297,7 @@ export default function App() {
       onDismiss={() => notesPlan.answered(crossedOff.key)}
     />
   );
+  const syncNotice = <SyncNotice expired={sync.signInExpired} onLogIn={() => openSettings("account")} />;
   const notesPane = (
     <Notes
       doc={notesDoc}
@@ -1375,7 +1377,7 @@ export default function App() {
             return ids;
           }}
           takeRef={dotTake}
-          notices={<AutomationWarning enabled={guardOn} />}
+          notices={<>{syncNotice}<AutomationWarning enabled={guardOn} /></>}
           crossed={
             crossedOff && {
               task: crossedOff.task,
@@ -1441,6 +1443,7 @@ export default function App() {
           doc={notesDoc}
           onChange={updateNotes}
           onOpenSettings={() => openSettings()}
+          notice={syncNotice}
         />
       ) : (
       <>
@@ -1500,6 +1503,7 @@ export default function App() {
           />
         )}
         {crossedOffPrompt}
+        {syncNotice}
         <AutomationWarning enabled={guardOn} />
         {(lineDragging || focusTask) && (
           <div

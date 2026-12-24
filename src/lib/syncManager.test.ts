@@ -54,6 +54,22 @@ class FakeBackend implements SyncApi, AuthApi, BillingApi {
   gate: Promise<void> | null = null; // when set, getManifest blocks on it (simulate in-flight)
   pushGate: Promise<void> | null = null; // when set, the FIRST pushBlob blocks on it
   pushes = 0;
+  /** the current server sends no new refresh token; the next one does */
+  renewsRefresh = true;
+  /** refresh tokens that ran out */
+  expired = new Set<string>();
+  copyLimit = 50;
+  account: Partial<AccountInfo> = {};
+  checkoutError: Error | null = null;
+  /** carry the next matching call out, but lose the answer */
+  loseAnswer: string | null = null;
+  offline = false;
+
+  private lose(call: string): void {
+    if (this.loseAnswer !== call) return;
+    this.loseAnswer = null;
+    throw new TypeError("Failed to fetch");
+  }
 
   private mk(kind: string, email: string): string {
     return `${kind}:${email}:${this.n++}`;
@@ -88,6 +104,7 @@ class FakeBackend implements SyncApi, AuthApi, BillingApi {
     return { access_token: this.mk("access", email), refresh_token: this.mk("refresh", email), token_type: "bearer" };
   }
   async login(email: string, authHash: string): Promise<LoginResult> {
+    if (this.offline) throw new TypeError("Failed to fetch");
     const u = this.users.get(email);
     if (!u || u.auth_hash !== authHash) throw new UnauthorizedError();
     return {
@@ -99,11 +116,12 @@ class FakeBackend implements SyncApi, AuthApi, BillingApi {
       kdf_params: u.kdf_params as LoginResult["kdf_params"],
     };
   }
-  async refresh(refreshToken: string): Promise<{ access_token: string }> {
-    if (this.breakRefresh) throw new UnauthorizedError();
+  async refresh(refreshToken: string): Promise<{ access_token: string; refresh_token?: string }> {
+    if (this.breakRefresh || this.expired.has(refreshToken)) throw new UnauthorizedError();
     const [kind, email] = refreshToken.split(":");
     if (kind !== "refresh" || !this.users.has(email)) throw new UnauthorizedError();
-    return { access_token: this.mk("access", email) };
+    const access_token = this.mk("access", email);
+    return this.renewsRefresh ? { access_token, refresh_token: this.mk("refresh", email) } : { access_token };
   }
   async recoverStart(email: string, recoveryAuthHash: string) {
     const u = this.users.get(email);
@@ -129,16 +147,20 @@ class FakeBackend implements SyncApi, AuthApi, BillingApi {
       u.recovery_wrapped_adk = body.new_recovery_wrapped_adk;
       u.recovery_auth_hash = body.new_recovery_auth_hash;
     }
+    this.lose("recoverComplete");
     return { access_token: this.mk("access", body.email), refresh_token: this.mk("refresh", body.email), token_type: "bearer" };
   }
   async rotateRecovery(
     token: string,
-    body: { recovery_wrapped_adk: string; recovery_auth_hash: string },
+    body: { auth_hash?: string; recovery_wrapped_adk: string; recovery_auth_hash: string },
   ): Promise<void> {
     const email = this.auth(token);
     const u = this.users.get(email)!;
+    if (!body.auth_hash) throw new ApiError(400, "refused", "password_required");
+    if (body.auth_hash !== u.auth_hash) throw new ApiError(400, "refused", "wrong_password");
     u.recovery_wrapped_adk = body.recovery_wrapped_adk;
     u.recovery_auth_hash = body.recovery_auth_hash;
+    this.lose("rotateRecovery");
   }
   async getManifest(token: string): Promise<ManifestEntry[]> {
     if (this.gate) await this.gate;
@@ -164,6 +186,9 @@ class FakeBackend implements SyncApi, AuthApi, BillingApi {
     if (this.pushGate && this.pushes === 1) await this.pushGate;
     const email = this.auth(token);
     if (this.billingEnabled && !this.syncAllowed) throw new PaymentRequiredError();
+    if (body.key.startsWith("notes_conflict:") && this.conflictKeys(email).length >= this.copyLimit) {
+      throw new ApiError(413, "too many notes backups");
+    }
     const m = this.bf(email);
     const base = body.base_version ?? 0;
     const cur = m.get(body.key);
@@ -190,10 +215,12 @@ class FakeBackend implements SyncApi, AuthApi, BillingApi {
       sync_enabled: this.billingEnabled ? this.syncAllowed : true,
       subscription_status: this.subscriptionStatus,
       current_period_end: null,
+      ...this.account,
     };
   }
   async createCheckout(token: string, plan: Plan): Promise<{ url: string }> {
     this.auth(token);
+    if (this.checkoutError) throw this.checkoutError;
     return { url: `https://checkout.stripe.com/c/${plan}` };
   }
   async createPortal(token: string): Promise<{ url: string }> {
@@ -212,6 +239,12 @@ class FakeBackend implements SyncApi, AuthApi, BillingApi {
 
 let clock = 1000;
 const now = () => ++clock;
+
+/** A real notes document. Sync refuses anything that isn't one (see notesDoc.ts). */
+const doc = (...lines: string[]) => ({
+  type: "doc",
+  content: lines.map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })),
+});
 
 function makeFakeScheduler() {
   const tasks: { id: number; fn: () => void; ms: number }[] = [];
@@ -247,7 +280,15 @@ interface Device {
   mgr: SyncManager;
   local: LocalSnapshot;
   persist: { value: SyncPersist | null };
-  ctl: { failSave: boolean };
+  ctl: {
+    failSave: boolean;
+    /** runs while the session is being saved, before the save is done */
+    duringSave: (() => void) | null;
+    failErase: boolean;
+    ownerSaved: ((r: OwnerRecord) => void) | null;
+    erased: { includeKeys: boolean }[];
+    restarts: number;
+  };
 }
 
 /** One physical install: app data + the owner marker, both shared by every account that
@@ -255,6 +296,8 @@ interface Device {
 interface Install {
   state: LocalSnapshot;
   owner: { value: OwnerRecord | null; failLoad: boolean };
+  /** what is really saved of `state`: the app writes it half a second later, or on request */
+  disk?: LocalSnapshot;
 }
 
 function makeInstall(local?: Partial<LocalSnapshot>): Install {
@@ -276,12 +319,14 @@ function makeDevice(
   local?: Partial<LocalSnapshot>,
   scheduler?: { set: (fn: () => void, ms: number) => unknown; clear: (h: unknown) => void },
   install?: Install,
+  /** browser tabs: the saved session they all share */
+  sharedSession?: { value: SyncPersist | null },
 ): Device {
   const shared = install ?? makeInstall(local);
   const state: LocalSnapshot = shared.state;
   const ownerStore = shared.owner;
-  const persist = { value: null as SyncPersist | null };
-  const ctl = { failSave: false };
+  const persist = sharedSession ?? { value: null as SyncPersist | null };
+  const ctl: Device["ctl"] = { failSave: false, duringSave: null, failErase: false, ownerSaved: null, erased: [], restarts: 0 };
   const mgr = new SyncManager({
     api,
     now,
@@ -290,12 +335,23 @@ function makeDevice(
       load: async () => persist.value,
       save: async (p) => {
         if (ctl.failSave) throw new Error("disk full");
-        persist.value = p;
+        const during = ctl.duringSave;
+        ctl.duringSave = null;
+        during?.();
+        persist.value = JSON.parse(JSON.stringify(p)) as SyncPersist;
       },
       clear: async () => {
         persist.value = null;
       },
       newDeviceId: () => `dev-${name}`,
+      shared: sharedSession !== undefined,
+    },
+    eraseDevice: async (opts) => {
+      if (ctl.failErase) throw new Error("busy");
+      ctl.erased.push(opts);
+    },
+    restart: () => {
+      ctl.restarts++;
     },
     owner: {
       load: async () => {
@@ -304,7 +360,11 @@ function makeDevice(
       },
       save: async (r) => {
         ownerStore.value = r;
+        ctl.ownerSaved?.(r);
       },
+    },
+    flushLocal: async () => {
+      shared.disk = JSON.parse(JSON.stringify(state)) as LocalSnapshot;
     },
     getLocal: () => state,
     onMerged: (m: MergedSnapshot) => {
@@ -335,7 +395,7 @@ beforeAll(async () => {
 describe("SyncManager", () => {
   it("signup pushes local tasks; a second device login adopts them with NO conflict copy", async () => {
     const api = new FakeBackend();
-    const a = makeDevice(api, "A", { tasks: [task("t1")], notesDoc: { v: "hello" } });
+    const a = makeDevice(api, "A", { tasks: [task("t1")], notesDoc: doc("hello") });
     await a.mgr.signup("User@Example.com", "pw");
     expect(a.mgr.snapshot().status).toBe("idle");
     expect(a.mgr.snapshot().recoveryKey).toBeTypeOf("string"); // shown once
@@ -345,7 +405,7 @@ describe("SyncManager", () => {
     await b.mgr.login("user@example.com", "pw");
     expect(b.mgr.snapshot().status).toBe("idle");
     expect(b.local.tasks.map((t) => t.id)).toEqual(["t1"]);
-    expect(b.local.notesDoc).toEqual({ v: "hello" });
+    expect(b.local.notesDoc).toEqual(doc("hello"));
     expect(api.conflictKeys("user@example.com")).toHaveLength(0); // null-doc guard worked
   });
 
@@ -466,7 +526,7 @@ describe("SyncManager", () => {
 
   it("recovers the password with the recovery key and unlocks existing data", async () => {
     const api = new FakeBackend();
-    const a = makeDevice(api, "A", { tasks: [task("t1")], notesDoc: { v: "secret" } });
+    const a = makeDevice(api, "A", { tasks: [task("t1")], notesDoc: doc("secret") });
     await a.mgr.signup("rec@e.com", "old");
     const recoveryKey = a.mgr.snapshot().recoveryKey!;
 
@@ -474,7 +534,7 @@ describe("SyncManager", () => {
     await b.mgr.recover("rec@e.com", recoveryKey, "newpass");
     expect(b.mgr.snapshot().status).toBe("idle");
     expect(b.local.tasks.map((t) => t.id)).toEqual(["t1"]);
-    expect(b.local.notesDoc).toEqual({ v: "secret" });
+    expect(b.local.notesDoc).toEqual(doc("secret"));
 
     const c = makeDevice(api, "C");
     await expect(c.mgr.login("rec@e.com", "old")).rejects.toThrow(); // old password dead
@@ -495,15 +555,15 @@ describe("SyncManager", () => {
 
   it("lists, restores (swap+backup), and discards notes conflict copies", async () => {
     const api = new FakeBackend();
-    const a = makeDevice(api, "A", { notesDoc: { v: "current" } });
+    const a = makeDevice(api, "A", { notesDoc: doc("current") });
     await a.mgr.signup("cf@e.com", "pw");
-    const ckey = await a.mgr.seedConflictForTest({ doc: { v: "older" }, updated_at: 100 });
+    const ckey = await a.mgr.seedConflictForTest({ doc: doc("older"), updated_at: 100 });
 
     const list = await a.mgr.listConflicts();
     expect(list.map((c) => c.key)).toContain(ckey);
 
     await a.mgr.restoreConflict(ckey);
-    expect(a.local.notesDoc).toEqual({ v: "older" }); // restored into the app
+    expect(a.local.notesDoc).toEqual(doc("older")); // restored into the app
 
     const after = await a.mgr.listConflicts();
     expect(after.map((c) => c.key)).not.toContain(ckey); // restored copy removed
@@ -514,7 +574,7 @@ describe("SyncManager", () => {
     const api = new FakeBackend();
     const a = makeDevice(api, "A");
     await a.mgr.signup("cf2@e.com", "pw");
-    const ckey = await a.mgr.seedConflictForTest({ doc: { v: "x" }, updated_at: 5 });
+    const ckey = await a.mgr.seedConflictForTest({ doc: doc("x"), updated_at: 5 });
     await a.mgr.discardConflict(ckey);
     expect((await a.mgr.listConflicts()).map((c) => c.key)).not.toContain(ckey);
   });
@@ -526,7 +586,7 @@ describe("SyncManager", () => {
     // code's syncNow would read the stale `committed` note and overwrite the restore.
     const committed: LocalSnapshot = {
       tasks: [],
-      notesDoc: { v: "current" },
+      notesDoc: doc("current"),
       habits: [],
       settings: { theme: "system", accent: "clay", spotifyEnabled: true, showTasks: true, menubarTimer: true, chime: false, chimeSound: "bell" },
     };
@@ -560,19 +620,19 @@ describe("SyncManager", () => {
       onChange: () => {},
     });
     await mgrA.signup("async@e.com", "pw");
-    const ckey = await mgrA.seedConflictForTest({ doc: { v: "older" }, updated_at: 100 });
+    const ckey = await mgrA.seedConflictForTest({ doc: doc("older"), updated_at: 100 });
     await mgrA.restoreConflict(ckey);
-    expect((applied as MergedSnapshot | null)?.notesDoc).toEqual({ v: "older" }); // applied into the app
+    expect((applied as MergedSnapshot | null)?.notesDoc).toEqual(doc("older")); // applied into the app
 
     // Device B logs in fresh: the SERVER must hold the restored doc, not the stale "current".
     const b = makeDevice(api, "B");
     await b.mgr.login("async@e.com", "pw");
-    expect(b.local.notesDoc).toEqual({ v: "older" });
+    expect(b.local.notesDoc).toEqual(doc("older"));
   });
 
   it("deletes the account, signs out, and leaves local data intact", async () => {
     const api = new FakeBackend();
-    const a = makeDevice(api, "A", { tasks: [task("keep")], notesDoc: { v: "mine" } });
+    const a = makeDevice(api, "A", { tasks: [task("keep")], notesDoc: doc("mine") });
     await a.mgr.signup("del@e.com", "pw");
     expect(api.users.has("del@e.com")).toBe(true);
 
@@ -581,7 +641,7 @@ describe("SyncManager", () => {
     expect(a.mgr.snapshot().status).toBe("signed-out");
     expect(a.persist.value).toBeNull(); // session cleared
     expect(a.local.tasks.map((t) => t.id)).toEqual(["keep"]); // local data untouched
-    expect(a.local.notesDoc).toEqual({ v: "mine" });
+    expect(a.local.notesDoc).toEqual(doc("mine"));
   });
 
   it("retries a transient failure after backoff, then succeeds", async () => {
@@ -799,7 +859,7 @@ describe("SyncManager", () => {
 describe("SyncManager — shared-install account switching", () => {
   it("does not push the previous account's tasks into a newly created account", async () => {
     const api = new FakeBackend();
-    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: { v: "alice notes" } });
+    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: doc("alice notes") });
     const a = makeDevice(api, "A", undefined, undefined, install);
     await a.mgr.signup("alice@example.com", "pw");
     await a.mgr.logout(); // by design: Alice's tasks/notes stay in the app
@@ -819,7 +879,7 @@ describe("SyncManager — shared-install account switching", () => {
     const bobsPhone = makeDevice(api, "phone", { tasks: [task("bob-1")] });
     await bobsPhone.mgr.signup("bob@example.com", "pw");
 
-    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: { v: "alice notes" } });
+    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: doc("alice notes") });
     const a = makeDevice(api, "A", undefined, undefined, install);
     await a.mgr.signup("alice@example.com", "pw");
     await a.mgr.logout();
@@ -829,7 +889,7 @@ describe("SyncManager — shared-install account switching", () => {
 
     // The shared install now shows Bob's cloud data only.
     expect(install.state.tasks.filter((t) => !t.deleted).map((t) => t.id)).toEqual(["bob-1"]);
-    expect(install.state.notesDoc).not.toEqual({ v: "alice notes" });
+    expect(install.state.notesDoc).not.toEqual(doc("alice notes"));
 
     // And Bob's cloud account never received Alice's task.
     const c = makeDevice(api, "C");
@@ -839,13 +899,13 @@ describe("SyncManager — shared-install account switching", () => {
 
   it("preserves the previous account's unsynced local data instead of wiping it", async () => {
     const api = new FakeBackend();
-    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: { v: "alice notes" } });
+    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: doc("alice notes") });
     const a = makeDevice(api, "A", undefined, undefined, install);
     await a.mgr.signup("alice@example.com", "pw");
     await a.mgr.logout();
     // Alice keeps working locally after signing out — this is unsynced, unrecoverable data.
     install.state.tasks = [...install.state.tasks, task("alice-offline")];
-    install.state.notesDoc = { v: "alice edited offline" };
+    install.state.notesDoc = doc("alice edited offline");
 
     const b = makeDevice(api, "B", undefined, undefined, install);
     await b.mgr.signup("bob@example.com", "pw");
@@ -858,7 +918,7 @@ describe("SyncManager — shared-install account switching", () => {
       "alice-1",
       "alice-offline",
     ]);
-    expect(install.state.notesDoc).toEqual({ v: "alice edited offline" });
+    expect(install.state.notesDoc).toEqual(doc("alice edited offline"));
   });
 
   it("keeps adopting local data for the same account signing back in", async () => {
@@ -884,7 +944,7 @@ describe("SyncManager — shared-install account switching", () => {
     await bobsPhone.mgr.signup("bob@example.com", "pw");
     const recoveryKey = bobsPhone.mgr.snapshot().recoveryKey!;
 
-    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: { v: "alice notes" } });
+    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: doc("alice notes") });
     const a = makeDevice(api, "A", undefined, undefined, install);
     await a.mgr.signup("alice@example.com", "pw");
     await a.mgr.logout();
@@ -938,7 +998,7 @@ describe("SyncManager — unreadable owner marker", () => {
     const bobsPhone = makeDevice(api, "phone");
     await bobsPhone.mgr.signup("bob@example.com", "pw");
 
-    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: { v: "alice notes" } });
+    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: doc("alice notes") });
     install.owner.value = { garbage: true } as unknown as OwnerRecord;
     const b = makeDevice(api, "B", undefined, undefined, install);
     await b.mgr.login("bob@example.com", "pw");
@@ -959,29 +1019,29 @@ describe("SyncManager — unreadable owner marker", () => {
 describe("SyncManager — restore after a sign-in swap", () => {
   it("keeps a restored conflict copy as the current note after the next sync cycle", async () => {
     const api = new FakeBackend();
-    const bobsPhone = makeDevice(api, "phone", { notesDoc: { v: "bob current" } });
+    const bobsPhone = makeDevice(api, "phone", { notesDoc: doc("bob current") });
     await bobsPhone.mgr.signup("bob@example.com", "pw");
 
     // Bob signs in on a shared install where Alice's data was left behind → swap path.
-    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: { v: "alice notes" } });
+    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: doc("alice notes") });
     const a = makeDevice(api, "A", undefined, undefined, install);
     await a.mgr.signup("alice@example.com", "pw");
     await a.mgr.logout();
 
     const b = makeDevice(api, "B", undefined, undefined, install);
     await b.mgr.login("bob@example.com", "pw");
-    expect(install.state.notesDoc).toEqual({ v: "bob current" }); // Bob's own note pulled
+    expect(install.state.notesDoc).toEqual(doc("bob current")); // Bob's own note pulled
 
-    const ckey = await b.mgr.seedConflictForTest({ doc: { v: "restored" }, updated_at: 100 });
+    const ckey = await b.mgr.seedConflictForTest({ doc: doc("restored"), updated_at: 100 });
     await b.mgr.restoreConflict(ckey);
-    expect(install.state.notesDoc).toEqual({ v: "restored" });
+    expect(install.state.notesDoc).toEqual(doc("restored"));
 
     await b.mgr.syncNow();
-    expect(install.state.notesDoc).toEqual({ v: "restored" }); // not reverted locally
+    expect(install.state.notesDoc).toEqual(doc("restored")); // not reverted locally
 
     const c = makeDevice(api, "C");
     await c.mgr.login("bob@example.com", "pw");
-    expect(c.local.notesDoc).toEqual({ v: "restored" }); // and not reverted on the server
+    expect(c.local.notesDoc).toEqual(doc("restored")); // and not reverted on the server
   });
 });
 
@@ -1000,7 +1060,7 @@ describe("SyncManager — set-aside data is visible and restorable (M1)", () => 
     // is the owner tag of an account whose server record is gone, and re-registering the
     // same email mints a fresh ADK and therefore a different tag.
     const api = new FakeBackend();
-    const install = makeInstall({ tasks: [task("mine-1")], notesDoc: { v: "my notes" } });
+    const install = makeInstall({ tasks: [task("mine-1")], notesDoc: doc("my notes") });
     const a = makeDevice(api, "A", undefined, undefined, install);
     await a.mgr.signup("me@example.com", "pw");
     await a.mgr.deleteAccount();
@@ -1013,12 +1073,12 @@ describe("SyncManager — set-aside data is visible and restorable (M1)", () => 
     expect(snap.dataSetAsideThisSession).toBe(true); // …and says so
     expect(snap.stashedOwners).toHaveLength(1);
     expect(snap.stashedOwners[0].taskCount).toBe(1);
-    expect(snap.stashedOwners[0].notePreview).toBe("");
+    expect(snap.stashedOwners[0].notePreview).toBe("my notes");
   });
 
   it("restoreStash brings the data back and pushes it to the signed-in account", async () => {
     const api = new FakeBackend();
-    const install = makeInstall({ tasks: [task("mine-1")], notesDoc: { v: "my notes" } });
+    const install = makeInstall({ tasks: [task("mine-1")], notesDoc: doc("my notes") });
     const a = makeDevice(api, "A", undefined, undefined, install);
     await a.mgr.signup("me@example.com", "pw");
     await a.mgr.deleteAccount();
@@ -1029,7 +1089,7 @@ describe("SyncManager — set-aside data is visible and restorable (M1)", () => 
 
     await b.mgr.restoreStash(stashed.tag);
     expect(install.state.tasks.filter((t) => !t.deleted).map((t) => t.id)).toEqual(["mine-1"]);
-    expect(install.state.notesDoc).toEqual({ v: "my notes" });
+    expect(install.state.notesDoc).toEqual(doc("my notes"));
     expect(b.mgr.snapshot().dataSetAsideThisSession).toBe(false);
 
     // It reaches the cloud, so another device sees it too.
@@ -1037,7 +1097,7 @@ describe("SyncManager — set-aside data is visible and restorable (M1)", () => 
     const c = makeDevice(api, "C");
     await c.mgr.login("me@example.com", "pw");
     expect(c.local.tasks.filter((t) => !t.deleted).map((t) => t.id)).toEqual(["mine-1"]);
-    expect(c.local.notesDoc).toEqual({ v: "my notes" });
+    expect(c.local.notesDoc).toEqual(doc("my notes"));
   });
 
   it("restoreStash parks the current data so the swap is reversible", async () => {
@@ -1175,11 +1235,12 @@ describe("SyncManager — recovery key rotation (M3)", () => {
     const original = a.mgr.snapshot().recoveryKey!;
     a.mgr.dismissRecoveryKey();
 
-    await a.mgr.regenerateRecoveryKey();
-    const replacement = a.mgr.snapshot().recoveryKey!;
+    a.mgr.prepareRecoveryKey();
+    const replacement = a.mgr.snapshot().newRecoveryKey!;
+    expect(replacement).toBeTypeOf("string");
     expect(replacement).not.toBe(original);
-    expect(a.mgr.snapshot().recoveryKeyIsRotation).toBe(true);
-    a.mgr.dismissRecoveryKey();
+    await a.mgr.activateRecoveryKey("pw");
+    expect(a.mgr.snapshot().newRecoveryKey).toBeNull();
 
     // The old key no longer recovers the account…
     const b = makeDevice(api, "B");
@@ -1195,8 +1256,8 @@ describe("SyncManager — recovery key rotation (M3)", () => {
     const a = makeDevice(api, "A", { tasks: [task("t1")] });
     await a.mgr.signup("rot2@example.com", "pw");
     a.mgr.dismissRecoveryKey();
-    await a.mgr.regenerateRecoveryKey();
-    a.mgr.dismissRecoveryKey();
+    a.mgr.prepareRecoveryKey();
+    await a.mgr.activateRecoveryKey("pw");
 
     const b = makeDevice(api, "B");
     await b.mgr.login("rot2@example.com", "pw");
@@ -1235,7 +1296,7 @@ describe("SyncManager — signing out mid-cycle must not corrupt the account", (
     // captured before sign-out, and logout is client-side). The account's settings and
     // notes ciphertext is now undecryptable by every device, forever.
     const api = new FakeBackend();
-    const a = makeDevice(api, "A", { tasks: [task("t1")], notesDoc: { v: "real notes" } });
+    const a = makeDevice(api, "A", { tasks: [task("t1")], notesDoc: doc("real notes") });
 
     let release!: () => void;
     api.pushGate = new Promise<void>((r) => {
@@ -1495,5 +1556,1174 @@ describe("SyncManager — habits", () => {
     // the habit that was on screen is parked, not lost
     const parked = install.owner.value!.stash[install.owner.value!.tag!];
     expect((parked.habits ?? []).map((h) => h.id)).toEqual(["current"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Security and bug scan of 23 December 2026.
+// ---------------------------------------------------------------------------
+
+/** Hold back the next answer to `call`, and say when to let it go. */
+function hold(api: FakeBackend, call: "getManifest" | "pushBlob" | "refresh" | "getAccount") {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const real = (api[call] as (...a: unknown[]) => Promise<unknown>).bind(api);
+  let used = false;
+  (api as unknown as Record<string, unknown>)[call] = async (...args: unknown[]) => {
+    if (used) return real(...args);
+    used = true;
+    const answer = await real(...args); // carried out now, answered later
+    await gate;
+    return answer;
+  };
+  return release;
+}
+
+const notesOf = async (api: FakeBackend, email: string, pw = "pw") => {
+  const d = makeDevice(api, "reader");
+  await d.mgr.login(email, pw);
+  const copies: unknown[] = [];
+  for (const c of await d.mgr.listConflicts()) copies.push((await d.mgr.getConflict(c.key)).doc);
+  return { note: d.local.notesDoc, tasks: d.local.tasks.filter((t) => !t.deleted).map((t) => t.id), copies };
+};
+
+describe("SyncManager: the sign-in renews itself (5)", () => {
+  it("stores the new refresh token, so an app in use never runs out", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("renew@e.com", "pw");
+    const first = a.persist.value!.refreshToken;
+    api.failAuthOnce = true;
+    await a.mgr.syncNow();
+    const second = a.persist.value!.refreshToken;
+    expect(second).not.toBe(first);
+    // 30 days later the first one is over, and it doesn't matter any more
+    api.expired.add(first);
+    api.failAuthOnce = true;
+    await a.mgr.syncNow();
+    expect(a.mgr.snapshot().status).toBe("idle");
+    expect(a.mgr.snapshot().signInExpired).toBe(false);
+  });
+
+  it("keeps the token it has when the server sends none, or nonsense", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("renew2@e.com", "pw");
+    const first = a.persist.value!.refreshToken;
+    api.renewsRefresh = false; // the server as it is today
+    api.failAuthOnce = true;
+    await a.mgr.syncNow();
+    expect(a.persist.value!.refreshToken).toBe(first);
+    const real = api.refresh.bind(api);
+    for (const junk of ["", null, 7]) {
+      api.refresh = async (t) => ({ ...(await real(t)), refresh_token: junk as never });
+      api.failAuthOnce = true;
+      await a.mgr.syncNow();
+      expect(a.persist.value!.refreshToken).toBe(first);
+      expect(a.mgr.snapshot().status).toBe("idle");
+    }
+  });
+
+  it("says so when it did run out, without blinking at every new try", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("out@e.com", "pw");
+    api.failAuthOnce = true;
+    api.breakRefresh = true;
+    await a.mgr.syncNow();
+    expect(a.mgr.snapshot()).toMatchObject({ status: "needs-relogin", signInExpired: true, lastError: null });
+
+    const release = hold(api, "getManifest");
+    api.failAuthOnce = true;
+    const again = a.mgr.syncNow();
+    await flush();
+    expect(a.mgr.snapshot()).toMatchObject({ status: "needs-relogin", signInExpired: true });
+    release();
+    await again;
+
+    // A wrong password keeps the notice up; the right one takes it away.
+    await expect(a.mgr.login("out@e.com", "wrong")).rejects.toThrow();
+    expect(a.mgr.snapshot().signInExpired).toBe(true);
+    expect(a.mgr.snapshot().lastError).toMatch(/incorrect/i);
+    api.breakRefresh = false;
+    await a.mgr.login("out@e.com", "pw");
+    expect(a.mgr.snapshot()).toMatchObject({ status: "idle", signInExpired: false });
+  });
+
+  it("logging in again does not put this device's old note over newer ones", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("january") });
+    await a.mgr.signup("again@e.com", "pw");
+    const b = makeDevice(api, "B");
+    await b.mgr.login("again@e.com", "pw");
+    api.failAuthOnce = true;
+    api.breakRefresh = true;
+    await b.mgr.syncNow(); // b's sign-in is over
+    api.breakRefresh = false;
+    a.local.notesDoc = doc("january", "written since");
+    a.mgr.notifyNotesChanged(now());
+    await a.mgr.syncNow();
+
+    await b.mgr.login("again@e.com", "pw");
+    expect(b.local.notesDoc).toEqual(doc("january", "written since"));
+    await a.mgr.syncNow();
+    expect(a.local.notesDoc).toEqual(doc("january", "written since"));
+    expect(api.conflictKeys("again@e.com")).toHaveLength(0);
+  });
+
+  it("text typed on this device while it was signed out of sync still gets there", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("one") });
+    await a.mgr.signup("offline@e.com", "pw");
+    api.failAuthOnce = true;
+    api.breakRefresh = true;
+    await a.mgr.syncNow();
+    a.local.notesDoc = doc("one", "two");
+    a.mgr.notifyNotesChanged(now());
+    api.breakRefresh = false;
+    await a.mgr.login("offline@e.com", "pw");
+    expect((await notesOf(api, "offline@e.com")).note).toEqual(doc("one", "two"));
+  });
+});
+
+describe("SyncManager: several tabs of the web app (6a)", () => {
+  function twoTabs(api: FakeBackend, install = makeInstall({ tasks: [task("t1")], notesDoc: doc("private") })) {
+    const saved = { value: null as SyncPersist | null };
+    // Each tab has its own memory of the app data; the owner record is shared storage.
+    const tab = (name: string, state = install.state) =>
+      makeDevice(api, name, undefined, undefined, { state: { ...state }, owner: install.owner }, saved);
+    return { saved, tab, install };
+  }
+
+  it("logging out in one tab ends the other one, also when it slept through it", async () => {
+    const api = new FakeBackend();
+    const { saved, tab } = twoTabs(api);
+    const one = tab("1");
+    await one.mgr.signup("alice@e.com", "pw");
+    const two = tab("2");
+    await two.mgr.init();
+    expect(two.mgr.snapshot().status).toBe("idle");
+
+    await one.mgr.logout();
+    expect(saved.value).toBeNull();
+    await two.mgr.refreshAccount(); // what the window does when it gets the focus
+    await two.mgr.syncNow();
+    expect(saved.value).toBeNull(); // used to be back, with tokens and key
+    expect(two.mgr.snapshot()).toMatchObject({ status: "signed-out", email: null });
+    expect(two.ctl.restarts).toBe(1);
+  });
+
+  it("nor does a sync that was already running put the session back", async () => {
+    const api = new FakeBackend();
+    const { saved, tab } = twoTabs(api);
+    const one = tab("1");
+    await one.mgr.signup("alice@e.com", "pw");
+    const two = tab("2");
+    await two.mgr.init();
+    const release = hold(api, "getManifest");
+    const run = two.mgr.syncNow();
+    await flush();
+    await one.mgr.logout();
+    release();
+    await run;
+    expect(saved.value).toBeNull();
+    expect(two.mgr.snapshot().status).toBe("signed-out");
+  });
+
+  it("the browser's message about the change is enough", async () => {
+    const api = new FakeBackend();
+    const { saved, tab } = twoTabs(api);
+    const one = tab("1");
+    await one.mgr.signup("alice@e.com", "pw");
+    const two = tab("2");
+    await two.mgr.init();
+    const mine = saved.value;
+    await one.mgr.logout();
+    saved.value = mine; // tab two was just saving when tab one logged out
+    await two.mgr.savedSessionChanged(true);
+    expect(saved.value).toBeNull();
+    expect(two.mgr.snapshot().status).toBe("signed-out");
+    expect(two.ctl.restarts).toBe(1);
+  });
+
+  it("someone else signing in ends the old tab and leaves their session alone", async () => {
+    const api = new FakeBackend();
+    const { saved, tab, install } = twoTabs(api);
+    const one = tab("1");
+    await one.mgr.signup("alice@e.com", "pw");
+    const old = tab("old");
+    await old.mgr.init();
+    await one.mgr.logout();
+    await one.mgr.signup("bob@e.com", "pw2");
+    one.local.notesDoc = doc("bob's secret");
+    one.mgr.notifyNotesChanged(now());
+    await one.mgr.syncNow();
+    const bobs = JSON.stringify(saved.value);
+
+    await old.mgr.syncNow();
+    expect(JSON.stringify(saved.value)).toBe(bobs);
+    expect(old.mgr.snapshot().status).toBe("signed-out");
+    expect(install.owner.value?.tag).toBeTypeOf("string");
+    expect(JSON.stringify(await notesOf(api, "alice@e.com"))).not.toContain("bob");
+  });
+
+  it("a session an older version put back does not adopt the next person's data", async () => {
+    // A tab with the old code can still do this until it is reloaded.
+    const api = new FakeBackend();
+    const { saved, tab, install } = twoTabs(api);
+    const one = tab("1");
+    await one.mgr.signup("alice@e.com", "pw");
+    const alices = saved.value;
+    await one.mgr.logout();
+    await one.mgr.signup("bob@e.com", "pw2");
+    saved.value = alices;
+
+    const next = tab("next", { ...install.state, tasks: [task("bob-task")], notesDoc: doc("bob's secret") });
+    await next.mgr.init();
+    expect(next.local.notesDoc).toEqual(doc("private")); // alice's own, from what was set aside
+    expect(next.mgr.snapshot().stashedOwners).toHaveLength(1); // bob's is kept for bob
+    expect(JSON.stringify(await notesOf(api, "alice@e.com"))).not.toContain("bob");
+  });
+
+  it("stays signed in when the same account is used in both, and takes over renewed tokens", async () => {
+    const api = new FakeBackend();
+    const { saved, tab } = twoTabs(api);
+    const one = tab("1");
+    await one.mgr.signup("alice@e.com", "pw");
+    const two = tab("2");
+    await two.mgr.init();
+    const old = two.persist.value!.refreshToken;
+    api.failAuthOnce = true;
+    await one.mgr.syncNow();
+    expect(saved.value!.refreshToken).not.toBe(old);
+    api.expired.add(old);
+    await two.mgr.savedSessionChanged(false);
+    api.failAuthOnce = true;
+    await two.mgr.syncNow();
+    expect(two.mgr.snapshot().status).toBe("idle");
+    expect(two.ctl.restarts + one.ctl.restarts).toBe(0);
+  });
+
+  it("a signed-out tab starts again when another one signs in, but never while it signs in itself", async () => {
+    const api = new FakeBackend();
+    const { tab } = twoTabs(api);
+    const one = tab("1");
+    const two = tab("2");
+    await two.mgr.init();
+    await one.mgr.signup("alice@e.com", "pw");
+    await two.mgr.savedSessionChanged(false);
+    expect(two.ctl.restarts).toBe(1);
+
+    const three = tab("3");
+    const release = hold(api, "getAccount");
+    const signingIn = three.mgr.login("alice@e.com", "pw");
+    await flush();
+    await three.mgr.savedSessionChanged(true);
+    await three.mgr.savedSessionChanged(false);
+    release();
+    await signingIn;
+    expect(three.ctl.restarts).toBe(0);
+    expect(three.mgr.snapshot().status).toBe("idle");
+  });
+
+  it("a session that could not be saved yet is not mistaken for a sign-out", async () => {
+    const api = new FakeBackend();
+    const { saved, tab } = twoTabs(api);
+    const one = tab("1");
+    one.ctl.failSave = true;
+    await one.mgr.signup("alice@e.com", "pw");
+    expect(one.mgr.snapshot().email).toBe("alice@e.com");
+    one.ctl.failSave = false;
+    await one.mgr.syncNow();
+    expect(one.mgr.snapshot().status).toBe("idle");
+    expect(saved.value).not.toBeNull();
+  });
+});
+
+describe("SyncManager: switching accounts, step by step on disk", () => {
+  async function aliceLeft(api: FakeBackend) {
+    const install = makeInstall({ tasks: [task("alice-task")], notesDoc: doc("alice private") });
+    install.disk = JSON.parse(JSON.stringify(install.state)) as LocalSnapshot;
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("alice@e.com", "pw");
+    await a.mgr.logout();
+    return install;
+  }
+
+  it("the previous person's data is off the disk before the next one's session is saved", async () => {
+    // Saving the session makes every other tab reload, and they read the disk. This used to
+    // leave half a second in which they found the old notes under the new name.
+    const api = new FakeBackend();
+    const install = await aliceLeft(api);
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    let atSave = "";
+    b.ctl.duringSave = () => (atSave = JSON.stringify(install.disk));
+    await b.mgr.signup("bob@e.com", "pw");
+    expect(atSave).not.toBe("");
+    expect(atSave).not.toContain("alice");
+  });
+
+  it("closing the app at any step in between mixes nobody's data up", async () => {
+    for (let step = 1; ; step++) {
+      const api = new FakeBackend();
+      const install = await aliceLeft(api);
+      const bobsPhone = makeDevice(api, "phone", { notesDoc: doc("bob private") });
+      await bobsPhone.mgr.signup("bob@e.com", "pw");
+      // Bob was here before, and his own copy is set aside as well.
+      const b0 = makeDevice(api, "B0", undefined, undefined, install);
+      await b0.mgr.login("bob@e.com", "pw");
+      await b0.mgr.logout();
+      const a1 = makeDevice(api, "A1", undefined, undefined, install);
+      await a1.mgr.login("alice@e.com", "pw");
+      await a1.mgr.logout();
+
+      // Now Bob signs in, and the app is closed right after the n-th write to the owner record.
+      const b = makeDevice(api, "B", undefined, undefined, install);
+      let n = 0;
+      let left: { disk: LocalSnapshot; owner: OwnerRecord } | null = null;
+      b.ctl.ownerSaved = (r) => {
+        if (++n === step) left = JSON.parse(JSON.stringify({ disk: install.disk, owner: r }));
+      };
+      await b.mgr.login("bob@e.com", "pw");
+      if (!left) {
+        expect(step).toBeGreaterThan(2); // there is more than one step to be closed at
+        return;
+      }
+      const { disk, owner } = left as { disk: LocalSnapshot; owner: OwnerRecord };
+      for (const [who, other] of [["alice", "bob"], ["bob", "alice"]]) {
+        const reopened: Install = {
+          state: JSON.parse(JSON.stringify(disk)) as LocalSnapshot,
+          owner: { value: JSON.parse(JSON.stringify(owner)) as OwnerRecord, failLoad: false },
+        };
+        const d = makeDevice(api, `${who} again`, undefined, undefined, reopened);
+        await d.mgr.login(`${who}@e.com`, "pw");
+        const label = `${who} after step ${step}`;
+        expect(JSON.stringify(reopened.state), label).toContain(`${who} private`);
+        expect(JSON.stringify(reopened.state), label).not.toContain(`${other} private`);
+      }
+    }
+  });
+});
+
+describe("SyncManager: an account switch cut short while an older session is still saved", () => {
+  it("does not take the next person's data for the first one's", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ notesDoc: doc("alice private") });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("alice@e.com", "pw");
+    const tag = install.owner.value!.tag!;
+    // Her sign-in had run out, bob was signing in, and the app closed after his data was put in.
+    install.owner.value = {
+      tag: "unknown-owner",
+      stash: { [tag]: { tasks: [], notesDoc: doc("alice private"), habits: [], savedAt: 5 } },
+    };
+    install.state.notesDoc = doc("bob private");
+    const next = makeDevice(api, "A2", undefined, undefined, install);
+    next.persist.value = a.persist.value;
+    await next.mgr.init();
+    expect(install.state.notesDoc).toEqual(doc("alice private"));
+    expect(JSON.stringify(await notesOf(api, "alice@e.com"))).not.toContain("bob");
+    expect(JSON.stringify(install.owner.value)).toContain("bob private"); // set aside, not lost
+  });
+});
+
+describe("SyncManager: log out and erase (6b), delete and erase (39)", () => {
+  it("removes this account's data and nobody else's", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: doc("alice") });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("alice@e.com", "pw");
+    await a.mgr.logout();
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("bob@e.com", "pw");
+    install.state.notesDoc = doc("bob");
+    b.mgr.notifyNotesChanged(now());
+
+    expect(await b.mgr.logoutAndErase()).toBe(true);
+    expect(install.state.notesDoc).toBeNull();
+    expect(install.state.tasks).toEqual([]);
+    expect(b.persist.value).toBeNull();
+    expect(b.mgr.snapshot().status).toBe("signed-out");
+    expect(b.ctl.erased).toEqual([{ includeKeys: false }]);
+    expect(b.ctl.restarts).toBe(1);
+    expect(JSON.stringify(install.owner.value)).not.toContain('"bob"');
+    expect(b.mgr.snapshot().stashedOwners.map((s) => s.notePreview)).toEqual(["alice"]);
+    // and it was uploaded first
+    expect((await notesOf(api, "bob@e.com")).note).toEqual(doc("bob"));
+  });
+
+  it("restoring set-aside data after an erase keeps what was written since", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ notesDoc: doc("bob") });
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("bob@e.com", "pw");
+    const others = (note: string, savedAt: number) => ({ tasks: [], notesDoc: doc(note), habits: [], savedAt });
+    install.owner.value = { ...install.owner.value!, stash: { a: others("alice", 1), c: others("carol", 2) } };
+    expect(await b.mgr.logoutAndErase(true)).toBe(true);
+
+    // Nobody owns the data in the app now, so there is no account to set it aside for.
+    install.state.notesDoc = doc("written without an account");
+    await b.mgr.restoreStash("a");
+    await b.mgr.restoreStash("c");
+    expect(install.state.notesDoc).toEqual(doc("carol"));
+    expect(b.mgr.snapshot().stashedOwners.map((s) => s.notePreview).sort()).toEqual([
+      "alice",
+      "written without an account",
+    ]);
+  });
+
+  it("erases nothing while something is only here, until told to", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("one") });
+    await a.mgr.signup("only@e.com", "pw");
+    expect(a.mgr.snapshot().notUploaded).toBe(false);
+    a.local.notesDoc = doc("one", "two");
+    a.mgr.notifyNotesChanged(now());
+    expect(a.mgr.snapshot().notUploaded).toBe(true);
+    api.transientFail = 5;
+    expect(await a.mgr.logoutAndErase()).toBe(false);
+    expect(a.local.notesDoc).toEqual(doc("one", "two"));
+    expect(a.mgr.snapshot().email).toBe("only@e.com");
+    expect(a.ctl.erased).toEqual([]);
+    expect(await a.mgr.logoutAndErase(true)).toBe(true);
+    expect(a.local.notesDoc).toBeNull();
+  });
+
+  it("an account without a subscription has never uploaded anything", async () => {
+    const api = new FakeBackend();
+    api.billingEnabled = true;
+    api.syncAllowed = false;
+    const a = makeDevice(api, "A", { notesDoc: doc("only copy") });
+    await a.mgr.signup("free@e.com", "pw");
+    expect(a.mgr.snapshot()).toMatchObject({ status: "paused", notUploaded: true });
+    expect(await a.mgr.logoutAndErase()).toBe(false);
+    expect(a.local.notesDoc).toEqual(doc("only copy"));
+  });
+
+  it("a sync that is still running can't bring the data back", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("one") });
+    await a.mgr.signup("late@e.com", "pw");
+    const release = hold(api, "getManifest");
+    const run = a.mgr.syncNow();
+    await flush();
+    const erased = a.mgr.logoutAndErase(true);
+    release();
+    await run;
+    await erased;
+    await a.mgr.syncNow();
+    expect(a.local.notesDoc).toBeNull();
+    expect(a.persist.value).toBeNull();
+  });
+
+  it("deleting the account with erase also clears the rest of the device, and the saved keys", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("one") });
+    await a.mgr.signup("gone@e.com", "pw");
+    await a.mgr.deleteAccount(true);
+    expect(a.ctl.erased).toEqual([{ includeKeys: true }]);
+    expect(a.ctl.restarts).toBe(1);
+
+    const b = makeDevice(api, "B", { notesDoc: doc("one") });
+    await b.mgr.signup("gone2@e.com", "pw");
+    await b.mgr.deleteAccount(true, false);
+    expect(b.ctl.erased).toEqual([{ includeKeys: false }]);
+
+    const c = makeDevice(api, "C", { notesDoc: doc("one") });
+    await c.mgr.signup("gone3@e.com", "pw");
+    await c.mgr.deleteAccount();
+    expect(c.ctl.erased).toEqual([]);
+    expect(c.ctl.restarts).toBe(0);
+  });
+
+  it("says so when something couldn't be erased, and signs out all the same", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("one") });
+    await a.mgr.signup("stuck@e.com", "pw");
+    a.ctl.failErase = true;
+    await expect(a.mgr.deleteAccount(true)).rejects.toMatchObject({ code: "erase_incomplete" });
+    expect(api.users.has("stuck@e.com")).toBe(false);
+    expect(a.mgr.snapshot().status).toBe("signed-out");
+    expect(a.persist.value).toBeNull();
+    expect(a.ctl.restarts).toBe(0); // the message has to stay on screen
+  });
+
+  it("what couldn't be erased still belongs to the account, not to the next person", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ notesDoc: doc("left behind") });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("left@e.com", "pw");
+    a.ctl.failErase = true;
+    await expect(a.mgr.logoutAndErase(true)).rejects.toMatchObject({ code: "erase_incomplete" });
+    install.state.notesDoc = doc("left behind"); // the disk still had it
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("next@e.com", "pw");
+    expect(install.state.notesDoc).toBeNull();
+    expect((await notesOf(api, "next@e.com")).note).toBeNull();
+  });
+});
+
+describe("SyncManager: replacing the recovery key (13, 36)", () => {
+  it("needs the current password, and changes nothing without it", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("key@e.com", "pw");
+    const old = a.mgr.snapshot().recoveryKey!;
+    a.mgr.prepareRecoveryKey();
+    const next = a.mgr.snapshot().newRecoveryKey!;
+    await expect(a.mgr.activateRecoveryKey("not it")).rejects.toMatchObject({ code: "wrong_password" });
+    // Still signed in, the key stays on screen, and typing the right password uses that one.
+    expect(a.mgr.snapshot()).toMatchObject({ status: "idle", newRecoveryKey: next, newRecoveryKeyUnsure: false });
+    const b = makeDevice(api, "B");
+    await b.mgr.recover("key@e.com", old, "pw"); // the old key still works
+    const c = makeDevice(api, "C");
+    await c.mgr.login("key@e.com", "pw");
+    c.mgr.prepareRecoveryKey();
+    const mine = c.mgr.snapshot().newRecoveryKey!;
+    await c.mgr.activateRecoveryKey("pw");
+    const d = makeDevice(api, "D");
+    await d.mgr.recover("key@e.com", mine, "pw");
+    expect(d.mgr.snapshot().status).toBe("idle");
+  });
+
+  it("shows the key first, so a lost answer can't lock anyone out", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("lost@e.com", "pw");
+    a.mgr.prepareRecoveryKey();
+    const next = a.mgr.snapshot().newRecoveryKey!;
+    expect(next).toBeTypeOf("string"); // before anything was sent
+    api.loseAnswer = "rotateRecovery";
+    await expect(a.mgr.activateRecoveryKey("pw")).rejects.toMatchObject({ code: "no_answer" });
+    expect(a.mgr.snapshot()).toMatchObject({ newRecoveryKey: next, newRecoveryKeyUnsure: true });
+    // Neither closing nor starting over may take away what could be the only working key.
+    a.mgr.cancelRecoveryKey();
+    a.mgr.prepareRecoveryKey();
+    expect(a.mgr.snapshot().newRecoveryKey).toBe(next);
+    await a.mgr.activateRecoveryKey("pw");
+    expect(a.mgr.snapshot()).toMatchObject({ newRecoveryKey: null, newRecoveryKeyUnsure: false });
+    const b = makeDevice(api, "B");
+    await b.mgr.recover("lost@e.com", next, "pw2");
+    expect(b.mgr.snapshot().status).toBe("idle");
+  });
+
+  it("can be called off, and says when to wait", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("off@e.com", "pw");
+    const old = a.mgr.snapshot().recoveryKey!;
+    a.mgr.prepareRecoveryKey();
+    api.rotateRecovery = async () => {
+      throw new ApiError(429, "slow down");
+    };
+    await expect(a.mgr.activateRecoveryKey("pw")).rejects.toMatchObject({ code: "too_many_tries" });
+    a.mgr.cancelRecoveryKey();
+    expect(a.mgr.snapshot().newRecoveryKey).toBeNull();
+    const b = makeDevice(api, "B");
+    await b.mgr.recover("off@e.com", old, "pw2");
+    expect(b.mgr.snapshot().status).toBe("idle");
+  });
+});
+
+describe("SyncManager: a password reset whose answer gets lost (37)", () => {
+  async function account(api: FakeBackend) {
+    const a = makeDevice(api, "A", { notesDoc: doc("secret") });
+    await a.mgr.signup("reset@e.com", "old");
+    return a.mgr.snapshot().recoveryKey!;
+  }
+
+  it("finds out by itself that it worked, and shows the new recovery key", async () => {
+    const api = new FakeBackend();
+    const key = await account(api);
+    const b = makeDevice(api, "B");
+    api.loseAnswer = "recoverComplete";
+    await b.mgr.recover("reset@e.com", key, "new");
+    expect(b.mgr.snapshot().status).toBe("idle");
+    expect(b.local.notesDoc).toEqual(doc("secret"));
+    const next = b.mgr.snapshot().recoveryKey!;
+    const c = makeDevice(api, "C");
+    await c.mgr.recover("reset@e.com", next, "newer");
+    expect(c.mgr.snapshot().status).toBe("idle");
+  });
+
+  it("without a connection it points to the new password, which then brings the new key", async () => {
+    const api = new FakeBackend();
+    const key = await account(api);
+    const b = makeDevice(api, "B");
+    api.loseAnswer = "recoverComplete";
+    api.offline = true;
+    await expect(b.mgr.recover("reset@e.com", key, "new")).rejects.toThrow();
+    expect(b.mgr.snapshot().lastError).toMatch(/log in with your new password/i);
+    api.offline = false;
+    // Trying the reset again fails, because it had worked. It must not blame the key.
+    await expect(b.mgr.recover("reset@e.com", key, "new")).rejects.toThrow();
+    expect(b.mgr.snapshot().lastError).toMatch(/already/i);
+    await b.mgr.login("reset@e.com", "new");
+    expect(b.mgr.snapshot()).toMatchObject({ status: "idle", recoveryKeyIsRotation: true });
+    const c = makeDevice(api, "C");
+    await c.mgr.recover("reset@e.com", b.mgr.snapshot().recoveryKey!, "newer");
+    expect(c.mgr.snapshot().status).toBe("idle");
+  });
+
+  it("says so when the reset never reached the server, and the old key still works", async () => {
+    const api = new FakeBackend();
+    const key = await account(api);
+    const b = makeDevice(api, "B");
+    const real = api.recoverComplete.bind(api);
+    api.recoverComplete = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    await expect(b.mgr.recover("reset@e.com", key, "new")).rejects.toMatchObject({ code: "not_done" });
+    api.recoverComplete = real;
+    await b.mgr.recover("reset@e.com", key, "new");
+    expect(b.mgr.snapshot().status).toBe("idle");
+  });
+});
+
+describe("SyncManager: changes made at an unlucky moment (18)", () => {
+  it("while the sync state is being saved: tasks, habits, settings and notes all survive", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { tasks: [task("first"), task("second")], notesDoc: doc("one") });
+    await a.mgr.signup("save@e.com", "pw");
+    const habit: Habit = { id: "h", name: "Walk", order: 0, created_at: now(), updated_at: now(), meta_at: now(), days: {} };
+    a.ctl.duringSave = () => {
+      a.local.tasks = [{ ...a.local.tasks[0], deleted: true, updated_at: now() }, a.local.tasks[1], task("third")];
+      a.mgr.notifyTasksChanged();
+      a.local.habits = [habit];
+      a.mgr.notifyHabitsChanged();
+      a.local.settings = { ...a.local.settings, theme: "dark" };
+      a.mgr.notifySettingsChanged(now());
+      a.local.notesDoc = doc("one", "two");
+      a.mgr.notifyNotesChanged(now());
+    };
+    await a.mgr.syncNow();
+    const live = () => a.local.tasks.filter((t) => !t.deleted).map((t) => t.id).sort();
+    expect(live()).toEqual(["second", "third"]);
+    expect(a.local.habits.map((h) => h.id)).toEqual(["h"]);
+    expect(a.local.settings.theme).toBe("dark");
+    expect(a.local.notesDoc).toEqual(doc("one", "two"));
+    expect(a.mgr.snapshot().notUploaded).toBe(true);
+    await a.mgr.syncNow();
+    expect(a.mgr.snapshot().notUploaded).toBe(false);
+    const b = await notesOf(api, "save@e.com");
+    expect(b.tasks.sort()).toEqual(["second", "third"]);
+    expect(b.note).toEqual(doc("one", "two"));
+  });
+
+  it("typing on while another device's note comes in keeps a backup of that note", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("start") });
+    await a.mgr.signup("type@e.com", "pw");
+    const b = makeDevice(api, "B");
+    await b.mgr.login("type@e.com", "pw");
+    b.local.notesDoc = doc("start", "from b");
+    b.mgr.notifyNotesChanged(now());
+    await b.mgr.syncNow();
+
+    const release = hold(api, "getManifest");
+    const run = a.mgr.syncNow();
+    await flush();
+    a.local.notesDoc = doc("start", "typed on a");
+    a.mgr.notifyNotesChanged(now());
+    release();
+    await run;
+    await a.mgr.syncNow();
+    const seen = await notesOf(api, "type@e.com");
+    expect(seen.note).toEqual(doc("start", "typed on a"));
+    expect(seen.copies).toEqual([doc("start", "from b")]); // was gone without a trace
+  });
+
+  it("typing on in our own note makes no backup of it", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("start") });
+    await a.mgr.signup("own@e.com", "pw");
+    for (let i = 0; i < 5; i++) {
+      a.local.notesDoc = doc("start", `draft ${i}`);
+      a.mgr.notifyNotesChanged(now());
+      a.ctl.duringSave = () => {
+        a.local.notesDoc = doc("start", `draft ${i} and more`);
+        a.mgr.notifyNotesChanged(now());
+      };
+      await a.mgr.syncNow();
+    }
+    await a.mgr.syncNow();
+    expect((await notesOf(api, "own@e.com")).note).toEqual(doc("start", "draft 4 and more"));
+    expect(api.conflictKeys("own@e.com")).toHaveLength(0);
+  });
+
+  it("a change on a device whose clock runs behind counts as a change", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("one") });
+    await a.mgr.signup("slow@e.com", "pw");
+    a.local.notesDoc = doc("one", "two");
+    a.mgr.notifyNotesChanged(1); // long before the time of the note it changes
+    a.local.settings = { ...a.local.settings, theme: "dark" };
+    a.mgr.notifySettingsChanged(1);
+    await a.mgr.syncNow();
+    const b = makeDevice(api, "B");
+    await b.mgr.login("slow@e.com", "pw");
+    expect(b.local.notesDoc).toEqual(doc("one", "two"));
+    expect(b.local.settings.theme).toBe("dark");
+  });
+
+  it("restoring set-aside data while a sync is running is not undone by it", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ tasks: [task("mine")], notesDoc: doc("mine") });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("me@e.com", "pw");
+    await a.mgr.deleteAccount();
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.signup("me@e.com", "pw");
+    const release = hold(api, "getManifest");
+    const run = b.mgr.syncNow();
+    await flush();
+    await b.mgr.restoreStash(b.mgr.snapshot().stashedOwners[0].tag);
+    release();
+    await run;
+    expect(install.state.notesDoc).toEqual(doc("mine"));
+    expect(install.state.tasks.map((t) => t.id)).toEqual(["mine"]);
+    await b.mgr.syncNow();
+    expect((await notesOf(api, "me@e.com")).note).toEqual(doc("mine"));
+  });
+});
+
+describe("SyncManager: closing the app before it could sync", () => {
+  /** What comes back from the desktop app's file: every object with its fields sorted. */
+  function fromFile<T>(v: T): T {
+    const sort = (x: unknown): unknown =>
+      Array.isArray(x)
+        ? x.map(sort)
+        : x !== null && typeof x === "object"
+          ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, y]) => [k, sort(y)]))
+          : x;
+    return sort(JSON.parse(JSON.stringify(v))) as T;
+  }
+
+  /** The same app data and saved session, in a freshly started app. */
+  function restart(api: FakeBackend, d: Device, install: Install) {
+    install.state.notesDoc = fromFile(install.state.notesDoc);
+    install.owner.value = fromFile(install.owner.value);
+    const next = makeDevice(api, "restarted", undefined, undefined, install, undefined);
+    next.persist.value = fromFile(d.persist.value);
+    return next;
+  }
+
+  it("a restart on its own uploads nothing and makes no backups", async () => {
+    const api = new FakeBackend();
+    const { a, b, install } = await twoDevices(api, "plain@e.com");
+    let d = a;
+    for (let i = 0; i < 4; i++) {
+      const before = api.pushes;
+      d = restart(api, d, install);
+      await d.mgr.init();
+      expect(api.pushes).toBe(before);
+      // and the other device writing in between is an ordinary change
+      b.local.notesDoc = doc("one", `from b ${i}`);
+      b.mgr.notifyNotesChanged(now());
+      await b.mgr.syncNow();
+      d = restart(api, d, install);
+      await d.mgr.init();
+      expect(JSON.stringify(install.state.notesDoc)).toContain(`from b ${i}`);
+    }
+    expect(api.conflictKeys("plain@e.com")).toHaveLength(0);
+  });
+
+  async function twoDevices(api: FakeBackend, email: string) {
+    const install = makeInstall({ notesDoc: doc("one") });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup(email, "pw");
+    const b = makeDevice(api, "B");
+    await b.mgr.login(email, "pw");
+    return { a, b, install };
+  }
+
+  it("text typed just before is still there, and is uploaded", async () => {
+    const api = new FakeBackend();
+    const { a, install } = await twoDevices(api, "quit@e.com");
+    install.state.notesDoc = doc("one", "last words");
+    a.mgr.notifyNotesChanged(now()); // saved on disk, never synced
+    const a2 = restart(api, a, install);
+    await a2.mgr.init();
+    expect(install.state.notesDoc).toEqual(doc("one", "last words"));
+    const seen = await notesOf(api, "quit@e.com");
+    expect(seen.note).toEqual(doc("one", "last words"));
+    expect(seen.copies).toEqual([]);
+  });
+
+  it("and is kept as a backup when another device wrote something newer", async () => {
+    const api = new FakeBackend();
+    const { a, b, install } = await twoDevices(api, "quit2@e.com");
+    install.state.notesDoc = doc("one", "last words");
+    a.mgr.notifyNotesChanged(now());
+    b.local.notesDoc = doc("one", "newer");
+    b.mgr.notifyNotesChanged(now());
+    await b.mgr.syncNow();
+    const a2 = restart(api, a, install);
+    await a2.mgr.init();
+    const seen = await notesOf(api, "quit2@e.com");
+    expect([seen.note, ...seen.copies]).toEqual(expect.arrayContaining([doc("one", "last words"), doc("one", "newer")]));
+  });
+
+  it("also with what 0.2.66 left behind, which has no fingerprint", async () => {
+    const api = new FakeBackend();
+    const { a, install } = await twoDevices(api, "quit3@e.com");
+    install.state.notesDoc = doc("one", "typed before the update");
+    const a2 = restart(api, a, install);
+    const { versions, notesBaseUpdatedAt } = a2.persist.value!.state;
+    a2.persist.value!.state = { versions, notesBaseUpdatedAt };
+    await a2.mgr.init();
+    expect(install.state.notesDoc).toEqual(doc("one", "typed before the update"));
+    expect((await notesOf(api, "quit3@e.com")).note).toEqual(doc("one", "typed before the update"));
+  });
+
+  it("a note that came in but was not saved yet is not replaced by the old one", async () => {
+    const api = new FakeBackend();
+    const { a, b, install } = await twoDevices(api, "quit4@e.com");
+    b.local.notesDoc = doc("one", "from b");
+    b.mgr.notifyNotesChanged(now());
+    await b.mgr.syncNow();
+    await a.mgr.syncNow();
+    install.state.notesDoc = doc("one"); // the file still holds what it held before
+    const a2 = restart(api, a, install);
+    await a2.mgr.init();
+    expect(install.state.notesDoc).toEqual(doc("one", "from b"));
+    expect((await notesOf(api, "quit4@e.com")).note).toEqual(doc("one", "from b"));
+  });
+
+  it("closing after typing over a note that was just coming in loses neither", async () => {
+    const api = new FakeBackend();
+    const { a, b, install } = await twoDevices(api, "quit5@e.com");
+    b.local.notesDoc = doc("one", "from b");
+    b.mgr.notifyNotesChanged(now());
+    await b.mgr.syncNow();
+    for (const when of ["network", "save"]) {
+      const type = () => {
+        install.state.notesDoc = doc("one", `typed during ${when}`);
+        a.mgr.notifyNotesChanged(now());
+      };
+      if (when === "save") a.ctl.duringSave = type;
+      const release = hold(api, "getManifest");
+      const run = a.mgr.syncNow();
+      await flush();
+      if (when === "network") type();
+      release();
+      await run;
+      const a2 = restart(api, a, install);
+      await a2.mgr.init();
+      const seen = await notesOf(api, "quit5@e.com");
+      expect([seen.note, ...seen.copies], when).toEqual(
+        expect.arrayContaining([doc("one", "from b"), doc("one", `typed during ${when}`)]),
+      );
+    }
+  });
+});
+
+describe("SyncManager: a full list of notes backups (19) and keepNotesCopy", () => {
+  /** b edits the note without having seen a's longer text. */
+  async function conflict(api: FakeBackend, email: string, install = makeInstall()) {
+    const a = makeDevice(api, "A", { notesDoc: doc("start") });
+    await a.mgr.signup(email, "pw");
+    const b = makeDevice(api, "B", undefined, undefined, install);
+    await b.mgr.login(email, "pw");
+    a.local.notesDoc = doc("start", "a long paragraph");
+    a.mgr.notifyNotesChanged(now());
+    await a.mgr.syncNow();
+    b.local.notesDoc = doc("start", "short");
+    b.mgr.notifyNotesChanged(now());
+    return { a, b, install };
+  }
+
+  it("the losing text stays on this device, is shown with the others and can be restored", async () => {
+    const api = new FakeBackend();
+    const { b, install } = await conflict(api, "full@e.com");
+    api.copyLimit = 0;
+    await b.mgr.syncNow();
+    expect(b.mgr.snapshot()).toMatchObject({ status: "idle", keptNotes: 1, hadNotesConflict: true, notUploaded: true });
+    const [copy] = await b.mgr.listConflicts();
+    expect(copy.onThisDevice).toBe(true);
+    expect((await b.mgr.getConflict(copy.key)).doc).toEqual(doc("start", "a long paragraph"));
+
+    // It survives a restart and a sign-out, and stays with its account.
+    await b.mgr.logout();
+    expect(b.mgr.snapshot().keptNotes).toBe(0);
+    const other = makeDevice(api, "other", undefined, undefined, install);
+    await other.mgr.signup("someone@e.com", "pw");
+    expect(other.mgr.snapshot().keptNotes).toBe(0);
+    await other.mgr.logout();
+    const again = makeDevice(api, "B2", undefined, undefined, install);
+    await again.mgr.login("full@e.com", "pw");
+    expect(again.mgr.snapshot().keptNotes).toBeGreaterThanOrEqual(1);
+    const mine = (await again.mgr.listConflicts()).find((c) => c.onThisDevice)!;
+    await again.mgr.restoreConflict(mine.key);
+    expect(install.state.notesDoc).toEqual(doc("start", "a long paragraph"));
+    expect((await notesOf(api, "full@e.com")).note).toEqual(doc("start", "a long paragraph"));
+  });
+
+  it("goes to the server as soon as there is room", async () => {
+    const api = new FakeBackend();
+    const { b } = await conflict(api, "room@e.com");
+    const old = await b.mgr.seedConflictForTest({ doc: doc("old backup"), updated_at: 5 });
+    api.copyLimit = 1;
+    await b.mgr.syncNow();
+    expect(b.mgr.snapshot().keptNotes).toBe(1);
+    await b.mgr.discardConflict(old);
+    expect(b.mgr.snapshot()).toMatchObject({ keptNotes: 0, notUploaded: false });
+    expect((await notesOf(api, "room@e.com")).copies).toEqual([doc("start", "a long paragraph")]);
+  });
+
+  it("doesn't send a refused backup again with every sync", async () => {
+    const api = new FakeBackend();
+    const { b } = await conflict(api, "quiet@e.com");
+    api.copyLimit = 0;
+    await b.mgr.syncNow();
+    const before = api.pushes;
+    for (let i = 0; i < 5; i++) await b.mgr.syncNow();
+    expect(api.pushes).toBe(before);
+    expect(b.mgr.snapshot().keptNotes).toBe(1);
+  });
+
+  it("can be thrown away without a connection", async () => {
+    const api = new FakeBackend();
+    const { b } = await conflict(api, "toss@e.com");
+    api.copyLimit = 0;
+    await b.mgr.syncNow();
+    api.transientFail = 9;
+    const [copy] = await b.mgr.listConflicts();
+    await b.mgr.discardConflict(copy.key);
+    expect(b.mgr.snapshot().keptNotes).toBe(0);
+  });
+
+  it("keepNotesCopy uploads a note as a backup", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("mine") });
+    await a.mgr.signup("copy@e.com", "pw");
+    await a.mgr.keepNotesCopy(doc("came in while typing"), 42);
+    const [c] = await a.mgr.listConflicts();
+    expect(await a.mgr.getConflict(c.key)).toMatchObject({ doc: doc("came in while typing"), updatedAt: 42 });
+    expect(a.mgr.snapshot()).toMatchObject({ keptNotes: 0, hadNotesConflict: true });
+  });
+
+  it("keepNotesCopy keeps it here when there is no connection, once, and uploads it later", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("mine") });
+    await a.mgr.signup("copy2@e.com", "pw");
+    const push = api.pushBlob.bind(api);
+    api.pushBlob = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    await a.mgr.keepNotesCopy(doc("incoming"), 42);
+    await a.mgr.keepNotesCopy(doc("incoming"), 42);
+    expect(a.mgr.snapshot().keptNotes).toBe(1);
+    api.pushBlob = push;
+    await a.mgr.syncNow();
+    expect(a.mgr.snapshot().keptNotes).toBe(0);
+    expect((await notesOf(api, "copy2@e.com")).copies).toEqual([doc("incoming")]);
+  });
+
+  it("keepNotesCopy does nothing when signed out or without a note", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ notesDoc: doc("mine") });
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.init();
+    await a.mgr.keepNotesCopy(doc("x"), 1);
+    expect(JSON.stringify(install.owner.value)).not.toContain('"x"');
+    await a.mgr.signup("copy3@e.com", "pw");
+    await a.mgr.keepNotesCopy(null, 1);
+    expect(api.conflictKeys("copy3@e.com")).toHaveLength(0);
+  });
+
+  it("a restore whose upload fails stays in the app and is uploaded later", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", { notesDoc: doc("current") });
+    await a.mgr.signup("late@e.com", "pw");
+    const key = await a.mgr.seedConflictForTest({ doc: doc("older"), updated_at: 5 });
+    const push = api.pushBlob.bind(api);
+    api.pushBlob = async (t, body) => {
+      if (body.key === "notes") throw new TypeError("Failed to fetch");
+      return push(t, body);
+    };
+    await a.mgr.restoreConflict(key);
+    expect(a.local.notesDoc).toEqual(doc("older")); // its backup is already gone from the server
+    expect(a.mgr.snapshot().notUploaded).toBe(true);
+    api.pushBlob = push;
+    await a.mgr.syncNow();
+    const seen = await notesOf(api, "late@e.com");
+    expect(seen.note).toEqual(doc("older"));
+    expect(seen.copies).toEqual([doc("current")]);
+  });
+});
+
+describe("SyncManager: answers that arrive too late (29)", () => {
+  it("one person's sync that ends after the next one signed in changes nothing of theirs", async () => {
+    const api = new FakeBackend();
+    const bobsPhone = makeDevice(api, "phone", { tasks: [task("bob-1")], notesDoc: doc("bob's note") });
+    await bobsPhone.mgr.signup("bob@e.com", "pw");
+    const install = makeInstall({ tasks: [task("alice-1")], notesDoc: doc("alice's note") });
+    const pc = makeDevice(api, "pc", undefined, undefined, install);
+    await pc.mgr.signup("alice@e.com", "pw");
+
+    const release = hold(api, "getManifest");
+    const late = pc.mgr.syncNow();
+    await flush();
+    await pc.mgr.logout();
+    await pc.mgr.login("bob@e.com", "pw");
+    release();
+    await late;
+    expect(install.state.notesDoc).toEqual(doc("bob's note"));
+    expect(pc.persist.value!.email).toBe("bob@e.com");
+    await pc.mgr.syncNow();
+    expect(pc.mgr.snapshot().status).toBe("idle");
+    const bob = await notesOf(api, "bob@e.com");
+    expect(bob).toEqual({ note: doc("bob's note"), tasks: ["bob-1"], copies: [] });
+  });
+
+  it("nor does a token renewed for the one who left", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall({ notesDoc: doc("alice's note") });
+    const pc = makeDevice(api, "pc", undefined, undefined, install);
+    await pc.mgr.signup("alice@e.com", "pw");
+    const release = hold(api, "refresh");
+    api.failAuthOnce = true;
+    const late = pc.mgr.syncNow();
+    await flush();
+    await pc.mgr.logout();
+    await pc.mgr.signup("bob@e.com", "pw");
+    release();
+    await late;
+    expect(pc.persist.value!.accessToken).toContain("bob@e.com");
+    expect(pc.persist.value!.refreshToken).toContain("bob@e.com");
+    install.state.notesDoc = doc("bob's note");
+    pc.mgr.notifyNotesChanged(now());
+    await pc.mgr.syncNow();
+    expect((await notesOf(api, "alice@e.com")).note).toEqual(doc("alice's note"));
+    expect((await notesOf(api, "bob@e.com")).note).toEqual(doc("bob's note"));
+  });
+
+  it("the late one doesn't let two syncs of the next person run at once", async () => {
+    const api = new FakeBackend();
+    const pc = makeDevice(api, "pc", { notesDoc: doc("x") });
+    await pc.mgr.signup("alice@e.com", "pw");
+    const releaseA = hold(api, "getManifest");
+    const late = pc.mgr.syncNow();
+    await flush();
+    await pc.mgr.logout();
+    await pc.mgr.signup("bob@e.com", "pw");
+    const releaseB = hold(api, "getManifest");
+    const running = pc.mgr.syncNow();
+    await flush();
+    releaseA();
+    await late;
+    expect(pc.mgr.snapshot().status).toBe("syncing"); // bob's is still going
+    expect(pc.mgr.syncNow()).toBe(running); // joins it instead of starting a second one
+    releaseB();
+    await running;
+    expect(pc.mgr.snapshot().status).toBe("idle");
+  });
+});
+
+describe("SyncManager: honest about failures (31, 32)", () => {
+  it("retries when another device was faster every time, and doesn't claim to be synced", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const a = makeDevice(api, "A", { tasks: [task("t1")] }, fk.scheduler);
+    await a.mgr.signup("busy@e.com", "pw");
+    const last = a.mgr.snapshot().lastSyncedAt;
+    const push = api.pushBlob.bind(api);
+    api.pushBlob = async (_t, body) => {
+      throw new ConflictError(body.base_version ?? 0);
+    };
+    a.local.tasks = [...a.local.tasks, task("t2")];
+    a.mgr.notifyTasksChanged();
+    await a.mgr.syncNow();
+    expect(a.mgr.snapshot()).toMatchObject({ status: "error", lastSyncedAt: last, notUploaded: true });
+    expect(a.mgr.snapshot().lastError).not.toMatch(/email/i);
+    api.pushBlob = push;
+    await fk.runNext();
+    await flush();
+    expect(a.mgr.snapshot()).toMatchObject({ status: "idle", notUploaded: false });
+  });
+
+  it("retries after too many requests at once", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const a = makeDevice(api, "A", undefined, fk.scheduler);
+    await a.mgr.signup("many@e.com", "pw");
+    const real = api.getManifest.bind(api);
+    api.getManifest = async () => {
+      throw new ApiError(429, "slow down");
+    };
+    await a.mgr.syncNow();
+    expect(fk.pending()).toBe(1);
+    api.getManifest = real;
+    await fk.runNext();
+    expect(a.mgr.snapshot().status).toBe("idle");
+  });
+
+  it("only a sign-up can say that the address is taken", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("taken@e.com", "pw");
+    api.getManifest = async () => {
+      throw new ApiError(409, "odd");
+    };
+    await a.mgr.syncNow();
+    expect(a.mgr.snapshot().status).toBe("error");
+    expect(a.mgr.snapshot().lastError).not.toMatch(/exists/i);
+  });
+});
+
+describe("SyncManager: billing (40, 42, 43)", () => {
+  it("hands out only Stripe's own address for each button", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("pay@e.com", "pw");
+    expect(await a.mgr.startCheckout("annual")).toBe("https://checkout.stripe.com/c/annual");
+    for (const url of ["https://buy.stripe.com/x", "https://billing.stripe.com/x", "https://checkout.stripe.com.example/x"]) {
+      api.createCheckout = async () => ({ url });
+      await expect(a.mgr.startCheckout("annual"), url).rejects.toMatchObject({ code: "bad_address" });
+    }
+    api.createPortal = async () => ({ url: "https://checkout.stripe.com/x" });
+    await expect(a.mgr.openPortal()).rejects.toMatchObject({ code: "bad_address" });
+  });
+
+  it("an existing subscription is said in words, and the account is read again", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("double@e.com", "pw");
+    api.checkoutError = new ApiError(409, "refused", "already_subscribed");
+    api.subscriptionStatus = "active";
+    await expect(a.mgr.startCheckout("monthly")).rejects.toMatchObject({
+      code: "already_subscribed",
+      message: "You already have a subscription.",
+    });
+    expect(a.mgr.snapshot().subscriptionStatus).toBe("active");
+  });
+
+  it("offers the trial unless the server says it is used up", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("trial@e.com", "pw");
+    expect(a.mgr.snapshot().trialAvailable).toBe(true); // today's server doesn't say
+    api.account = { trial_available: false };
+    await a.mgr.refreshAccount();
+    expect(a.mgr.snapshot().trialAvailable).toBe(false);
+    api.account = { trial_available: true };
+    await a.mgr.refreshAccount();
+    expect(a.mgr.snapshot().trialAvailable).toBe(true);
+  });
+});
+
+describe("SyncManager: damaged notes set aside earlier (24)", () => {
+  it("are never put on screen, and never thrown away either", async () => {
+    const api = new FakeBackend();
+    const install = makeInstall();
+    const bad = { type: "doc", content: [null] };
+    install.owner.value = { tag: null, stash: { old: { tasks: [task("ok")], notesDoc: bad, habits: [], savedAt: 5 } } };
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("bad@e.com", "pw");
+    await a.mgr.restoreStash("old");
+    expect(install.state.tasks.map((t) => t.id)).toEqual(["ok"]);
+    expect(install.state.notesDoc).toBeNull();
+    expect(install.owner.value.stash.old.notesDoc).toEqual(bad);
   });
 });
