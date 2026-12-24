@@ -22,7 +22,7 @@ async function load(desktop: boolean) {
   if (desktop) w.__TAURI_INTERNALS__ = {};
   else delete w.__TAURI_INTERNALS__;
   w.addEventListener = (_type: string, fn: () => void) => page.onFocus.push(fn);
-  vi.stubGlobal("document", { hasFocus: () => page.focused });
+  vi.stubGlobal("document", { hasFocus: () => page.focused, addEventListener: () => {} });
   vi.stubGlobal("navigator", {
     clipboard: {
       writeText: async (t: string) => void (board.text = t),
