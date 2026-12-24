@@ -2277,6 +2277,12 @@ body.col-resizing * {
   border-radius: var(--radius-md);
 }
 
+/* "A newer version of Focusbox wrote these notes": in line with the text under it. */
+.notes__newer {
+  max-width: 680px;
+  margin: 0 auto 20px;
+}
+
 .notes__scroll {
   flex: 1;
   overflow-y: auto;

@@ -69,7 +69,18 @@ import {
   type LaterChoice,
   type ReadyUpdate,
 } from "./lib/updateSchedule";
-import { isTauri, loadState, saveState, type NotesDoc } from "./lib/store";
+import {
+  flushState,
+  isTauri,
+  loadState,
+  onOtherTabSaved,
+  readBrowserState,
+  savePending,
+  saveState,
+  watchSaving,
+  type NotesDoc,
+} from "./lib/store";
+import ErrorScreen from "./components/ErrorScreen";
 import { getFocusedTask, clearFocused, markFocusedDone, clearDone } from "./lib/focusedLine";
 import { addThought, focusedLine } from "./lib/notesLater";
 import { adoptLines, focusPicked, pickedLines, setPickedDone, tidyPicks, unpick } from "./lib/pickedLines";
@@ -172,9 +183,15 @@ const DotView = loadLater(() => import("./components/dot/DotView"));
 if (runningDesign === "dot") void DotView.preload();
 const PRELOAD_AFTER_MS = 3000;
 
+/** useSync gets this from the sync part of this release; then the cast in keepBoth can go. */
+type WithNotesCopy = { keepNotesCopy?: (doc: NotesDoc, updatedAt: number) => Promise<void> };
+
 export default function App() {
   const demo = isDemo();
   const [loaded, setLoaded] = useState(false);
+  // The stored notes can't be opened: the recovery screen shows instead, and nothing is saved.
+  const [notesDamaged, setNotesDamaged] = useState(false);
+  const [saveFailing, setSaveFailing] = useState(false);
   const [mobileWeb, setMobileWeb] = useState(
     () => !isTauri && window.matchMedia("(max-width: 700px)").matches,
   );
@@ -242,11 +259,20 @@ export default function App() {
   const [updateError, setUpdateError] = useState(false);
   const editorRef = useRef<Editor | null>(null);
   const [lineDragging, setLineDragging] = useState(false);
-  // The newest notes and tasks for handlers that run a moment after the render they came from.
+  // The newest notes and tasks, for sync and for handlers that run a moment after the render they
+  // came from. Set together with the state and nowhere else: a render that was already under way
+  // must not put an older version back.
   const notesNow = useRef<NotesDoc>(notesDoc);
-  notesNow.current = notesDoc;
+  function putNotes(next: NotesDoc) {
+    notesNow.current = next;
+    setNotesDoc(next);
+  }
   const tasksNow = useRef<SyncedTask[]>(tasks);
-  tasksNow.current = tasks;
+  function putTasks(next: SyncedTask[]) {
+    tasksNow.current = next;
+    setTasks(next);
+  }
+  const takeNotes = useRef<((doc: NotesDoc) => boolean) | null>(null);
   const focusTask = getFocusedTask(notesDoc);
   // "Start the timer for this task?" (in-app only). Device-local preference.
   const timerRef = useRef<TimerHandle>(null);
@@ -287,24 +313,27 @@ export default function App() {
   const sync = useSync({
     enabled: loaded && !demo,
     getLocal: () => ({
-      tasks,
-      notesDoc,
+      tasks: tasksNow.current,
+      notesDoc: notesNow.current,
+      editingNotes: !!editorRef.current?.isFocused,
       habits,
       settings: { theme: themeMode, accent, spotifyEnabled: playerVisible, showTasks, menubarTimer, chime, chimeSound },
     }),
     onMerged: (m) => {
       // Only touch state that actually changed, so a no-op sync (e.g. window focus)
       // doesn't churn re-renders or persistence.
-      if (JSON.stringify(m.tasks) !== JSON.stringify(tasks)) {
-        setTasks(m.tasks);
+      if (JSON.stringify(m.tasks) !== JSON.stringify(tasksNow.current)) {
+        putTasks(m.tasks);
         saveState({ tasks: m.tasks });
       }
-      if (JSON.stringify(m.notesDoc) !== JSON.stringify(notesDoc)) {
-        setNotesDoc(m.notesDoc);
-        // The tick baseline moves in Notes, when the editor really takes this doc: with the
-        // editor focused it keeps showing the old one, and a baseline from the merged doc
-        // would turn the next keystroke into a wrong tick or untick.
-        saveState({ notesDoc: m.notesDoc });
+      if (JSON.stringify(m.notesDoc) !== JSON.stringify(notesNow.current)) {
+        // The editor first, and in the same breath: were it to follow with the next render, a key
+        // pressed in between would send the old text out as the newest. The tick baseline moves
+        // with it (onExternalApplied), so the next key isn't a wrong tick or untick either.
+        if (takeNotes.current?.(m.notesDoc) !== false) {
+          putNotes(m.notesDoc);
+          saveState({ notesDoc: m.notesDoc });
+        } else void keepBoth(m.notesDoc);
       }
       // Raw setter + save, no notify (no sync loop). Safe against habitsStore's loadOk
       // gate: sync is only enabled once `loaded` is set, which waits for loadHabits, so a
@@ -326,6 +355,42 @@ export default function App() {
     },
   });
 
+  /** The editor couldn't take a note from another device: a backup copy of that one first, then
+   *  what is on the screen goes on as the newest version. */
+  async function keepBoth(other: NotesDoc) {
+    try {
+      await (sync as WithNotesCopy).keepNotesCopy?.(other, Date.now());
+    } catch (e) {
+      console.error("Focusbox: couldn't keep a copy of the note from another device.", e);
+    }
+    sync.notifyNotesChanged(Date.now());
+  }
+
+  // Two tabs of the web app without sync: what one saves, the other shows, or its next key press
+  // would save its own old text over it. While sync runs, that keeps the tabs in step.
+  const syncIdle = sync.status === "signed-out" || sync.status === "paused" || sync.status === "needs-relogin";
+  useEffect(() => {
+    if (!loaded || !syncIdle) return;
+    const follow = () => {
+      const stored = readBrowserState() ?? { tasks: [], notesDoc: null };
+      if (stored.notesDamaged) return;
+      // Something typed here that isn't saved yet is newer. It is saved in a moment, and the
+      // other tab takes it then.
+      if (!savePending("tasks") && JSON.stringify(stored.tasks) !== JSON.stringify(tasksNow.current)) putTasks(stored.tasks);
+      if (savePending("notesDoc") || JSON.stringify(stored.notesDoc) === JSON.stringify(notesNow.current)) return;
+      if (takeNotes.current?.(stored.notesDoc) === false) return;
+      putNotes(stored.notesDoc);
+      sync.notifyNotesChanged(Date.now()); // text sync hasn't seen, for when it starts again
+    };
+    return onOtherTabSaved(follow);
+  }, [loaded, syncIdle]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // "Your last changes aren't saved": until a save works again.
+  useEffect(() => {
+    watchSaving(setSaveFailing);
+    return () => watchSaving(null);
+  }, []);
+
   // Hydrate persisted state once on mount.
   useEffect(() => {
     let active = true;
@@ -333,8 +398,9 @@ export default function App() {
     // in state and a later change can't be saved over data that hadn't been read yet.
     Promise.all([loadState(), loadHabits()]).then(([state, savedHabits]) => {
       if (!active) return;
-      setTasks(state.tasks);
-      setNotesDoc(state.notesDoc);
+      if (state.notesDamaged) return setNotesDamaged(true); // never `loaded`: no sync, no saves
+      putTasks(state.tasks);
+      putNotes(state.notesDoc);
       notesThree.baseline(state.notesDoc);
       setHabits(savedHabits);
       setLoaded(true);
@@ -628,8 +694,7 @@ export default function App() {
   // ---- task editing: reconcile the slim UI list into the canonical SyncedTask[] ----
   function updateTasks(next: VisibleTask[]) {
     const reconciled = reconcileTasks(tasksNow.current, next, Date.now());
-    tasksNow.current = reconciled;
-    setTasks(reconciled);
+    putTasks(reconciled);
     saveState({ tasks: reconciled });
     sync.notifyTasksChanged();
   }
@@ -637,8 +702,7 @@ export default function App() {
   function updateNotes(next: NotesDoc) {
     // A step of Today's 3 ticked or unticked here goes on to Todoist (only while Today is on).
     notesThree.noteChanged(next);
-    notesNow.current = next;
-    setNotesDoc(next);
+    putNotes(next);
     saveState({ notesDoc: next });
     sync.notifyNotesChanged(Date.now());
   }
@@ -1240,6 +1304,7 @@ export default function App() {
   // Column widths (draggable dividers). A hook, so it sits above the loading return.
   const columns = useColumnLayout((habitsEnabled && !mobileWeb && !demo) || todayOn, !mobileWeb);
 
+  if (notesDamaged) return <ErrorScreen notes />;
   if (!loaded) {
     return <div className="loading">Loading…</div>;
   }
@@ -1307,6 +1372,7 @@ export default function App() {
       canFocusLine={dot ? (pos) => timerStatus === "set timer" && !!dotLineAt(pos) : undefined}
       focusDone={!!focusTask?.done}
       onExternalApplied={notesThree.baseline}
+      takeRef={takeNotes}
     />
   );
 
@@ -1657,6 +1723,15 @@ export default function App() {
             applyFocusLineAt(pos);
           }}
           onCancel={() => setNewTaskPrompt(null)}
+        />
+      )}
+
+      {saveFailing && (
+        <UndoToast
+          message="Your last changes aren't saved on this device"
+          actionLabel="Try again"
+          onAction={() => void flushState()}
+          lifted={updatePopup || !!habitDelete.pending || (todayOn && !!todayView.pendingDone)}
         />
       )}
 

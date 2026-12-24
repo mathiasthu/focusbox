@@ -43,7 +43,12 @@ function installDomShim(): void {
     },
   };
 
+  // Real events, so a test can send "pagehide" or "storage" the way a browser does.
+  const events = new EventTarget();
   const win = {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
     location: loc,
     localStorage: storage,
     history: {

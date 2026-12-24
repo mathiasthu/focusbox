@@ -6,6 +6,7 @@ import { applyAccent, getStoredAccent } from "./lib/accent";
 import { applyZoom, getStoredZoom, ZOOM_DEFAULT } from "./lib/zoom";
 import { installScrollbarFade } from "./lib/scrollbars";
 import { installTextSelection } from "./lib/textSelection";
+import { Rescue } from "./components/ErrorScreen";
 
 // Apply the saved theme + accent before first paint to avoid a flash.
 applyTheme(getStoredMode());
@@ -39,9 +40,14 @@ const loaders: Record<"tasks" | "nudge" | "toast" | "app", () => Promise<{ defau
 };
 
 void loaders[view === "tasks" ? "tasks" : isNudge ? "nudge" : isToast ? "toast" : "app"]().then(({ default: Root }) => {
+  // An error in the main window shows the recovery screen. The small windows just stay empty:
+  // a full screen of text would be worse there than no reminder.
+  const Guard = view === null ? Rescue : React.Fragment;
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
-      <Root />
+      <Guard>
+        <Root />
+      </Guard>
     </React.StrictMode>,
   );
 });

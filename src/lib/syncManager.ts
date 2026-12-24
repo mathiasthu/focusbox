@@ -63,6 +63,8 @@ export interface LocalSnapshot {
     chime: boolean;
     chimeSound: string;
   };
+  /** The cursor is in the notes. Text typed there that isn't synced yet then counts as the newest. */
+  editingNotes?: boolean;
 }
 
 /** What the manager hands back after a merge for the app to apply. */
@@ -214,6 +216,8 @@ export class SyncManager {
   // Same per-session clock for habits (they have no blob-level updated_at either).
   private habitsUpdatedAt = 0;
   private snapshotHabitsUpdatedAt = 0;
+  /** The note the current cycle was started with. */
+  private snapshotNotesDoc: LocalSnapshot["notesDoc"] = null;
   /** Set when a sign-in swapped the working data because it belonged to another account.
    * While it is set, getLocal() is NOT trusted for tasks/notes/habits: the app applies onMerged
    * asynchronously, so a read could still return the previous owner's data and push it
@@ -896,6 +900,12 @@ export class SyncManager {
     // task edit landed after the snapshot but before the cycle applied its result.
     this.snapshotTasksUpdatedAt = this.tasksUpdatedAt;
     this.snapshotHabitsUpdatedAt = this.habitsUpdatedAt;
+    this.snapshotNotesDoc = s.notesDoc;
+    // Another device's note must not take the words away that are being typed right now: they
+    // stay, and the other text becomes the backup copy (resolveNotes keeps the older side).
+    if (s.editingNotes && this.notesUpdatedAt > (this.state.notesBaseUpdatedAt ?? 0)) {
+      this.notesUpdatedAt = Math.max(this.notesUpdatedAt, this.d.now());
+    }
     return {
       tasks: s.tasks,
       notes: { doc: s.notesDoc, updated_at: this.notesUpdatedAt },
@@ -941,6 +951,14 @@ export class SyncManager {
     state: SyncState;
     conflicts: string[];
   }): Promise<void> {
+    // Typing went on while this cycle brought a note from another device: the typed one stays on
+    // the screen, so the other one was not taken over. Leaving the baseline where it was makes the
+    // next cycle see two changed notes and keep a backup copy; moved forward, the typed one would
+    // replace the other everywhere without a word.
+    const baseBefore = this.state.notesBaseUpdatedAt;
+    const cameIn = JSON.stringify(res.local.notes.doc) !== JSON.stringify(this.snapshotNotesDoc);
+    const typedOver = () => res.local.notes.updated_at < this.notesUpdatedAt;
+    if (cameIn && typedOver()) res.state.notesBaseUpdatedAt = baseBefore;
     this.state = res.state;
     // A settings/notes change can land DURING a cycle whose local snapshot was already
     // frozen (e.g. the user toggles the theme while a sync is in flight). The completing
@@ -949,7 +967,6 @@ export class SyncManager {
     // staleness, keep the newer timestamp, and leave that blob's UI value alone (the local
     // value the user just set stays authoritative; the already-scheduled re-sync pushes it).
     const settingsStale = res.local.settings.updated_at < this.settingsUpdatedAt;
-    const notesStale = res.local.notes.updated_at < this.notesUpdatedAt;
     // A task add/delete/edit that landed during this cycle (after its snapshot froze)
     // makes the merged task list stale: applying it would revert the edit (the reported
     // "add disappears / delete comes back" bug). Keep the current local list instead; the
@@ -964,6 +981,9 @@ export class SyncManager {
     // UI/local data. If the write fails it propagates to syncNow() and surfaces as a
     // sync error, instead of the UI getting ahead of a baseline that never saved.
     await this.persistIdentity();
+    // Asked only now: the save above takes a moment on the desktop, and typing goes on in it.
+    const notesStale = typedOver();
+    if (cameIn && notesStale) res.state.notesBaseUpdatedAt = baseBefore;
     // While a sign-in swap is in force the app's own state may still hold the PREVIOUS
     // owner's tasks/notes (onMerged hasn't flushed), so the staleness fallback must not
     // read it back — that read is exactly how the other account's data would return.

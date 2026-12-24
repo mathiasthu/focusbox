@@ -3,9 +3,10 @@ import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import TaskList from "@tiptap/extension-task-list";
 import Placeholder from "@tiptap/extension-placeholder";
-import { useEffect, useRef, useState, type ReactNode, type DragEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type DragEvent, type RefObject } from "react";
 import type { ChainedCommands } from "@tiptap/core";
-import type { NotesDoc } from "../lib/store";
+import { isTauri, type NotesDoc } from "../lib/store";
+import { canShow, plainDoc, takeDoc } from "../lib/notesIncoming";
 import { applyExternalDoc } from "../lib/notesThreeEditor";
 import { StepTaskItem } from "../lib/stepTaskItem";
 import { FocusedLine } from "../lib/focusedLineExtension";
@@ -23,6 +24,9 @@ interface Props {
   focusDone: boolean;
   /** An external doc was really put into the editor (not skipped because it is focused). */
   onExternalApplied?: (doc: NotesDoc) => void;
+  /** Filled in here: shows a note from another device or tab at once, also while the cursor is in
+   * the notes. False: not now, what is on the screen stays (see takeDoc). */
+  takeRef?: RefObject<((doc: NotesDoc) => boolean) | null>;
 }
 
 // Toolbar pin/unpin drag payload: "menu:<id>" (pinning) or "pinned:<id>" (unpinning).
@@ -512,7 +516,13 @@ function openNoteLink(href: string): void {
   window.open(url.href, "_blank", "noopener,noreferrer");
 }
 
-export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, onFocusLine, canFocusLine, focusDone, onExternalApplied }: Props) {
+export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, onFocusLine, canFocusLine, focusDone, onExternalApplied, takeRef }: Props) {
+  // The notes hold something this version doesn't know: they can be read here, not changed. The
+  // editor would open them empty, and the next key press would save that empty page over them.
+  const [readOnly, setReadOnly] = useState(false);
+  const locked = useRef(false);
+  // The doc the editor shows: the last one it was given, or the last one typed in it.
+  const shown = useRef<{ editor: Editor; doc: NotesDoc } | null>(null);
   const editor = useEditor({
     extensions: [
       // StarterKit ships a Link extension; replace it wholesale with the hardened one.
@@ -530,27 +540,54 @@ export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, 
       }),
     ],
     content: doc ?? "",
-    onUpdate: ({ editor }) => onChange(editor.getJSON() as NotesDoc),
+    onUpdate: ({ editor }) => {
+      if (locked.current) return;
+      const next = editor.getJSON() as NotesDoc;
+      shown.current = { editor, doc: next };
+      onChange(next);
+    },
   });
   const [handleTop, setHandleTop] = useState<number | null>(null);
   const hoveredLi = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  // Apply an EXTERNAL doc change (e.g. notes pulled from another device by cloud
-  // sync) into the editor. Skip while the editor is focused so we never clobber
-  // what the user is actively typing — their version is the source of truth then,
-  // and LWW/conflict-copy handles the divergence. emitUpdate:false avoids a feedback
-  // loop back through onUpdate.
-  useEffect(() => {
-    if (!editor) return;
-    applyExternalDoc(editor, doc, (d) => onExternalApplied?.(d as NotesDoc));
+  /** Put a doc in the editor now, or its plain words when this version can't show all of it. */
+  function show(ed: Editor, next: NotesDoc): boolean {
+    const newer = !canShow(ed.schema, next);
+    if (!takeDoc(ed, newer ? plainDoc(next) : next)) return false;
+    locked.current = newer;
+    setReadOnly(newer);
+    if (ed.isEditable === newer) ed.setEditable(!newer, false);
+    shown.current = { editor: ed, doc: next };
+    onExternalApplied?.(next);
+    return true;
+  }
+
+  // Apply a doc change that didn't come from typing (a finished Focus line, a thought put down,
+  // the notes just loaded). Skipped while the editor is focused so we never clobber what the user
+  // is typing right now; the callers take the focus away first. Notes from another device or tab
+  // don't wait for that: they come in through `takeRef`, before this runs. emitUpdate:false avoids
+  // a feedback loop back through onUpdate. A layout effect: nothing can be typed before it.
+  useLayoutEffect(() => {
+    if (!editor || (shown.current?.editor === editor && shown.current.doc === doc)) return;
+    if (locked.current || !canShow(editor.schema, doc)) show(editor, doc);
+    else if (applyExternalDoc(editor, doc, (d) => onExternalApplied?.(d as NotesDoc))) shown.current = { editor, doc };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, editor]);
 
+  useLayoutEffect(() => {
+    if (!takeRef) return;
+    // Without an editor there is nothing on the screen that could be sent out over it.
+    takeRef.current = (next) => !editor || editor.isDestroyed || show(editor, next);
+    return () => {
+      takeRef.current = null;
+    };
+  });
+
   useEffect(() => {
-    onEditorReady(editor);
+    onEditorReady(readOnly ? null : editor); // read-only: nobody else writes in it either
     return () => onEditorReady(null);
-  }, [editor, onEditorReady]);
+  }, [editor, onEditorReady, readOnly]);
 
   // Track which draggable line the pointer is over; position the handle beside it.
   function onMouseMove(e: React.MouseEvent) {
@@ -591,7 +628,7 @@ export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, 
 
   return (
     <section className={`notes${focusDone ? " notes--focus-done" : ""}`}>
-      <Toolbar editor={editor} onFocusLine={onFocusLine} canFocusLine={canFocusLine} />
+      <Toolbar editor={readOnly ? null : editor} onFocusLine={onFocusLine} canFocusLine={canFocusLine} />
       <div
         className="notes__scroll"
         ref={scrollRef}
@@ -602,6 +639,12 @@ export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, 
           setHandleTop(null);
         }}
       >
+        {readOnly && (
+          <p className="setting__hint notes__newer" role="status">
+            A newer version of Focusbox wrote these notes. You can read them here.{" "}
+            {isTauri ? "Update Focusbox to change them." : "Reload this page to change them."}
+          </p>
+        )}
         <EditorContent
           editor={editor}
           className="notes__editor"

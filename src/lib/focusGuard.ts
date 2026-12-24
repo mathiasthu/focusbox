@@ -91,8 +91,15 @@ export function defaultAllow(taskText: string): AllowList {
 /** Per-task additions, keyed by normalizeTaskKey(text). Stored under "focusGuardAllow". */
 export type AllowOverrides = Record<string, AllowList>;
 
+/** What was added for one task. Own keys only: a task called "constructor" would otherwise
+ * find the function every object is born with, and the whole window went blank on it.
+ * (Not Object.hasOwn: older macOS WebKit doesn't have it.) */
+export function overrideFor(overrides: AllowOverrides, taskKey: string): AllowList | undefined {
+  return Object.prototype.hasOwnProperty.call(overrides, taskKey) ? overrides[taskKey] : undefined;
+}
+
 export function effectiveAllow(taskText: string, overrides: AllowOverrides): AllowList {
-  const extra = overrides[normalizeTaskKey(taskText)];
+  const extra = overrideFor(overrides, normalizeTaskKey(taskText));
   return extra ? union(defaultAllow(taskText), extra) : defaultAllow(taskText);
 }
 
@@ -103,7 +110,7 @@ export function addOverride(
   taskKey: string,
   add: { app?: string | null; domain?: string | null },
 ): AllowOverrides {
-  const cur = overrides[taskKey] ?? { apps: [], domains: [] };
+  const cur = overrideFor(overrides, taskKey) ?? { apps: [], domains: [] };
   const apps = add.app && !cur.apps.includes(add.app) ? [...cur.apps, add.app] : cur.apps;
   const domains =
     add.domain && !cur.domains.includes(add.domain) ? [...cur.domains, add.domain] : cur.domains;
@@ -118,7 +125,7 @@ export function removeOverride(
   taskKey: string,
   remove: { app?: string; domain?: string },
 ): AllowOverrides {
-  const cur = overrides[taskKey];
+  const cur = overrideFor(overrides, taskKey);
   if (!cur) return overrides;
   const apps = remove.app ? cur.apps.filter((a) => a !== remove.app) : cur.apps;
   const domains = remove.domain ? cur.domains.filter((d) => d !== remove.domain) : cur.domains;
@@ -331,15 +338,15 @@ export function formatClock(ts: number): string {
 
 /** Lenient read of the stored overrides: anything malformed is dropped, not trusted. */
 export function parseOverrides(raw: unknown): AllowOverrides {
-  const out: AllowOverrides = {};
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  const out: [string, AllowList][] = [];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (!v || typeof v !== "object") continue;
     const { apps, domains } = v as { apps?: unknown; domains?: unknown };
     const strs = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
-    out[k] = { apps: strs(apps), domains: strs(domains) };
+    out.push([k, { apps: strs(apps), domains: strs(domains) }]);
   }
-  return out;
+  return Object.fromEntries(out); // out["__proto__"] = … would set no key at all
 }
 
 export type GuardTimer = "running" | "paused" | "idle";
