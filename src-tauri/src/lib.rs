@@ -1,6 +1,11 @@
 mod appstore;
+mod device_data;
 mod focusguard;
+#[cfg(target_os = "macos")]
+mod one_copy;
 mod relaunch;
+#[cfg(test)]
+mod release_checks;
 mod tasks_window;
 mod toast;
 mod today;
@@ -54,7 +59,10 @@ macro_rules! app_commands {
             crate::today::calendar_edit::calendar_open_event,
             crate::tasks_window::open_tasks_window,
             crate::tasks_window::close_tasks_window,
-            crate::relaunch::app_relaunch
+            crate::relaunch::app_relaunch,
+            crate::device_data::erase_device_data,
+            crate::device_data::clear_copied_text,
+            crate::device_data::copied_text_mark
         ]
     };
 }
@@ -145,6 +153,14 @@ fn add_reload_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 pub fn run() {
     // A relaunch after an update: wait for the old instance to exit first (relaunch.rs).
     relaunch::wait_for_previous_instance();
+    let context = tauri::generate_context!();
+
+    #[cfg(target_os = "macos")]
+    let first = one_copy::check(&context.config().identifier);
+    #[cfg(target_os = "macos")]
+    if first == one_copy::Start::Quit {
+        return;
+    }
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
@@ -153,8 +169,13 @@ pub fn run() {
     // (the reported Windows "the app opens multiple times" bug) is routed into the already-
     // running instance, which just reveals + focuses the existing window instead of
     // spawning another process.
+    // Left out only when another account on the Mac holds its name (one_copy.rs).
+    #[cfg(target_os = "macos")]
+    let single_instance = first == one_copy::Start::WithPlugin;
+    #[cfg(not(target_os = "macos"))]
+    let single_instance = true;
     #[cfg(desktop)]
-    {
+    if single_instance {
         use tauri::Manager;
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
@@ -241,7 +262,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(app_commands!())
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 
@@ -254,6 +275,14 @@ mod acl_tests {
     use tauri::test::{get_ipc_response, mock_builder, INVOKE_KEY};
 
     fn call(w: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str) -> Result<serde_json::Value, String> {
+        call_with(w, cmd, serde_json::json!({}))
+    }
+
+    pub(crate) fn call_with(
+        w: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        cmd: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         let res = get_ipc_response(
             w,
             tauri::webview::InvokeRequest {
@@ -263,7 +292,7 @@ mod acl_tests {
                 url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }
                     .parse()
                     .unwrap(),
-                body: tauri::ipc::InvokeBody::default(),
+                body: tauri::ipc::InvokeBody::Json(body),
                 headers: Default::default(),
                 invoke_key: INVOKE_KEY.to_string(),
             },
@@ -316,12 +345,17 @@ mod acl_tests {
             "calendar_move_event",
             "calendar_list_writable",
             "calendar_open_event",
+            "erase_device_data",
+            "clear_copied_text",
         ] {
             let r = call(&main, cmd);
             assert!(r.is_err() && !denied(r.clone()), "main must reach {cmd}: {r:?}");
         }
         // Read-only, no arguments: safe to actually run here.
         assert!(call(&main, "guard_running_apps").is_ok());
+        let one = crate::device_data::CLIPBOARD_TEST.lock();
+        assert!(call(&main, "copied_text_mark").is_ok());
+        drop(one);
         // The nudge-only commands are refused to main.
         assert!(denied(call(&main, "get_nudge_state")));
         assert!(denied(call(&main, "nudge_resolve")));
@@ -335,6 +369,7 @@ mod acl_tests {
         }
         for cmd in ["app_store_read", "app_store_write", "today_status", "google_events",
                     "claude_set_key", "todoist_set_token", "app_relaunch",
+                    "erase_device_data", "clear_copied_text", "copied_text_mark",
                     "open_tasks_window", "close_tasks_window"] {
             assert!(denied(call(&tasks, cmd)), "tasks must not reach {cmd}");
         }
@@ -384,6 +419,9 @@ mod acl_tests {
             "open_tasks_window",
             "close_tasks_window",
             "app_relaunch",
+            "erase_device_data",
+            "clear_copied_text",
+            "copied_text_mark",
         ] {
             assert!(denied(call(&nudge, cmd)), "nudge must not reach {cmd}");
         }
@@ -436,6 +474,9 @@ mod acl_tests {
             "open_tasks_window",
             "close_tasks_window",
             "app_relaunch",
+            "erase_device_data",
+            "clear_copied_text",
+            "copied_text_mark",
         ] {
             assert!(denied(call(&toast, cmd)), "toast must not reach {cmd}");
         }

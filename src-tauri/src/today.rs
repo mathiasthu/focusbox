@@ -633,6 +633,10 @@ pub async fn claude_set_key(t: State<'_, Arc<Today>>, key: String) -> Result<Str
 
 #[tauri::command]
 pub async fn claude_clear_key(t: State<'_, Arc<Today>>) -> Result<(), String> {
+    clear_claude_key(t.inner()).await
+}
+
+pub(crate) async fn clear_claude_key(t: &Arc<Today>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| vault::clear(CLAUDE_SERVICE, CLAUDE_USER))
         .await
         .map_err(|e| e.to_string())??;
@@ -968,7 +972,10 @@ pub async fn google_connect<R: Runtime>(app: AppHandle<R>, t: State<'_, Arc<Toda
 /// Disconnect: revoke the token at Google (best effort) and forget it and the account.
 #[tauri::command]
 pub async fn google_disconnect(t: State<'_, Arc<Today>>) -> Result<(), String> {
-    let t = t.inner().clone();
+    disconnect_google(t.inner()).await
+}
+
+pub(crate) async fn disconnect_google(t: &Arc<Today>) -> Result<(), String> {
     let b = t.google().await?;
     if !b.refresh_token.is_empty() {
         let _ = t
@@ -1062,6 +1069,7 @@ pub struct EventOut {
 /// Longest description kept, so a huge invite can't bloat every refresh.
 const MAX_DESCRIPTION_CHARS: usize = 2000;
 const MAX_LOCATION_CHARS: usize = 300;
+const MAX_CALENDAR_NAME_CHARS: usize = 100;
 
 fn count_guests(e: &Value) -> usize {
     // `organizer.self` is false when the event lives on someone else's calendar.
@@ -1139,6 +1147,19 @@ pub fn parse_events(items: &[Value], calendar: usize) -> Vec<EventOut> {
         .collect()
 }
 
+/// What `parse_events`, `can_move` and `count_guests` read, and nothing more. An invitation can
+/// carry extra properties under names its sender chose; asked like this, Google leaves them out.
+const EVENT_FIELDS: &str = "items(id,status,summary,start,end,transparency,eventType,locked,htmlLink,location,description,\
+    organizer(email,self),attendees(email,self,resource,responseStatus))";
+
+/// The day's events, and the names of the calendars that could not be read this time, so the
+/// app can say that something is missing.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct DayEvents {
+    pub events: Vec<EventOut>,
+    pub unread: Vec<String>,
+}
+
 fn valid_time(s: &str) -> bool {
     s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '.' | '+'))
 }
@@ -1146,7 +1167,7 @@ fn valid_time(s: &str) -> bool {
 /// Today's events from every calendar shown in Google Calendar (not only the primary one).
 /// `time_min` / `time_max` are RFC 3339. Errors: "not_connected", "reconnect", "offline".
 #[tauri::command]
-pub async fn google_events(t: State<'_, Arc<Today>>, time_min: String, time_max: String) -> Result<Vec<EventOut>, String> {
+pub async fn google_events(t: State<'_, Arc<Today>>, time_min: String, time_max: String) -> Result<DayEvents, String> {
     events_for(t.inner(), &time_min, &time_max).await
 }
 
@@ -1174,7 +1195,7 @@ pub fn is_editable(c: &Value) -> bool {
     matches!(c.get("accessRole").and_then(Value::as_str), Some("owner" | "writer"))
 }
 
-pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Result<Vec<EventOut>, String> {
+pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Result<DayEvents, String> {
     if !valid_time(time_min) || !valid_time(time_max) {
         return Err("bad_request".into());
     }
@@ -1226,7 +1247,7 @@ pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Resul
         })
         .collect();
 
-    let mut out = Vec::new();
+    let mut day = DayEvents { events: Vec::new(), unread: Vec::new() };
     for (i, (id, name, editable)) in ids.iter().enumerate() {
         let mut u = url::Url::parse(&t.cal_url).map_err(|e| e.to_string())?;
         u.path_segments_mut().map_err(|_| "bad_url")?.extend(["calendars", id, "events"]);
@@ -1236,26 +1257,52 @@ pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Resul
             .append_pair("singleEvents", "true")
             .append_pair("orderBy", "startTime")
             .append_pair("maxResults", "100");
-        let r = get(u).await.map_err(net_error)?;
-        if !r.status().is_success() {
-            // One unreadable calendar shouldn't hide the others.
-            continue;
+        let mut some = u.clone();
+        some.query_pairs_mut().append_pair("fields", EVENT_FIELDS);
+        let mut r = get(some).await.map_err(net_error)?;
+        if r.status().as_u16() == 400 {
+            // Google answers a field list it doesn't accept with 400: ask for whole events.
+            r = get(u).await.map_err(net_error)?;
         }
-        let v: Value = serde_json::from_str(&r.text().await.map_err(net_error)?).unwrap_or(Value::Null);
+        let read = r.status().is_success();
+        let v: Option<Value> = if read { serde_json::from_str(&r.text().await.map_err(net_error)?).ok() } else { None };
+        let Some(v) = v else {
+            // One unreadable calendar shouldn't hide the others, but the app says so.
+            day.unread.push(capped(Some(name), MAX_CALENDAR_NAME_CHARS));
+            continue;
+        };
         if let Some(items) = v.get("items").and_then(Value::as_array) {
             for mut e in parse_events(items, i) {
                 e.calendar_id = id.clone();
                 e.calendar_name = name.clone();
                 e.can_edit = *editable;
-                out.push(e);
+                day.events.push(e);
             }
         }
     }
-    Ok(out)
+    Ok(day)
+}
+
+/// A saved Claude key and a Google sign-in. No refresh token, so nothing is sent to Google.
+#[cfg(test)]
+pub(crate) fn set_test_keys(t: &Today, claude: &str) {
+    let google = GoogleBundle { email: "person@example.com".into(), needs_reconnect: true, ..Default::default() };
+    vault::set(CLAUDE_SERVICE, CLAUDE_USER, claude).unwrap();
+    t.claude_key.put(Some(claude.into()));
+    t.google.put(google);
+}
+
+/// The Claude key, the same in memory and in the store, and whether a Google account is known.
+/// (Other tests write the shared test store's Google item, so that one is not looked at.)
+#[cfg(test)]
+pub(crate) async fn test_keys(t: &Arc<Today>) -> (Option<String>, bool) {
+    let claude = t.claude_key().await.unwrap();
+    assert_eq!(claude, vault::get(CLAUDE_SERVICE, CLAUDE_USER).unwrap());
+    (claude, t.google().await.unwrap() != GoogleBundle::default())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::HashMap;
 
@@ -1428,12 +1475,12 @@ mod tests {
     /// A tiny HTTP server on 127.0.0.1 for the Google tests. `reply` gets the request head
     /// (request line and headers) and the body, and returns (status, JSON body). Every
     /// request line is logged.
-    pub(super) struct Mock {
-        pub(super) base: String,
+    pub(crate) struct Mock {
+        pub(crate) base: String,
         pub(super) log: Arc<Mutex<Vec<(String, String)>>>,
     }
 
-    pub(super) fn mock(reply: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> Mock {
+    pub(crate) fn mock(reply: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static) -> Mock {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -1618,8 +1665,8 @@ mod tests {
         let t = connected(&m);
         // A cached token that still looks valid here, but Google has stopped accepting it.
         *t.access.lock().unwrap() = Some(("stale".into(), Instant::now() + Duration::from_secs(600)));
-        let events = tauri::async_runtime::block_on(events_for(&t, DAY.0, DAY.1)).unwrap();
-        assert_eq!(events.len(), 2, "one event from each shown calendar");
+        let day = tauri::async_runtime::block_on(events_for(&t, DAY.0, DAY.1)).unwrap();
+        assert_eq!(day.events.len(), 2, "one event from each shown calendar");
         assert_eq!(m.calls("calendarList"), 2, "rejected once, retried once");
         assert_eq!(m.calls("POST /token"), 1);
         assert_eq!(
@@ -1629,6 +1676,57 @@ mod tests {
         // The refreshed token stays cached after the email was saved.
         assert_eq!(tauri::async_runtime::block_on(access_token(&t)), Ok("fresh".into()));
         assert_eq!(m.calls("POST /token"), 1);
+    }
+
+    /// Two shown calendars, "Work" and "Team"; `events` answers for each by its request line.
+    fn two_calendars(events: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Mock {
+        mock(move |head, _| {
+            let line = head.lines().next().unwrap_or("");
+            if line.starts_with("POST /token") {
+                (200, r#"{"access_token":"tok","expires_in":3600}"#.into())
+            } else if line.contains("/cal/users/me/calendarList") {
+                (200, r#"{"items":[{"id":"me@example.com","summary":"Work","primary":true},{"id":"team@example.com","summary":"Team","selected":true}]}"#.into())
+            } else {
+                events(line)
+            }
+        })
+    }
+
+    const ONE_EVENT: &str = r#"{"items":[{"id":"e1","summary":"Standup","start":{"dateTime":"2026-12-11T09:00:00Z"},"end":{"dateTime":"2026-12-11T09:15:00Z"}}]}"#;
+
+    #[test]
+    fn a_calendar_that_cannot_be_read_is_named_and_hides_nothing_else() {
+        // An answer that can't be read as JSON, an outage and a refusal.
+        for (status, body) in [(200, "<html>"), (503, "{}"), (404, "{}")] {
+            let m = two_calendars(move |line| if line.contains("team@") { (status, body.into()) } else { (200, ONE_EVENT.into()) });
+            let day = tauri::async_runtime::block_on(events_for(&connected(&m), DAY.0, DAY.1)).unwrap();
+            assert_eq!(day.events.len(), 1, "{status} {body}");
+            assert_eq!(day.unread, ["Team"], "{status} {body}");
+        }
+        let m = two_calendars(|_| (200, ONE_EVENT.into()));
+        let day = tauri::async_runtime::block_on(events_for(&connected(&m), DAY.0, DAY.1)).unwrap();
+        assert_eq!((day.events.len(), day.unread.len()), (2, 0));
+    }
+
+    #[test]
+    fn google_is_asked_only_for_the_fields_the_app_reads() {
+        let m = two_calendars(|_| (200, ONE_EVENT.into()));
+        tauri::async_runtime::block_on(events_for(&connected(&m), DAY.0, DAY.1)).unwrap();
+        assert_eq!(m.calls("&fields=items%28id%2C"), 2);
+        assert!(!EVENT_FIELDS.contains("extendedProperties"));
+        // Every key the readers look up is asked for.
+        for key in ["id", "status", "summary", "start", "end", "transparency", "eventType", "locked", "htmlLink", "location", "description"] {
+            assert!(EVENT_FIELDS.split(['(', ')', ',']).any(|f| f == key), "{key}");
+        }
+        assert!(EVENT_FIELDS.contains("organizer(email,self)") && EVENT_FIELDS.contains("attendees(email,self,resource,responseStatus)"));
+    }
+
+    #[test]
+    fn whole_events_are_asked_for_when_google_refuses_the_field_list() {
+        let m = two_calendars(|line| if line.contains("fields=") { (400, "{}".into()) } else { (200, ONE_EVENT.into()) });
+        let day = tauri::async_runtime::block_on(events_for(&connected(&m), DAY.0, DAY.1)).unwrap();
+        assert_eq!((day.events.len(), day.unread.len()), (2, 0));
+        assert_eq!(m.calls("/events?"), 4, "one retry per calendar");
     }
 
     #[test]

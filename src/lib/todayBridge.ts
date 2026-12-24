@@ -70,6 +70,12 @@ export interface TaskComment {
   postedAt: string;
 }
 
+/** The day's events, plus the names of the calendars Google's answer could not be read for. */
+export interface DayEvents {
+  events: CalEvent[];
+  unread: string[];
+}
+
 export interface TodayBridge {
   comments(id: string): Promise<TaskComment[]>;
   addComment(id: string, content: string, requestId: string): Promise<TaskComment>;
@@ -83,7 +89,7 @@ export interface TodayBridge {
   /** Undo a Done: the task is active again (notes steps: unticked). */
   reopenTask(id: string, requestId: string): Promise<void>;
   claude(model: string, system: string, user: string, schema: object | null, maxTokens: number): Promise<ClaudeReply>;
-  events(timeMin: string, timeMax: string): Promise<CalEvent[]>;
+  events(timeMin: string, timeMax: string): Promise<DayEvents>;
   /** The Tasks tab (todoist_tasks.rs): overdue and next 7 days, plus the projects. */
   listTasks(): Promise<TaskList>;
   /** The new task's id, and whether Todoist found a date in the words. */
@@ -118,7 +124,7 @@ const real: TodayBridge = {
   // Mended: a line stored by an older version can hold half an emoji, and then nothing is sent at all.
   claude: (model, system, user, schema, maxTokens) =>
     invoke<ClaudeReply>("claude_complete", { model, system, user: mendText(user), schema, maxTokens }),
-  events: (timeMin, timeMax) => invoke<CalEvent[]>("google_events", { timeMin, timeMax }),
+  events: (timeMin, timeMax) => invoke<DayEvents>("google_events", { timeMin, timeMax }),
   comments: (id) => invoke("todoist_task_comments", { id }),
   addComment: (id, content, requestId) => invoke("todoist_task_comment_add", { id, content, requestId }),
   listTasks: () => invoke<TaskList>("todoist_tasks_list"),
@@ -187,6 +193,13 @@ export function errorText(e: unknown, service = "the service"): string {
   if (code === "not_found") return "Google Calendar couldn't find that calendar";
   if (code.startsWith("bad_request")) return "That request didn't work";
   return "Something went wrong";
+}
+
+/** Says which calendars are missing from the day ("" when none are). */
+export function unreadText(names: string[]): string {
+  if (!names.length) return "";
+  if (names.length > 1) return `Couldn't load ${names.length} of your calendars`;
+  return names[0] ? `Couldn't load your calendar "${names[0]}"` : "Couldn't load one of your calendars";
 }
 
 export function newRequestId(): string {

@@ -8,6 +8,7 @@ import type { Habit } from "../../lib/habits";
 import type { PickedLine } from "../../lib/pickedLines";
 import type { VisibleTask } from "../../lib/taskMap";
 import type { RankedTask } from "../../lib/todayRank";
+import { unreadText } from "../../lib/todayBridge";
 import type { DayStyle, TodayModel } from "../../lib/todaySettings";
 import CrossedOffPrompt from "../CrossedOffPrompt";
 import Timer, { type TimerHandle } from "../Timer";
@@ -200,6 +201,13 @@ export default function DotView(p: Props) {
       <p className="dt-note" role="status">
         Couldn't load your calendar{today.events ? ", these are the last events" : ""}.{" "}
         <button type="button" onClick={() => void today.reload()}>
+          Retry
+        </button>
+      </p>
+    ) : today?.unreadCalendars.length ? (
+      <p className="dt-note" role="status">
+        {unreadText(today.unreadCalendars)}.{" "}
+        <button type="button" onClick={() => void today.refreshEvents()}>
           Retry
         </button>
       </p>
