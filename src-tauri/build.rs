@@ -51,6 +51,9 @@ const COMMANDS: &[&str] = &[
     "open_tasks_window",
     "close_tasks_window",
     "app_relaunch",
+    "erase_device_data",
+    "clear_copied_text",
+    "copied_text_mark",
 ];
 
 // The Google sign-in client ("Desktop app" OAuth client) is compiled in by today.rs with
@@ -99,9 +102,14 @@ fn google_client_env() {
 
 fn main() {
     google_client_env();
-    tauri_build::try_build(
-        tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
-    )
-    .expect("failed to run tauri-build");
+    let mut attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
+    // Development builds also get capabilities-dev/ (a sync server on this machine). A release
+    // reads capabilities/ only, as Tauri does by itself.
+    if tauri_build::is_dev() {
+        println!("cargo:rerun-if-changed=capabilities");
+        println!("cargo:rerun-if-changed=capabilities-dev");
+        attributes = attributes.capabilities_path_pattern("./capabilities*/**/*");
+    }
+    tauri_build::try_build(attributes).expect("failed to run tauri-build");
 }

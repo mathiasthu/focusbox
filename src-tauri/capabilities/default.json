@@ -6,14 +6,16 @@
     "core:default",
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://*.stripe.com/*" }, { "url": "mailto:info@momentumminds.net" }]
+      "allow": [
+        { "url": "https://checkout.stripe.com/*" },
+        { "url": "https://billing.stripe.com/*" },
+        { "url": "https://buy.stripe.com/*" },
+        { "url": "mailto:info@momentumminds.net" }
+      ]
     },
     {
       "identifier": "http:default",
-      "allow": [
-        { "url": "https://api.focusbox.net/*" },
-        { "url": "http://localhost:8000/*" }
-      ]
+      "allow": [{ "url": "https://api.focusbox.net/*" }]
     },
     "updater:default",
     "autostart:default",
@@ -62,7 +64,10 @@
     "allow-calendar-open-event",
     "allow-open-tasks-window",
     "allow-close-tasks-window",
-    "allow-app-relaunch"
+    "allow-app-relaunch",
+    "allow-erase-device-data",
+    "allow-clear-copied-text",
+    "allow-copied-text-mark"
   ],
   "windows": ["main"]
 }

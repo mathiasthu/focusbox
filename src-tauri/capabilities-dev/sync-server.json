@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dev-sync-server",
+  "description": "Development builds only (build.rs): a sync server on this machine, for VITE_SYNC_API_URL.",
+  "permissions": [
+    {
+      "identifier": "http:default",
+      "allow": [{ "url": "http://localhost:8000/*" }]
+    }
+  ],
+  "windows": ["main"]
+}

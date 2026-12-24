@@ -128,6 +128,13 @@ pub fn is_meeting_url(raw: &str) -> bool {
     host_matches(host, "zoom.us") && first == "wc"
 }
 
+/// Whether a call is open in a browser tab. When a browser didn't answer in time (`found` is
+/// None) the last answer stands: a slow browser must not put a nudge over a running call.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn call_open(found: Option<bool>, last: Option<bool>) -> bool {
+    found.or(last).unwrap_or(false)
+}
+
 /// Frontmost while the screen is locked or the screen saver runs: time away, not drift.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const AWAY_BUNDLES: &[&str] = &["com.apple.loginwindow", "com.apple.ScreenSaver.Engine"];
@@ -740,6 +747,12 @@ impl Machine {
         }
     }
 
+    /// Drop the time that was counted but not logged yet.
+    fn forget_pending(&mut self) {
+        self.focused_ms = 0;
+        self.away_ms = 0;
+    }
+
     fn add_away(&mut self, dt: u64, out: &mut Vec<Action>) {
         self.away_ms += dt;
         while self.away_ms >= FOCUSED_CHUNK_MS {
@@ -1148,10 +1161,13 @@ mod platform {
     use objc2_foundation::NSString;
     use std::io::Read;
     use std::process::{Command, Stdio};
+    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     pub const SUPPORTED: bool = true;
     const OSASCRIPT_TIMEOUT: Duration = Duration::from_millis(1500);
+    /// More tab addresses than any browser holds; past it the answer is given up on.
+    const MAX_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
 
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
@@ -1340,42 +1356,32 @@ mod platform {
         false
     }
 
-    /// Run a constant AppleScript with a hard deadline. None on any failure: permission
-    /// denied (-1743), no window, timeout.
-    fn osascript(script: &str) -> Option<String> {
-        osascript_result(script).ok()
+    /// Run a constant AppleScript with a hard deadline. Err holds osascript's error text
+    /// ("timeout" if it ran too long), so a caller can tell "not authorized" (-1743) from
+    /// other failures.
+    fn osascript_result(script: &str) -> Result<String, String> {
+        output_within(Command::new("/usr/bin/osascript").arg("-e").arg(script), OSASCRIPT_TIMEOUT)
     }
 
-    /// Run a script. Err holds osascript's error text ("timeout" if it ran too long), so
-    /// a caller can tell "not authorized" (-1743) from other failures.
-    fn osascript_result(script: &str) -> Result<String, String> {
-        let mut child = Command::new("/usr/bin/osascript")
-            .arg("-e")
-            .arg(script)
+    /// Run a command with a hard deadline. Err holds its error text, or "timeout".
+    fn output_within(command: &mut Command, limit: Duration) -> Result<String, String> {
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        let deadline = Instant::now() + OSASCRIPT_TIMEOUT;
+        let out = read_along(child.stdout.take());
+        let err = read_along(child.stderr.take());
+        let deadline = Instant::now() + limit;
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
-                    if !status.success() {
-                        let mut err = String::new();
-                        if let Some(mut e) = child.stderr.take() {
-                            let _ = e.read_to_string(&mut err);
-                        }
-                        return Err(err.trim().to_string());
-                    }
-                    let mut out = String::new();
-                    child
-                        .stdout
-                        .take()
-                        .ok_or_else(|| "no stdout".to_string())?
-                        .read_to_string(&mut out)
-                        .map_err(|e| e.to_string())?;
-                    return Ok(out.trim().to_string());
+                    // It has ended, so its output is complete or about to be.
+                    let text = |from: mpsc::Receiver<String>| {
+                        from.recv_timeout(Duration::from_secs(1)).map(|t| t.trim().to_string()).map_err(|_| "timeout".to_string())
+                    };
+                    return if status.success() { text(out) } else { Err(text(err)?) };
                 }
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(50));
@@ -1387,6 +1393,21 @@ mod platform {
                 }
             }
         }
+    }
+
+    /// Read a pipe on a thread of its own. A pipe holds 64 KB, and a full one stops the command
+    /// until someone reads, so reading only after the command has ended would wait for ever.
+    /// Never joined: past the deadline the command is killed, and the thread ends with its pipe.
+    fn read_along(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<String> {
+        let (tx, rx) = mpsc::channel();
+        if let Some(pipe) = pipe {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let _ = pipe.take(MAX_OUTPUT_BYTES).read_to_end(&mut bytes);
+                let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+            });
+        }
+        rx
     }
 
     /// Last call check and when it ran. Reading every tab of every browser is the costly
@@ -1457,14 +1478,14 @@ mod platform {
 
     /// Whether the user is in a Zoom meeting or has a Google Meet / Zoom web call open.
     pub fn in_meeting() -> bool {
-        if let Ok(c) = MEETING.lock() {
-            if let Some((at, v)) = *c {
-                if at.elapsed() < MEETING_RECHECK {
-                    return v;
-                }
+        let last = MEETING.lock().ok().and_then(|c| *c);
+        if let Some((at, v)) = last {
+            if at.elapsed() < MEETING_RECHECK {
+                return v;
             }
         }
-        let v = process_running(ZOOM_MEETING_PROCESS) || objc2::rc::autoreleasepool(|_| meeting_tab_open(mic_users()));
+        let v = process_running(ZOOM_MEETING_PROCESS)
+            || super::call_open(objc2::rc::autoreleasepool(|_| meeting_tab_open(mic_users())), last.map(|(_, v)| v));
         if let Ok(mut c) = MEETING.lock() {
             *c = Some((Instant::now(), v));
         }
@@ -1562,21 +1583,28 @@ mod platform {
     /// that browser (or one of its helpers, which live inside its .app) uses the mic. The
     /// mic part stops a tab left open after the call from silencing the guard for the rest
     /// of the day; Meet keeps the mic open while muted, so a muted call still counts.
-    fn meeting_tab_open(mic: Option<Vec<String>>) -> bool {
-        ALL_TABS_SCRIPTS.iter().any(|(bundle, script)| {
+    /// None: a browser that uses the mic didn't answer in time, so nobody knows.
+    fn meeting_tab_open(mic: Option<Vec<String>>) -> Option<bool> {
+        let mut unknown = false;
+        for (bundle, script) in ALL_TABS_SCRIPTS {
             let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(bundle));
-            let Some(app) = apps.firstObject() else { return false };
+            let Some(app) = apps.firstObject() else { continue };
             if let Some(users) = &mic {
                 let Some(path) = app.bundleURL().and_then(|u| u.path()).map(|p| p.to_string()) else {
-                    return false;
+                    continue;
                 };
                 let prefix = format!("{}/", path.trim_end_matches('/'));
                 if !users.iter().any(|u| u.starts_with(&prefix)) {
-                    return false;
+                    continue;
                 }
             }
-            osascript(script).is_some_and(|out| out.split(", ").any(is_meeting_url))
-        })
+            match osascript_result(script) {
+                Ok(tabs) if tabs.split(", ").any(is_meeting_url) => return Some(true),
+                Ok(_) => {}
+                Err(e) => unknown |= e == "timeout",
+            }
+        }
+        (!unknown).then_some(false)
     }
 
     /// The frontmost app, plus the active tab's host for a supported browser.
@@ -1760,6 +1788,33 @@ mod platform {
                 | NSWindowCollectionBehavior::Stationary
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
+    }
+
+    #[cfg(test)]
+    mod output_tests {
+        use super::*;
+
+        fn sh(script: &str) -> Command {
+            let mut c = Command::new("/bin/sh");
+            c.arg("-c").arg(script);
+            c
+        }
+
+        #[test]
+        fn a_long_list_of_tabs_is_read_while_it_comes_in() {
+            // A pipe holds 64 KB: more than that only arrives when someone reads along.
+            let out = output_within(&mut sh("head -c 300000 /dev/zero | tr '\\0' a"), Duration::from_secs(5));
+            assert_eq!(out.map(|o| o.len()), Ok(300_000));
+        }
+
+        #[test]
+        fn errors_and_the_deadline_still_come_through() {
+            let slow = Instant::now();
+            assert_eq!(output_within(&mut sh("sleep 5"), Duration::from_millis(200)), Err("timeout".into()));
+            assert!(slow.elapsed() < Duration::from_secs(2));
+            assert_eq!(output_within(&mut sh("echo no >&2; exit 1"), Duration::from_secs(5)), Err("no".into()));
+            assert_eq!(output_within(&mut sh("echo ' yes '"), Duration::from_secs(5)), Ok("yes".into()));
+        }
     }
 }
 
@@ -2395,6 +2450,24 @@ impl GuardState {
         }
     }
 
+    /// Erase the activity file, and any copy an interrupted clean-up left beside it. Time that
+    /// was counted but not written yet goes too, or it would be logged with its task title.
+    pub(crate) fn erase_log(&self) -> Result<(), String> {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.machine.forget_pending();
+        }
+        let Some(path) = self.log_path.lock().ok().and_then(|p| p.clone()) else { return Ok(()) };
+        let _g = self.log_lock.lock();
+        let Some(files) = path.parent().and_then(|dir| fs::read_dir(dir).ok()) else { return Ok(()) };
+        let mut result = Ok(());
+        for file in files.flatten().filter(|f| f.file_name().to_string_lossy().starts_with(LOG_FILE)) {
+            if let Err(e) = fs::remove_file(file.path()) {
+                result = Err(e.to_string());
+            }
+        }
+        result
+    }
+
     /// Put a preview up. False (and nothing changes) while a real nudge is open.
     pub fn begin_preview(&self, task: &str, blur: bool) -> bool {
         let Ok(mut inner) = self.inner.lock() else { return false };
@@ -2454,6 +2527,29 @@ impl GuardState {
             secs: None,
             tab: app.and_then(|a| a.tab_note.clone()),
         });
+    }
+}
+
+#[cfg(test)]
+impl GuardState {
+    /// A guard with one log entry in `dir` and some time counted for the same task.
+    pub(crate) fn with_test_log(dir: &Path) -> Self {
+        let state = GuardState { log_path: Mutex::new(Some(dir.join(LOG_FILE))), ..GuardState::default() };
+        state.log_kind("drift", "Write the quote", None, None);
+        let mut inner = state.inner.lock().unwrap();
+        inner.machine.task_text = "Write the quote".into();
+        inner.machine.focused_ms = 30_000;
+        inner.machine.away_ms = 30_000;
+        drop(inner);
+        state
+    }
+
+    pub(crate) fn pending_time_is_gone(&self) -> bool {
+        let mut out = Vec::new();
+        let mut inner = self.inner.lock().unwrap();
+        inner.machine.flush_focused(&mut out);
+        inner.machine.flush_away(&mut out);
+        out.is_empty()
     }
 }
 
@@ -3467,6 +3563,15 @@ mod tests {
         assert!(!is_meeting_url("https://notzoom.us/wc/1"));
         assert!(!is_meeting_url("missing value"));
         assert!(!is_meeting_url(""));
+    }
+
+    #[test]
+    fn a_browser_that_does_not_answer_leaves_the_last_answer_standing() {
+        assert!(call_open(Some(true), Some(false)));
+        assert!(!call_open(Some(false), Some(true)));
+        assert!(call_open(None, Some(true)));
+        assert!(!call_open(None, Some(false)));
+        assert!(!call_open(None, None));
     }
 
     #[test]

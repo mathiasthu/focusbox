@@ -266,17 +266,19 @@ pub async fn writable_calendars(t: &Arc<Today>) -> Result<Vec<WritableCalendar>,
     Ok(parse_writable(&v))
 }
 
-/// Only an https link into Google Calendar itself is opened.
-pub fn is_calendar_link(link: &str) -> bool {
-    let Ok(u) = url::Url::parse(link) else { return false };
-    u.scheme() == "https"
+/// Only an https link into Google Calendar itself is opened. Returns the address as it was
+/// read here: macOS can read the same odd text (a backslash before an `@`) as another site.
+pub fn calendar_link(link: &str) -> Option<String> {
+    let u = url::Url::parse(link).ok()?;
+    let ok = u.scheme() == "https"
         && u.username().is_empty()
         && u.port().is_none()
         && match u.host_str() {
             Some("calendar.google.com") => true,
             Some("www.google.com") => u.path() == "/calendar" || u.path().starts_with("/calendar/"),
             _ => false,
-        }
+        };
+    ok.then(|| u.into())
 }
 
 // ---------------------------------------------------------------------------------------
@@ -321,9 +323,7 @@ pub async fn calendar_list_writable(t: State<'_, Arc<Today>>) -> Result<Vec<Writ
 #[tauri::command]
 pub async fn calendar_open_event<R: Runtime>(app: AppHandle<R>, link: String) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    if link.len() > 2000 || !is_calendar_link(&link) {
-        return Err("bad_request".into());
-    }
+    let link = Some(link).filter(|l| l.len() <= 2000).and_then(|l| calendar_link(&l)).ok_or("bad_request")?;
     app.opener().open_url(link, None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -547,8 +547,14 @@ mod tests {
 
     #[test]
     fn only_google_calendar_links_open() {
-        assert!(is_calendar_link("https://www.google.com/calendar/event?eid=abc"));
-        assert!(is_calendar_link("https://calendar.google.com/calendar/u/0/r/eventedit/abc"));
+        let ok = |link: &str| calendar_link(link).is_some();
+        // What is opened is the address that was checked, not the text it came in as.
+        assert_eq!(
+            calendar_link("https://calendar.google.com\\@example.org/x").as_deref(),
+            Some("https://calendar.google.com/@example.org/x")
+        );
+        assert!(ok("https://www.google.com/calendar/event?eid=abc"));
+        assert!(ok("https://calendar.google.com/calendar/u/0/r/eventedit/abc"));
         for bad in [
             "http://www.google.com/calendar/event?eid=abc",
             "https://www.google.com/search?q=x",
@@ -559,7 +565,7 @@ mod tests {
             "javascript:alert(1)",
             "not a url",
         ] {
-            assert!(!is_calendar_link(bad), "{bad}");
+            assert!(!ok(bad), "{bad}");
         }
     }
 
@@ -582,11 +588,11 @@ mod tests {
         let t = connected(&m);
         with_scope(&t, EDIT);
         let ev = tauri::async_runtime::block_on(super::super::events_for(&t, "2026-12-15T00:00:00Z", "2026-12-16T00:00:00Z")).unwrap();
-        let s = ev.iter().find(|e| e.title == "Standup").unwrap();
+        let s = ev.events.iter().find(|e| e.title == "Standup").unwrap();
         assert_eq!((s.calendar_id.as_str(), s.calendar_name.as_str(), s.can_edit), ("me@example.com", "Personal", true));
         assert_eq!(s.html_link, "https://www.google.com/calendar/event?eid=x");
         assert_eq!((s.location.as_str(), s.description.as_str()), ("Room 1", "<b>Agenda</b>"));
-        let h = ev.iter().find(|e| e.title == "Christmas").unwrap();
+        let h = ev.events.iter().find(|e| e.title == "Christmas").unwrap();
         assert_eq!((h.calendar_name.as_str(), h.can_edit), ("Holidays", false));
     }
 

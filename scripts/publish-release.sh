@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Make a draft release public, but only when it is complete: the updater file has to list the
-# Mac and the Windows build of this version, and every file it points at has to be uploaded.
+# Mac and the Windows build of this version, each signed for this version, and every file it
+# points at has to be uploaded. Adds the checksums of the two downloads to the release text.
 # Run by the `publish` job in .github/workflows/build-apps.yml after both builds succeeded.
 #
 #   publish-release.sh <tag> <release id>      (DRY_RUN=1: check only, change nothing)
@@ -37,11 +38,33 @@ for p in "${PLATFORMS[@]}"; do
   [[ "$url" == "https://github.com/$REPO/releases/download/$TAG/"* ]] || fail "The $p link is wrong: $url."
   grep -qxF "${url##*/}" <<<"$names" || fail "${url##*/} isn't uploaded."
 done
+# Apps from 0.2.67 on refuse an update whose signature doesn't name its version
+# (requireSignedVersion in tauri.conf.json). One like that would leave everyone behind. Every
+# entry counts: an app looks for one with its installer type first ("darwin-aarch64-app").
+while IFS= read -r p; do
+  signed=$(jq -r --arg p "$p" '.platforms[$p].signature // "" | @base64d | split("\n")[] | select(startswith("trusted comment:"))
+    | split("\t")[] | select(startswith("version:")) | ltrimstr("version:")' <<<"$latest" 2> /dev/null) || signed=""
+  [[ "$signed" == "${TAG#v}" ]] || fail "The $p build is signed for version '${signed:-none}', not ${TAG#v}."
+done < <(jq -r '.platforms | keys[]' <<<"$latest")
 grep -q '\.dmg$' <<<"$names" || fail "The Mac download (.dmg) is missing."
 echo "✓ $TAG is complete: ${PLATFORMS[*]}"
+
+# Checksums of what people download by hand (the updater checks its own signature).
+sums=""
+while IFS=$'\t' read -r id digest name; do
+  sum=$(gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$id" | shasum -a 256 | cut -d' ' -f1)
+  # GitHub keeps its own checksum of an upload: a download that broke off must not be listed.
+  [[ "$digest" == - || "$digest" == "sha256:$sum" ]] || fail "$name came down damaged."
+  sums+="$sum  $name"$'\n'
+done < <(jq -r '.assets[] | select(.state == "uploaded" and (.name | test("\\.(dmg|exe)$"))) | "\(.id)\t\(.digest // "-")\t\(.name)"' <<<"$release")
+HEADING="**Checksums (SHA-256)**"
+body=$(jq -r '.body // ""' <<<"$release")
+body="${body%%"$HEADING"*}" # a second run replaces the list
+body="${body%"${body##*[![:space:]]}"}"$'\n\n'"$HEADING"$'\n\n```\n'"$sums"$'```\n\nTo check a download: `shasum -a 256 <file>` on a Mac, `Get-FileHash <file>` in PowerShell on Windows.\n'
+echo "$sums"
 
 if [[ "${DRY_RUN:-}" == 1 ]]; then
   echo "Dry run: nothing changed."
   exit 0
 fi
-gh api -X PATCH "repos/$REPO/releases/$ID" -F draft=false -f make_latest=true --jq '"✓ public: " + .html_url'
+gh api -X PATCH "repos/$REPO/releases/$ID" -F draft=false -f make_latest=true -f body="$body" --jq '"✓ public: " + .html_url'

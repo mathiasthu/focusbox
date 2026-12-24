@@ -118,6 +118,8 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   const [aiNote, setAiNote] = useState<string | null>(null);
   const [events, setEvents] = useState<CalEvent[] | null>(null);
   const [eventsError, setEventsError] = useState<string | null>(null);
+  /** Calendars left out of `events` because they couldn't be read. Not an error: the rest loaded. */
+  const [unreadCalendars, setUnreadCalendars] = useState<string[]>([]);
   const [pendingDone, setPendingDone] = useState<PendingDone | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   /** Done tasks whose close is on its way to Todoist: hidden until the list is re-fetched. */
@@ -311,13 +313,16 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   const refreshEvents = useCallback(async (st: TodayStatus | null): Promise<string | null> => {
     if (st?.google !== "connected") {
       setEvents(null);
+      setUnreadCalendars([]);
       setEventsError(null);
       return null;
     }
     try {
       const b = await getBridge();
       const { timeMin, timeMax } = dayWindow(Date.now());
-      setEvents(await b.events(timeMin, timeMax));
+      const day = await b.events(timeMin, timeMax);
+      setEvents(day.events);
+      setUnreadCalendars(day.unread);
       setEventsError(null);
       return null;
     } catch (e) {
@@ -629,6 +634,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     aiNote,
     events,
     eventsError,
+    unreadCalendars,
     pendingDone,
     completingIds: hide,
     activeId,

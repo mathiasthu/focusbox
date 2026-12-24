@@ -20,6 +20,11 @@ on:
   push:
     tags: ["v*"]
 
+# No job may save or restore a build cache. The `checks` job runs hundreds of npm packages and
+# the `build` job holds the updater signing key; a cache is shared between them, so what the
+# first one saves could run in the second. Builds take a few minutes longer without it.
+cache-mode: none
+
 env:
   RELEASE_BODY: |
     Focusbox — minimal countdown timer + tasks + notes.
@@ -63,9 +68,10 @@ jobs:
       - name: CSP gate
         run: npm run check:csp
 
-      # The installers consume this instead of rebuilding, so `vite build` — and the
-      # ~500 npm packages that run during it — never execute in a job that holds the
-      # updater signing key.
+      # The installers consume this instead of rebuilding, so `vite build` and the ~500 npm
+      # packages behind it don't run in the job that holds the updater signing key. One npm
+      # package still does: the Tauri CLI, which makes and signs the installers. Its version
+      # is pinned in package.json for that reason; look at a new one before taking it.
       - name: Upload frontend build
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -108,6 +114,8 @@ jobs:
     # so every signed build pauses for explicit approval — the key can't be used by an
     # unattended tag push. NOTE: this also means manual "Run workflow" builds wait for
     # your approval (the build needs the signing key, which is gated here). (M3 hardening.)
+    # It is a second step only while pushing and approving need different logins: keep the
+    # right to approve and to change releases out of the tokens used for everyday work.
     environment: release
     strategy:
       fail-fast: false
@@ -135,11 +143,6 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
-
-      - name: Cache Rust build
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2.9.1
-        with:
-          workspaces: src-tauri
 
       - name: Download frontend build
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -242,7 +245,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v6 line (2025-11-13); not the v4 tag
 
-      - name: Check that it is complete, then make it public
+      - name: Check that it is complete, add the checksums, then make it public
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}

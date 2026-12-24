@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-copied-text"
+description = "Enables the clear_copied_text command without any pre-configured scope."
+commands.allow = ["clear_copied_text"]
+
+[[permission]]
+identifier = "deny-clear-copied-text"
+description = "Denies the clear_copied_text command without any pre-configured scope."
+commands.deny = ["clear_copied_text"]

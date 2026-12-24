@@ -15,7 +15,7 @@ import {
   timeLabel,
 } from "../lib/todayCalendar";
 import { effectiveLeftTab, leftTabs, type LeftTab } from "../lib/todaySettings";
-import { GOOGLE_UNAVAILABLE } from "../lib/todayBridge";
+import { GOOGLE_UNAVAILABLE, unreadText } from "../lib/todayBridge";
 import type { RankedTask } from "../lib/todayRank";
 import { alreadyPlanned } from "../lib/calendarEdit";
 import CalendarEditLayer from "./CalendarEditLayer";
@@ -254,6 +254,14 @@ export function DayCalendar({
           {events.length ? ". Showing the last ones" : ""}
           {today.retrying ? ". Trying again…" : "."}{" "}
           <button type="button" className="today-cal__retry" onClick={() => void today.reload()}>
+            Retry
+          </button>
+        </p>
+      )}
+      {!today.eventsError && today.unreadCalendars.length > 0 && (
+        <p className="today-cal__error" role="status">
+          {unreadText(today.unreadCalendars)}.{" "}
+          <button type="button" className="today-cal__retry" onClick={() => void today.refreshEvents()}>
             Retry
           </button>
         </p>

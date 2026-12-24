@@ -5,6 +5,11 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+  # Keep the Rust packages of the desktop app current. Its certificate checks are in there.
+  - package-ecosystem: cargo
+    directory: "/src-tauri"
+    schedule:
+      interval: weekly
   # Keep npm dependencies current via automated PRs.
   - package-ecosystem: npm
     directory: "/"

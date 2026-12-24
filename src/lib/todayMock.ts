@@ -292,7 +292,7 @@ export const mockBridge: TodayBridge = {
   events: async () => {
     maybeFail();
     return status.google === "connected"
-      ? events()
+      ? { events: events(), unread: [] }
       : Promise.reject(status.google === "reconnect" ? "reconnect" : "not_connected");
   },
   listTasks: async () => {

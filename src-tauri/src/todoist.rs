@@ -30,7 +30,9 @@ use tauri_plugin_http::reqwest;
 const QUEUE_FILE: &str = "todoist-queue.json";
 const TASKS_URL: &str = "https://api.todoist.com/api/v1/tasks";
 const VALIDATE_URL: &str = "https://api.todoist.com/api/v1/projects?limit=1";
+#[cfg_attr(test, allow(dead_code))]
 const KEYRING_SERVICE: &str = "com.mathiass.focusbox.todoist";
+#[cfg_attr(test, allow(dead_code))]
 const KEYRING_USER: &str = "api-token";
 const PARK_LABEL: &str = "parked";
 const RETRY_EVERY: Duration = Duration::from_secs(60);
@@ -191,7 +193,7 @@ fn now_ms() -> u64 {
 // Token storage
 // ---------------------------------------------------------------------------------------
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
 mod secret {
     use super::{KEYRING_SERVICE, KEYRING_USER};
 
@@ -216,7 +218,7 @@ mod secret {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(all(not(any(target_os = "macos", target_os = "windows")), not(test)))]
 mod secret {
     pub fn get() -> Result<Option<String>, String> {
         Ok(None)
@@ -225,6 +227,23 @@ mod secret {
         Err("no credential store on this platform".into())
     }
     pub fn clear() -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Tests never touch the real Keychain: a variable stands in for it.
+#[cfg(test)]
+mod secret {
+    static KEY: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    pub fn get() -> Result<Option<String>, String> {
+        Ok(KEY.lock().unwrap().clone())
+    }
+    pub fn set(token: &str) -> Result<(), String> {
+        *KEY.lock().unwrap() = Some(token.to_string());
+        Ok(())
+    }
+    pub fn clear() -> Result<(), String> {
+        *KEY.lock().unwrap() = None;
         Ok(())
     }
 }
@@ -388,6 +407,15 @@ impl Todoist {
         outcomes
     }
 
+    /// Forget every parked item, here and in the file. One that is being sent right now still
+    /// reaches Todoist, but is not kept.
+    pub(crate) fn erase_queue(&self) -> Result<(), String> {
+        let path = self.path.lock().ok().and_then(|p| p.clone());
+        let mut state = self.state.lock().map_err(|_| "queue lock poisoned".to_string())?;
+        state.items.clear();
+        path.map_or(Ok(()), |path| save_queue(&path, &state.items))
+    }
+
     fn queued(&self) -> usize {
         self.state.lock().map(|s| s.items.len()).unwrap_or(0)
     }
@@ -536,6 +564,10 @@ pub async fn todoist_set_token(td: State<'_, Arc<Todoist>>, token: String) -> Re
 
 #[tauri::command]
 pub async fn todoist_clear_token(td: State<'_, Arc<Todoist>>) -> Result<(), String> {
+    clear_token(td.inner()).await
+}
+
+pub(crate) async fn clear_token(td: &Arc<Todoist>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(secret::clear)
         .await
         .map_err(|e| e.to_string())??;
@@ -547,6 +579,25 @@ pub async fn todoist_clear_token(td: State<'_, Arc<Todoist>>) -> Result<(), Stri
 #[tauri::command]
 pub async fn park<R: Runtime>(app: AppHandle<R>, text: String) -> Result<String, String> {
     park_and_confirm(&app, &text, "main").await
+}
+
+#[cfg(test)]
+impl Todoist {
+    /// A queue file in `dir` with one parked item.
+    pub(crate) fn with_test_queue(dir: &Path) -> Self {
+        let td = Todoist { path: Mutex::new(Some(dir.join(QUEUE_FILE))), ..Todoist::default() };
+        let mut state = td.state.lock().unwrap();
+        state.enqueue("id".into(), "Write the quote".into(), 1);
+        td.persist(&state);
+        drop(state);
+        td
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_token(td: &Todoist, token: &str) {
+    secret::set(token).unwrap();
+    td.set_cached_token(Some(token.into()));
 }
 
 #[cfg(test)]
