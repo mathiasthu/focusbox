@@ -1,10 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { SyncController } from "../hooks/useSync";
 import RecoverForm from "./RecoverForm";
 import NotesConflicts from "./NotesConflicts";
 import DeleteAccount from "./DeleteAccount";
 import OwnerStash from "./OwnerStash";
-import { checkPassword } from "../lib/passwordPolicy";
+import LogOutChoice from "./LogOutChoice";
+import CopyButton from "./CopyButton";
+import NewPassword, { useNewPassword } from "./NewPassword";
+import { checkPassword, MIN_PASSWORD_LENGTH } from "../lib/passwordPolicy";
+import { AccountError } from "../lib/syncManager";
+import { UnauthorizedError } from "../lib/api";
+import { isTauri } from "../lib/store";
 
 function relativeTime(ts: number | null): string {
   if (!ts) return "";
@@ -27,36 +33,26 @@ function formatDate(ms: number | null): string {
   }
 }
 
-/**
- * Only ever open a URL whose host is a Stripe domain.
- *
- * This is the ONLY layer, not a second one. The Tauri opener capability does carry a
- * `https://*.stripe.com/*` scope entry, but `opener:default` used to be granted alongside
- * it, and that expands to include `allow-default-urls` — a permission that declares scope
- * but no commands, so Tauri files it under *global* scope. `open_url` chains command scope
- * with global scope and passes on `.any()`, which made the narrow entry dead config: any
- * http/https/mailto/tel URL passed the Rust check. `opener:default` has since been dropped
- * so the scope entry means what it says, but this check is still what stands between a
- * compromised API response and the browser on the web path (`window.location.assign`),
- * where no capability applies at all.
- */
-function isStripeUrl(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" && (u.hostname === "stripe.com" || u.hostname.endsWith(".stripe.com"));
-  } catch {
-    return false;
+/** The plan the account has, with the date when it is known. */
+export function planText(status: string, periodEnd: number | null): string {
+  const date = formatDate(periodEnd);
+  if (status === "trialing") {
+    return date ? `Free trial until ${date}, then billed unless you cancel.` : "Free trial";
   }
+  return date ? `Subscribed, renews ${date}` : "Subscribed";
 }
 
-// Opens a Stripe Checkout / Portal URL in the user's browser (Tauri opener, or a new
-// tab in the dev preview).
-async function openExternal(url: string) {
-  if (!isStripeUrl(url)) {
-    console.error("Focusbox: refusing to open a non-Stripe billing URL.", url);
-    return;
-  }
-  if ("__TAURI_INTERNALS__" in window) {
+/** What the two plans cost to start. Only the yearly one has a trial, and only once. */
+export function offerText(trialAvailable: boolean): string {
+  return trialAvailable
+    ? "★ Best value, annual: 7-day free trial, then 2 months free compared to monthly. Monthly bills today, no trial."
+    : "★ Best value, annual: 2 months free compared to monthly. Both bill today.";
+}
+
+/** Open a payment page in the browser. The sync manager has checked that it is Stripe's own
+ * (stripeUrl.ts); this must stay exactly the address it returned. */
+async function openPayment(url: string) {
+  if (isTauri) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
     await openUrl(url);
   } else {
@@ -66,65 +62,48 @@ async function openExternal(url: string) {
   }
 }
 
-/**
- * How long the recovery key is allowed to sit on the system clipboard.
- *
- * That string is a standalone account-takeover credential — it yields the raw ADK and,
- * through the recovery endpoint, a password reset. On macOS the pasteboard is readable by
- * every unsandboxed process, and with Universal Clipboard on it is transmitted to the
- * user's other Apple devices. Leaving it there indefinitely is the part worth fixing.
- */
-const CLIPBOARD_CLEAR_MS = 90_000;
+/** Messages made for the user are shown as they are; anything else gets the general one. */
+const textOf = (e: unknown, otherwise: string) => (e instanceof AccountError ? e.message : otherwise);
 
 interface Props {
   sync: SyncController;
 }
 
 export default function AccountSync({ sync }: Props) {
-  const signedIn = sync.email !== null && sync.status !== "needs-relogin";
+  // Not from `status`: with an expired sign-in that changes at every try, and one wrong
+  // password would show the signed-in screen of an account that no longer syncs.
+  const signedIn = sync.email !== null && !sync.signInExpired;
   const [email, setEmail] = useState(sync.email ?? "");
-  const [password, setPassword] = useState("");
+  const password = useNewPassword();
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [billingBusy, setBillingBusy] = useState(false);
+  const [billingError, setBillingError] = useState<string | null>(null);
   const [recovering, setRecovering] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  // A message about something that ended the sign-in: the part of the screen it came from is
+  // gone by the time it arrives.
+  const [afterwards, setAfterwards] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [rotating, setRotating] = useState(false);
+  const [rotated, setRotated] = useState(false);
   const [rotateError, setRotateError] = useState<string | null>(null);
-  const [confirmRotate, setConfirmRotate] = useState(false);
-  const clipboardTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [rotatePassword, setRotatePassword] = useState("");
 
-  const pw = checkPassword(password, email);
+  const pw = checkPassword(password.value, email);
   // Only the signup path is gated. Existing accounts may have a password that predates
   // the policy and must still be able to log in — and then change it.
   const canSignup = !busy && !!email.trim() && pw.acceptable;
-  const loginDisabled = busy || !email.trim() || !password;
+  const loginDisabled = busy || !email.trim() || !password.value;
 
-  useEffect(() => {
-    return () => {
-      if (clipboardTimer.current) clearTimeout(clipboardTimer.current);
-    };
-  }, []);
-
-  async function startTrial(plan: "monthly" | "annual") {
+  async function openBilling(address: () => Promise<string>) {
     if (billingBusy) return;
     setBillingBusy(true);
+    setBillingError(null);
     try {
-      await openExternal(await sync.startCheckout(plan));
+      await openPayment(await address());
     } catch (e) {
-      console.error("Focusbox: couldn't start checkout.", e);
-    } finally {
-      setBillingBusy(false);
-    }
-  }
-
-  async function manageSubscription() {
-    if (billingBusy) return;
-    setBillingBusy(true);
-    try {
-      await openExternal(await sync.openPortal());
-    } catch (e) {
-      console.error("Focusbox: couldn't open the billing portal.", e);
+      console.error("Focusbox: couldn't open the payment page.", e);
+      setBillingError(textOf(e, "Couldn't open the payment page. Please try again."));
     } finally {
       setBillingBusy(false);
     }
@@ -145,9 +124,11 @@ export default function AccountSync({ sync }: Props) {
   async function run(action: (e: string, p: string) => Promise<void>) {
     if (busy) return;
     setBusy(true);
+    setAfterwards(null);
+    setRotated(false);
     try {
-      await action(email.trim(), password);
-      setPassword("");
+      await action(email.trim(), password.value);
+      password.clear();
     } catch {
       // error is surfaced via sync.lastError
     } finally {
@@ -155,46 +136,38 @@ export default function AccountSync({ sync }: Props) {
     }
   }
 
-  async function copyRecovery() {
-    const key = sync.recoveryKey;
-    if (!key) return;
-    try {
-      await navigator.clipboard.writeText(key);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-      if (clipboardTimer.current) clearTimeout(clipboardTimer.current);
-      clipboardTimer.current = setTimeout(() => {
-        void (async () => {
-          try {
-            // Only clear if the key is still there — the user may well have copied
-            // something else since, and clobbering that would be its own small betrayal.
-            if ((await navigator.clipboard.readText()) === key) {
-              await navigator.clipboard.writeText("");
-            }
-          } catch {
-            // No read permission (or no clipboard API): leave it rather than destroy
-            // whatever the user has copied since. The panel says so explicitly.
-          }
-        })();
-      }, CLIPBOARD_CLEAR_MS);
-    } catch {
-      /* clipboard may be unavailable; the key is still shown to copy by hand */
-    }
-  }
-
   async function rotateRecovery() {
-    if (rotating) return;
+    if (rotating || !rotatePassword) return;
     setRotating(true);
     setRotateError(null);
     try {
-      await sync.regenerateRecoveryKey();
-      setConfirmRotate(false);
-    } catch {
-      setRotateError("Couldn't replace the recovery key. Please try again.");
+      await sync.activateRecoveryKey(rotatePassword);
+      setRotatePassword("");
+      setRotated(true);
+    } catch (e) {
+      // Without an answer the panel itself says what to do (newRecoveryKeyUnsure), and with an
+      // expired sign-in the log-in form takes its place.
+      if (e instanceof UnauthorizedError || (e instanceof AccountError && e.code === "no_answer")) return;
+      setRotateError(textOf(e, "Couldn't replace the recovery key. Please try again."));
     } finally {
       setRotating(false);
     }
   }
+
+  function logOut() {
+    if (isTauri) void sync.logout();
+    else setLeaving(true);
+  }
+  const keepsHint = isTauri && (
+    <span className="setting__hint">Logging out keeps your tasks, notes and habits on this computer.</span>
+  );
+  const logOutChoice = leaving && sync.email !== null && (
+    <LogOutChoice
+      sync={sync}
+      onClose={() => setLeaving(false)}
+      onError={(e) => setAfterwards(`You're logged out. ${textOf(e, "Some of your data on this device couldn't be erased.")}`)}
+    />
+  );
 
   // One-time recovery-key panel (after signup, or after replacing the key) — must be
   // acknowledged before continuing.
@@ -212,14 +185,11 @@ export default function AccountSync({ sync }: Props) {
         <code className="account__recovery">{sync.recoveryKey}</code>
         <span className="setting__hint">
           Anyone who has this key can read your data and take over the account, so treat it
-          like the password itself. Copying puts it on the system clipboard, where other apps
-          on this machine can read it — Focusbox clears it again after 90 seconds where the
-          browser allows that.
+          like the password itself. Other apps on this computer can read what you copy, so
+          Focusbox tries to take the key off the clipboard after 90 seconds.
         </span>
         <div className="account__row">
-          <button className="account__btn" onClick={copyRecovery}>
-            {copied ? "Copied ✓" : "Copy"}
-          </button>
+          <CopyButton text={sync.recoveryKey} />
           <button
             className="account__btn account__btn--primary"
             onClick={() => sync.dismissRecoveryKey()}
@@ -235,15 +205,22 @@ export default function AccountSync({ sync }: Props) {
     if (recovering) {
       return <RecoverForm sync={sync} onBack={() => setRecovering(false)} />;
     }
-    const relogin = sync.status === "needs-relogin";
+    const relogin = sync.email !== null;
+    // With a suggested password in the field there is no account to log in to yet.
+    const creating = password.isSuggested;
     return (
       <div className="setting setting--col account">
         <span className="setting__label">Cloud sync</span>
         <span className="setting__hint">
           {relogin
             ? "Your session expired. Log in again to keep syncing."
-            : "Optional end-to-end-encrypted sync of your tasks, notes, habits, and settings across devices."}
+            : "Optional end-to-end-encrypted sync of your tasks, notes, habits, and settings across devices. The server can see your email address, when you sync and how much data there is, but never what you wrote."}
         </span>
+        {afterwards && (
+          <span className="account__error" role="alert">
+            {afterwards}
+          </span>
+        )}
         <input
           className="account__input"
           type="email"
@@ -253,29 +230,26 @@ export default function AccountSync({ sync }: Props) {
           onChange={(e) => setEmail(e.target.value)}
           disabled={busy}
         />
-        <input
-          className="account__input"
-          type="password"
-          autoComplete="current-password"
+        <NewPassword
+          password={password}
+          email={email}
           placeholder="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          hint={`New here? Choose a password of at least ${MIN_PASSWORD_LENGTH} characters.`}
+          autoComplete="current-password"
           disabled={busy}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void run(sync.login);
+          onEnter={() => {
+            if (creating ? canSignup : !loginDisabled) void run(creating ? sync.signup : sync.login);
           }}
+          choosing={!relogin}
         />
-        {!relogin && password.length > 0 && pw.message && (
-          <span className={pw.acceptable ? "setting__hint" : "account__error"}>{pw.message}</span>
-        )}
         {sync.lastError && <span className="account__error">{sync.lastError}</span>}
         <div className="account__row">
           {!relogin && (
             <button
-              className="account__btn"
+              className={`account__btn${creating && canSignup ? " account__btn--primary" : ""}`}
               onClick={() => void run(sync.signup)}
               disabled={!canSignup}
-              title={pw.acceptable ? undefined : "Choose a longer password to create an account"}
+              title={pw.acceptable ? undefined : "Choose a stronger password to create an account"}
             >
               Create account
             </button>
@@ -283,18 +257,25 @@ export default function AccountSync({ sync }: Props) {
           <button
             // Disabled looks like the disabled "Create account" (plain grey .account__btn
             // at half opacity), not the accent pill at half opacity.
-            className={`account__btn${loginDisabled ? "" : " account__btn--primary"}`}
+            className={`account__btn${loginDisabled || creating ? "" : " account__btn--primary"}`}
             onClick={() => void run(sync.login)}
             disabled={loginDisabled}
           >
             {busy ? "…" : "Log in"}
           </button>
         </div>
-        {!relogin && (
+        <div className="account__row">
           <button className="account__link" onClick={() => setRecovering(true)}>
             Forgot password?
           </button>
-        )}
+          {relogin && !leaving && (
+            <button className="account__link" onClick={logOut}>
+              Log out
+            </button>
+          )}
+        </div>
+        {relogin && keepsHint}
+        {logOutChoice}
         <OwnerStash sync={sync} />
       </div>
     );
@@ -337,10 +318,9 @@ export default function AccountSync({ sync }: Props) {
         (sync.syncEnabled ? (
           <div className="account__billing">
             <span className="setting__hint">
-              {sync.subscriptionStatus === "trialing" ? "Free trial" : "Subscribed"}
-              {sync.currentPeriodEnd ? ` — renews ${formatDate(sync.currentPeriodEnd)}` : ""}
+              {planText(sync.subscriptionStatus, sync.currentPeriodEnd)}
             </span>
-            <button className="account__btn" onClick={() => void manageSubscription()} disabled={billingBusy}>
+            <button className="account__btn" onClick={() => void openBilling(sync.openPortal)} disabled={billingBusy}>
               Manage subscription
             </button>
           </div>
@@ -351,7 +331,7 @@ export default function AccountSync({ sync }: Props) {
             </span>
             <button
               className="account__btn account__btn--primary"
-              onClick={() => void manageSubscription()}
+              onClick={() => void openBilling(sync.openPortal)}
               disabled={billingBusy}
             >
               Update payment
@@ -366,25 +346,29 @@ export default function AccountSync({ sync }: Props) {
             <div className="account__row">
               <button
                 className="account__btn account__btn--primary"
-                onClick={() => void startTrial("annual")}
+                onClick={() => void openBilling(() => sync.startCheckout("annual"))}
                 disabled={billingBusy}
               >
                 Annual · $20/yr
               </button>
               <button
                 className="account__btn"
-                onClick={() => void startTrial("monthly")}
+                onClick={() => void openBilling(() => sync.startCheckout("monthly"))}
                 disabled={billingBusy}
               >
                 Monthly · $2/mo
               </button>
             </div>
             <span className="account__best-value">
-              ★ Best value — annual: 7-day free trial, then 2 months free vs monthly.
-              Monthly bills today, no trial.
+              {offerText(sync.trialAvailable)}
             </span>
           </div>
         ))}
+      {billingError && (
+        <span className="account__error" role="alert">
+          {billingError}
+        </span>
+      )}
 
       <div className="account__row">
         <button
@@ -394,45 +378,86 @@ export default function AccountSync({ sync }: Props) {
         >
           Sync now
         </button>
-        <button className="account__btn" onClick={() => void sync.logout()}>
-          Log out
-        </button>
+        {!leaving && (
+          <button className="account__btn" onClick={logOut}>
+            Log out
+          </button>
+        )}
       </div>
+      {keepsHint}
+      {logOutChoice}
       {needsSubscribe && syncMsg && <span className="account__error">{syncMsg}</span>}
 
       <div className="account__recovery-rotate">
-        {confirmRotate ? (
+        {sync.newRecoveryKey ? (
           <>
-            <span className="setting__hint">
-              Your current recovery key stops working immediately and a new one is shown once.
-              Your data is untouched and other devices keep syncing.
+            <span className={sync.newRecoveryKeyUnsure ? "account__error" : "setting__hint"}>
+              {sync.newRecoveryKeyUnsure
+                ? "The connection dropped, so either key may be the working one now. Keep both, and try again to be sure of this one."
+                : "This is your new recovery key. Save it first, then enter your password to switch to it. Until then your old key keeps working."}
             </span>
+            <code className="account__recovery">{sync.newRecoveryKey}</code>
+            <input
+              className="account__input"
+              type="password"
+              autoComplete="current-password"
+              placeholder="Current password"
+              value={rotatePassword}
+              onChange={(e) => setRotatePassword(e.target.value)}
+              disabled={rotating}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void rotateRecovery();
+              }}
+            />
             <div className="account__row">
-              <button
-                className="account__btn"
-                onClick={() => setConfirmRotate(false)}
-                disabled={rotating}
-              >
-                Cancel
-              </button>
+              <CopyButton text={sync.newRecoveryKey} />
+              {!sync.newRecoveryKeyUnsure && (
+                <button
+                  className="account__btn"
+                  onClick={() => {
+                    sync.cancelRecoveryKey();
+                    setRotatePassword("");
+                    setRotateError(null);
+                  }}
+                  disabled={rotating}
+                >
+                  Cancel
+                </button>
+              )}
               <button
                 className="account__btn account__btn--primary"
                 onClick={() => void rotateRecovery()}
-                disabled={rotating}
+                disabled={rotating || !rotatePassword}
               >
-                {rotating ? "…" : "Replace recovery key"}
+                {rotating ? "…" : sync.newRecoveryKeyUnsure ? "Try again" : "Replace recovery key"}
               </button>
             </div>
           </>
         ) : (
-          <button className="account__link" onClick={() => setConfirmRotate(true)}>
+          <button
+            className="account__link"
+            onClick={() => {
+              setRotated(false);
+              setRotateError(null);
+              sync.prepareRecoveryKey();
+            }}
+          >
             Replace recovery key
           </button>
         )}
-        {rotateError && <span className="account__error">{rotateError}</span>}
+        {rotateError && (
+          <span className="account__error" role="alert">
+            {rotateError}
+          </span>
+        )}
+        {rotated && !sync.newRecoveryKey && (
+          <span className="setting__hint" role="status">
+            Your new recovery key works now. The old one no longer does.
+          </span>
+        )}
       </div>
 
-      <DeleteAccount sync={sync} />
+      <DeleteAccount sync={sync} onError={setAfterwards} />
     </div>
   );
 }

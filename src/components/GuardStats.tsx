@@ -1,7 +1,8 @@
 // Focus guard stats: today first, then previous days. Local only; read from the Rust-side
 // JSONL log and bucketed by local day in focusGuard.ts.
 import { useEffect, useState } from "react";
-import { aggregateStats, guardStats, type DayStats } from "../lib/focusGuard";
+import { aggregateStats, guardStats, todoistStatus, type DayStats } from "../lib/focusGuard";
+import { clearFocusStats } from "../lib/eraseDevice";
 
 const DAYS = 14;
 
@@ -76,8 +77,76 @@ function Day({ s, today }: { s: DayStats; today: string }) {
   );
 }
 
+export function clearQuestion(unsent: number): string {
+  if (unsent === 0) return "Clear everything recorded so far?";
+  const parked = unsent === 1 ? "1 parked task that isn't" : `${unsent} parked tasks that aren't`;
+  return `Clear everything recorded so far? This also removes ${parked} in Todoist yet.`;
+}
+
+/** Empties the log: it holds task titles, apps and sites, and could only be left to run out. */
+function ClearStats({ onCleared }: { onCleared: () => void }) {
+  // The number of parked tasks that would go too, once the question is open.
+  const [unsent, setUnsent] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  if (unsent === null) {
+    return (
+      <div className="account__row">
+        <button
+          type="button"
+          className="account__btn"
+          onClick={async () => {
+            setFailed(false);
+            setUnsent((await todoistStatus())?.queued ?? 0);
+          }}
+        >
+          Clear stats
+        </button>
+      </div>
+    );
+  }
+  return (
+    <>
+      <span className="setting__hint">{clearQuestion(unsent)}</span>
+      {failed && (
+        <span className="account__error" role="alert">
+          Couldn't clear the stats. Please try again.
+        </span>
+      )}
+      <div className="account__row">
+        <button type="button" className="account__btn" onClick={() => setUnsent(null)} disabled={busy}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="account__btn account__btn--danger"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setFailed(false);
+            try {
+              await clearFocusStats();
+              setUnsent(null);
+              onCleared();
+            } catch (e) {
+              console.error("Focusbox: couldn't clear the focus stats.", e);
+              setFailed(true);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Clear stats
+        </button>
+      </div>
+    </>
+  );
+}
+
 export default function GuardStats({ onClose }: { onClose: () => void }) {
   const [days, setDays] = useState<DayStats[] | null>(null);
+  const [cleared, setCleared] = useState(0);
   const now = Date.now();
   const today = aggregateStats([], now)[0].day;
 
@@ -89,7 +158,7 @@ export default function GuardStats({ onClose }: { onClose: () => void }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [cleared]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -112,6 +181,11 @@ export default function GuardStats({ onClose }: { onClose: () => void }) {
           <p className="setting__hint">Loading…</p>
         ) : (
           days.map((s) => <Day key={s.day} s={s} today={today} />)
+        )}
+        {days !== null && (
+          <div className="guard-stats__clear">
+            <ClearStats onCleared={() => setCleared((n) => n + 1)} />
+          </div>
         )}
         <p className="modal__foot">Kept on this Mac for 90 days</p>
       </div>

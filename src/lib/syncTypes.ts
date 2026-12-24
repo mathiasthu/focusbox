@@ -54,6 +54,13 @@ export interface HabitsBlob {
 export interface NotesValue {
   doc: Record<string, unknown> | null;
   updated_at: Millis;
+  /**
+   * `updated_at` of the synced note this one was edited from: the last note its writer took
+   * from elsewhere, or saved a copy of. It stays the same while one device goes on typing, so
+   * a device that only sees the last of many uploads can still tell that its own note was
+   * skipped (see resolveNotes). Missing means unknown: an older app, or the first note.
+   */
+  prev?: Millis;
 }
 
 export interface SettingsValue {

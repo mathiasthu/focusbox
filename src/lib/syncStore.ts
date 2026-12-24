@@ -19,14 +19,15 @@ export interface SyncPersist {
 }
 
 const STORE_KEY = "sync"; // Tauri plugin-store key (in focusbox.json)
-const LS_KEY = "focusbox-sync"; // browser fallback
+/** Browser fallback. Tabs watch this key to log out together (useSync). */
+export const SYNC_LS_KEY = "focusbox-sync";
 
 export async function loadSync(): Promise<SyncPersist | null> {
   try {
     if (isTauri) {
       return (await storeGet<SyncPersist>(STORE_KEY)) ?? null;
     }
-    const raw = localStorage.getItem(LS_KEY);
+    const raw = localStorage.getItem(SYNC_LS_KEY);
     return raw ? (JSON.parse(raw) as SyncPersist) : null;
   } catch (err) {
     console.error("Focusbox: failed to load sync identity.", err);
@@ -41,7 +42,7 @@ export async function saveSync(p: SyncPersist): Promise<void> {
     await storeSet({ [STORE_KEY]: p });
     return;
   }
-  localStorage.setItem(LS_KEY, JSON.stringify(p));
+  localStorage.setItem(SYNC_LS_KEY, JSON.stringify(p));
 }
 
 export async function clearSync(): Promise<void> {
@@ -50,7 +51,7 @@ export async function clearSync(): Promise<void> {
       await storeRemove(STORE_KEY);
       return;
     }
-    localStorage.removeItem(LS_KEY);
+    localStorage.removeItem(SYNC_LS_KEY);
   } catch (err) {
     console.error("Focusbox: failed to clear sync identity.", err);
   }

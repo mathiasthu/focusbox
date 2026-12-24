@@ -49,6 +49,12 @@ beforeAll(async () => {
 
 const NOW = 1_800_000_000_000;
 
+/** A real notes document. Sync refuses anything that isn't one (see notesDoc.ts). */
+const USER_NOTES = {
+  type: "doc",
+  content: [{ type: "paragraph", content: [{ type: "text", text: "user notes" }] }],
+};
+
 const settings = (over: Partial<SettingsValue> = {}): SettingsValue => ({
   theme: "system",
   accent: "clay",
@@ -192,7 +198,7 @@ class HostileServer implements SyncApi {
 const local = (over: Partial<LocalData> = {}): LocalData => ({
   tasks: [],
   habits: [],
-  notes: { doc: { real: "user notes" }, updated_at: 100 },
+  notes: { doc: USER_NOTES, updated_at: 100 },
   settings: settings({ updated_at: 500 }),
   ...over,
 });
@@ -201,7 +207,7 @@ describe("hostile server (sync)", () => {
   it("refuses a settings blob served as the notes blob", async () => {
     const server = new HostileServer();
     server.seed(KEY_SETTINGS, settings({ updated_at: 500 }));
-    server.seed(KEY_NOTES, { doc: { real: "user notes" }, updated_at: 100 });
+    server.seed(KEY_NOTES, { doc: USER_NOTES, updated_at: 100 });
     server.misroute = { from: KEY_NOTES, to: KEY_SETTINGS };
 
     await expect(
@@ -211,7 +217,7 @@ describe("hostile server (sync)", () => {
 
   it("refuses a manifest that rolls a blob's version backwards", async () => {
     const server = new HostileServer();
-    server.seed(KEY_NOTES, { doc: { real: "user notes" }, updated_at: 100 }, 7);
+    server.seed(KEY_NOTES, { doc: USER_NOTES, updated_at: 100 }, 7);
     const state = { ...emptySyncState(), versions: { [KEY_NOTES]: 7 } };
     server.manifestOverride = { key: KEY_NOTES, version: 3 };
 
@@ -249,7 +255,7 @@ describe("hostile server (sync)", () => {
       state: emptySyncState(),
       now: NOW,
     });
-    expect(res.local.notes.doc).toEqual({ real: "user notes" });
+    expect(res.local.notes.doc).toEqual(USER_NOTES);
     expect(res.state.versions[KEY_NOTES]).toBe(1);
   });
 });
@@ -353,7 +359,7 @@ describe("future-timestamp clamp (sync)", () => {
     // The flip side: forcing a push on every cycle would be its own bug.
     const server = new HostileServer();
     server.seed("tasks", { items: [{ id: "t1", text: "ok", done: false, order: 0, updated_at: NOW - 1000 }] }, 1);
-    server.seed(KEY_NOTES, { doc: { real: "user notes" }, updated_at: 100 }, 1);
+    server.seed(KEY_NOTES, { doc: USER_NOTES, updated_at: 100 }, 1);
     server.seed(KEY_SETTINGS, settings({ updated_at: 500 }), 1);
     server.seed("habits", { items: [] }, 1);
     const state = {
@@ -366,7 +372,7 @@ describe("future-timestamp clamp (sync)", () => {
       adk,
       local: local({
         tasks: [{ id: "t1", text: "ok", done: false, order: 0, updated_at: NOW - 1000 }],
-        notes: { doc: { real: "user notes" }, updated_at: 100 },
+        notes: { doc: USER_NOTES, updated_at: 100 },
         settings: settings({ updated_at: 500 }),
       }),
       state,

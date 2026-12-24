@@ -51,9 +51,9 @@ const AAD_BLOB = "fbsync01-blob";
 /**
  * Accept ciphertexts sealed by pre-v0.2.19 clients, which used `aad = null`.
  *
- * Every blob is re-sealed with AAD the first time an upgraded client pushes that key, so
- * this only has to cover the window where older blobs (and older devices) are still in
- * play. It is a downgrade path by construction — while it is on, a hostile server can
+ * A sync that reads such a blob stores it again in the new format at once (`openBlob` says
+ * so), so this only has to cover accounts that haven't synced with a current version yet.
+ * It is a downgrade path by construction — while it is on, a hostile server can
  * still present a legacy ciphertext for the wrong key — which is why the framing checks
  * in sync.ts (blob-key assertion, version monotonicity) and the null-doc guard in
  * merge.ts are independent defenses rather than belt-and-braces for this one.
@@ -156,6 +156,12 @@ export function ownerTagFromAdk(adk: Uint8Array): string {
     sodium.from_string(OWNER_TAG_PERSONAL),
   );
   return sodium.to_base64(tag, sodium.base64_variants.URLSAFE_NO_PADDING);
+}
+
+/** A short fingerprint of a text, to tell later whether it is still the same one. */
+export function fingerprint(text: string): string {
+  ensureReady();
+  return sodium.to_base64(sodium.crypto_generichash(16, sodium.from_string(text), null));
 }
 
 // --- public API ---
@@ -351,16 +357,28 @@ export function decryptBlob(
   adk: Uint8Array,
   key: string,
 ): string {
+  return openBlob(ciphertext, nonce, adk, key).text;
+}
+
+/** decryptBlob, plus whether the blob was still in the pre-v0.2.19 format. */
+export function openBlob(
+  ciphertext: string,
+  nonce: string,
+  adk: Uint8Array,
+  key: string,
+): { text: string; oldFormat: boolean } {
   ensureReady();
   const ct = sodium.from_base64(ciphertext);
   const n = sodium.from_base64(nonce);
   let pt: Uint8Array;
+  let oldFormat = false;
   try {
     pt = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, ct, blobAad(key, adk), n, adk);
   } catch (e) {
     if (!ACCEPT_LEGACY_UNAUTHENTICATED_FRAMING) throw e;
-    // Pre-v0.2.19 blob (aad = null). Re-sealed with AAD on the next push of this key.
+    // Pre-v0.2.19 blob (aad = null).
     pt = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, ct, null, n, adk);
+    oldFormat = true;
   }
-  return sodium.to_string(pt);
+  return { text: sodium.to_string(pt), oldFormat };
 }

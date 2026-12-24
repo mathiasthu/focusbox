@@ -98,9 +98,10 @@ export default function OwnerStash({ sync }: { sync: SyncController }) {
       )}
       {expanded && (
         <span className="setting__hint">
-          Restoring swaps this data into the app. If you're signed in, it becomes part of
-          that account and will sync — whatever is on screen now is set aside in its place,
-          so you can swap back.
+          Restoring puts this data in the app and sets aside what is there now.{" "}
+          {sync.email !== null
+            ? "It also becomes part of the account you're signed in to, on all your devices. Swapping back doesn't undo that: the restored tasks and habits stay in your account until you delete them."
+            : "You can swap back the same way."}
         </span>
       )}
     </div>

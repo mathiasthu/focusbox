@@ -59,6 +59,12 @@ function makeDevice(name: string, local?: Partial<LocalSnapshot>) {
   return { mgr, state, persist };
 }
 
+/** A real notes document. Sync refuses anything that isn't one (see notesDoc.ts). */
+const doc = (text: string) => ({
+  type: "doc",
+  content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+});
+
 const task = (id: string, over: Partial<SyncedTask> = {}): SyncedTask => ({
   id,
   text: id,
@@ -78,7 +84,7 @@ describe.skipIf(!enabled)("e2e: createHttpApi + SyncManager <-> server", () => {
     const password = "correct horse battery staple";
 
     // Device A: signup with a task + notes, pushes to the server.
-    const a = makeDevice("A", { tasks: [task("t1", { text: "from A" })], notesDoc: { v: "A-note" } });
+    const a = makeDevice("A", { tasks: [task("t1", { text: "from A" })], notesDoc: doc("A-note") });
     await a.mgr.signup(email, password);
     expect(a.mgr.snapshot().status).toBe("idle");
     expect(a.mgr.snapshot().recoveryKey).toBeTypeOf("string");
@@ -88,7 +94,7 @@ describe.skipIf(!enabled)("e2e: createHttpApi + SyncManager <-> server", () => {
     await b.mgr.login(email, password);
     expect(b.mgr.snapshot().status).toBe("idle");
     expect(b.state.tasks.map((t) => t.id)).toContain("t1");
-    expect(b.state.notesDoc).toEqual({ v: "A-note" });
+    expect(b.state.notesDoc).toEqual(doc("A-note"));
 
     // Device B adds a task; A pulls it back -> convergence.
     b.state.tasks = [...b.state.tasks, task("t2", { text: "from B" })];

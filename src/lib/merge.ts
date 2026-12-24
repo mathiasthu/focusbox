@@ -100,8 +100,20 @@ export function mergeSettings(local: SettingsValue, remote: SettingsValue): Sett
   return r > l ? remote : local;
 }
 
-export function sameDoc(a: NotesValue, b: NotesValue): boolean {
-  return JSON.stringify(a.doc ?? null) === JSON.stringify(b.doc ?? null);
+/** JSON with the fields of every object in a fixed order. The desktop app's file sorts them, so
+ * after a restart the very same note comes back written differently. */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    typeof v === "object" && v !== null && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  );
+}
+
+export function sameDoc(a: Pick<NotesValue, "doc">, b: Pick<NotesValue, "doc">): boolean {
+  const x = a.doc ?? null;
+  const y = b.doc ?? null;
+  return JSON.stringify(x) === JSON.stringify(y) || canonicalJson(x) === canonicalJson(y);
 }
 
 /**
@@ -130,16 +142,41 @@ export interface NotesResolution {
   conflict?: NotesValue;
 }
 
+/** Where the last synced note on this device came from. Empty on state saved by older apps. */
+export interface NotesLineage {
+  /** its `prev` */
+  notesFrom?: number;
+  /** did this device write it itself? */
+  notesMine?: boolean;
+}
+
+/**
+ * Was the newer remote note written without our note in view?
+ *
+ * Every honest edit starts from the latest synced note. One that started from an older note
+ * than ours means its writer was handed an old copy, and taking it would drop our text on
+ * every device. The one innocent case is a note by the same writer as ours, who simply went
+ * on typing: it still names the same starting point.
+ */
+function skipsOurs(local: NotesValue, remote: NotesValue, ours: NotesLineage): boolean {
+  if (typeof remote.prev !== "number" || remote.prev >= local.updated_at) return false;
+  return ours.notesMine === true || ours.notesFrom !== remote.prev;
+}
+
 /**
  * Notes resolution: LWW, but if BOTH sides changed since the last synced baseline
  * and the docs actually differ, keep the newer as current and return the older as a
  * conflict copy (so nothing is silently lost). `baseUpdatedAt` is the updated_at of
  * the last successfully-synced notes (null if never synced).
+ *
+ * Two different notes with the same time: the one on the server wins and ours becomes the
+ * copy. "Ours wins" on both devices would send them back and forth without end.
  */
 export function resolveNotes(
   local: NotesValue,
   remote: NotesValue,
   baseUpdatedAt: number | null,
+  ours: NotesLineage = {},
 ): NotesResolution {
   // Universal invariant: an empty doc has nothing to preserve and must NEVER overwrite a
   // real doc on the other side. This both (a) stops a fresh device from spawning a junk
@@ -155,11 +192,14 @@ export function resolveNotes(
 
   const localChanged = baseUpdatedAt === null ? true : local.updated_at > baseUpdatedAt;
   const remoteChanged = baseUpdatedAt === null ? true : remote.updated_at > baseUpdatedAt;
-  if (localChanged && remoteChanged && !sameDoc(local, remote)) {
+  const same = sameDoc(local, remote);
+  if (localChanged && remoteChanged && !same) {
     // both docs are non-null here
     const [newer, older] =
-      local.updated_at >= remote.updated_at ? [local, remote] : [remote, local];
+      local.updated_at > remote.updated_at ? [local, remote] : [remote, local];
     return { current: newer, conflict: older };
   }
-  return { current: remote.updated_at > local.updated_at ? remote : local };
+  if (local.updated_at === remote.updated_at && !same) return { current: remote, conflict: local };
+  if (remote.updated_at <= local.updated_at) return { current: local };
+  return !same && skipsOurs(local, remote, ours) ? { current: remote, conflict: local } : { current: remote };
 }

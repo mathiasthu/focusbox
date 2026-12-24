@@ -62,6 +62,12 @@ beforeAll(async () => {
   adk = (await createAccount("sync@test.com", "pw")).session.adk;
 });
 
+/** A real notes document. Sync refuses anything that isn't one (see notesDoc.ts). */
+const doc = (text: string) => ({
+  type: "doc",
+  content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+});
+
 const task = (id: string, over: Partial<SyncedTask> = {}): SyncedTask => ({
   id,
   text: id,
@@ -137,17 +143,17 @@ describe("syncOnce orchestration", () => {
   it("creates a notes conflict-copy when both devices diverge", async () => {
     const server = new FakeServer();
     // A establishes notes baseline
-    let a = await run(server, device({ notes: { doc: { v: "base" }, updated_at: 1 } }), emptySyncState(), "A");
+    let a = await run(server, device({ notes: { doc: doc("base"), updated_at: 1 } }), emptySyncState(), "A");
     let b = await run(server, device(), emptySyncState(), "B");
     // both edit notes from the same baseline, divergent docs
-    a.local.notes = { doc: { v: "A-edit" }, updated_at: 10 };
-    b.local.notes = { doc: { v: "B-edit" }, updated_at: 12 };
+    a.local.notes = { doc: doc("A-edit"), updated_at: 10 };
+    b.local.notes = { doc: doc("B-edit"), updated_at: 12 };
     a = await run(server, a.local, a.state, "A"); // pushes A-edit (v2)
     b = await run(server, b.local, b.state, "B"); // 409 -> pulls A-edit, both diverged -> conflict copy + B-edit current
     const conflictKeys = server.keys().filter((k) => k.startsWith("notes_conflict:"));
     expect(conflictKeys.length).toBeGreaterThanOrEqual(1);
     // current notes is the newer (B-edit, updated_at 12)
-    expect(b.local.notes.doc).toEqual({ v: "B-edit" });
+    expect(b.local.notes.doc).toEqual(doc("B-edit"));
   });
 
   it("normalizes a malformed (NaN) timestamp from a remote blob without poisoning the merge", async () => {

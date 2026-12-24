@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { initCrypto } from "../lib/crypto";
 import { createHttpApi, type FetchImpl } from "../lib/api";
 import { SYNC_API_URL } from "../lib/config";
-import { isTauri } from "../lib/store";
-import { clearSync, loadSync, newDeviceId, saveSync } from "../lib/syncStore";
+import { eraseDevice } from "../lib/eraseDevice";
+import { checkPassword } from "../lib/passwordPolicy";
+import { flushHabits } from "../lib/habitsStore";
+import { flushState, isTauri } from "../lib/store";
+import { clearSync, loadSync, newDeviceId, saveSync, SYNC_LS_KEY } from "../lib/syncStore";
 import { loadOwner, saveOwner } from "../lib/syncOwner";
 import {
   SyncManager,
@@ -28,12 +31,21 @@ async function resolveFetch(): Promise<FetchImpl> {
   return fetch;
 }
 
+/** The last gate for a new password, whichever button or key led here. Logging in is never
+ * gated: accounts with an older, shorter password must still get in. */
+function requireGoodPassword(password: string, email: string): void {
+  const verdict = checkPassword(password, email);
+  if (!verdict.acceptable) throw new Error(verdict.message ?? "Choose a password.");
+}
+
 export interface SyncController extends SyncSnapshot {
   ready: boolean;
   signup: (email: string, password: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   recover: (email: string, recoveryKey: string, newPassword: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** See SyncManager.logoutAndErase. Web app only: the window reloads when it worked. */
+  logoutAndErase: (evenIfNotUploaded?: boolean) => Promise<boolean>;
   syncNow: () => void;
   dismissRecoveryKey: () => void;
   notifyTasksChanged: () => void;
@@ -46,10 +58,15 @@ export interface SyncController extends SyncSnapshot {
   getConflict: (key: string) => Promise<ConflictContent>;
   restoreConflict: (key: string) => Promise<void>;
   discardConflict: (key: string) => Promise<void>;
-  deleteAccount: (alsoEraseLocal?: boolean) => Promise<void>;
+  /** See SyncManager.keepNotesCopy. */
+  keepNotesCopy: (doc: Record<string, unknown> | null, updatedAt: number) => Promise<void>;
+  deleteAccount: (alsoEraseLocal?: boolean, includeKeys?: boolean) => Promise<void>;
   restoreStash: (tag: string) => Promise<void>;
   discardStash: (tag: string) => Promise<void>;
-  regenerateRecoveryKey: () => Promise<void>;
+  /** Replacing the recovery key: make and show, then confirm with the password. */
+  prepareRecoveryKey: () => void;
+  activateRecoveryKey: (password: string) => Promise<void>;
+  cancelRecoveryKey: () => void;
 }
 
 const SIGNED_OUT: SyncSnapshot = {
@@ -59,6 +76,11 @@ const SIGNED_OUT: SyncSnapshot = {
   lastError: null,
   recoveryKey: null,
   recoveryKeyIsRotation: false,
+  newRecoveryKey: null,
+  newRecoveryKeyUnsure: false,
+  signInExpired: false,
+  notUploaded: false,
+  keptNotes: 0,
   hadNotesConflict: false,
   stashedOwners: [],
   dataSetAsideThisSession: false,
@@ -67,6 +89,7 @@ const SIGNED_OUT: SyncSnapshot = {
   syncEnabled: true,
   subscriptionStatus: "none",
   currentPeriodEnd: null,
+  trialAvailable: true,
 };
 
 /**
@@ -101,10 +124,17 @@ export function useSync(args: {
         const mgr = new SyncManager({
           api,
           now: () => Date.now(),
-          persist: { load: loadSync, save: saveSync, clear: clearSync, newDeviceId },
+          persist: { load: loadSync, save: saveSync, clear: clearSync, newDeviceId, shared: !isTauri },
           owner: { load: loadOwner, save: saveOwner },
           getLocal: () => getLocalRef.current(),
           onMerged: (m) => onMergedRef.current(m),
+          flushLocal: async () => {
+            await Promise.all([flushState(), flushHabits()]);
+          },
+          eraseDevice,
+          // A plain reload, not reloadApp(): that one saves what is still waiting first, and
+          // what this window holds may belong to an account that is gone from here by now.
+          restart: () => window.location.reload(),
           onChange: () => {
             if (alive) setSnap(mgr.snapshot());
           },
@@ -127,22 +157,37 @@ export function useSync(args: {
       void m.refreshAccount().then(() => m.syncNow());
     };
     const onOnline = () => mgrRef.current?.onOnline();
+    // Fires in every other tab of the web app, never in the one that made the change. A null
+    // key means the whole storage was cleared.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== SYNC_LS_KEY && e.key !== null) return;
+      void mgrRef.current?.savedSessionChanged(e.newValue === null);
+    };
     window.addEventListener("focus", onFocus);
     window.addEventListener("online", onOnline);
+    window.addEventListener("storage", onStorage);
     return () => {
       alive = false;
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("storage", onStorage);
     };
   }, [args.enabled]);
 
   return {
     ...snap,
     ready,
-    signup: (e, p) => mgrRef.current?.signup(e, p) ?? Promise.resolve(),
+    signup: async (e, p) => {
+      requireGoodPassword(p, e);
+      await mgrRef.current?.signup(e, p);
+    },
     login: (e, p) => mgrRef.current?.login(e, p) ?? Promise.resolve(),
-    recover: (e, k, p) => mgrRef.current?.recover(e, k, p) ?? Promise.resolve(),
+    recover: async (e, k, p) => {
+      requireGoodPassword(p, e);
+      await mgrRef.current?.recover(e, k, p);
+    },
     logout: () => mgrRef.current?.logout() ?? Promise.resolve(),
+    logoutAndErase: (force) => mgrRef.current?.logoutAndErase(force) ?? Promise.resolve(false),
     syncNow: () => void mgrRef.current?.syncNow(),
     dismissRecoveryKey: () => mgrRef.current?.dismissRecoveryKey(),
     notifyTasksChanged: () => mgrRef.current?.notifyTasksChanged(),
@@ -158,11 +203,14 @@ export function useSync(args: {
       mgrRef.current?.getConflict(key) ?? Promise.reject(new Error("sync not ready")),
     restoreConflict: (key) => mgrRef.current?.restoreConflict(key) ?? Promise.resolve(),
     discardConflict: (key) => mgrRef.current?.discardConflict(key) ?? Promise.resolve(),
-    deleteAccount: (alsoEraseLocal) =>
-      mgrRef.current?.deleteAccount(alsoEraseLocal) ?? Promise.resolve(),
+    keepNotesCopy: (doc, at) => mgrRef.current?.keepNotesCopy(doc, at) ?? Promise.resolve(),
+    deleteAccount: (alsoEraseLocal, includeKeys) =>
+      mgrRef.current?.deleteAccount(alsoEraseLocal, includeKeys) ?? Promise.resolve(),
     restoreStash: (tag) => mgrRef.current?.restoreStash(tag) ?? Promise.resolve(),
     discardStash: (tag) => mgrRef.current?.discardStash(tag) ?? Promise.resolve(),
-    regenerateRecoveryKey: () =>
-      mgrRef.current?.regenerateRecoveryKey() ?? Promise.reject(new Error("sync not ready")),
+    prepareRecoveryKey: () => mgrRef.current?.prepareRecoveryKey(),
+    activateRecoveryKey: (password) =>
+      mgrRef.current?.activateRecoveryKey(password) ?? Promise.reject(new Error("sync not ready")),
+    cancelRecoveryKey: () => mgrRef.current?.cancelRecoveryKey(),
   };
 }

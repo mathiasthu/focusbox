@@ -1,5 +1,8 @@
 import { decryptBlob, encryptBlob } from "./crypto";
-import { ConflictError, type SyncApi } from "./api";
+import type { SyncApi } from "./api";
+import { sameDoc } from "./merge";
+import { isNotesDoc } from "./notesDoc";
+import { isRefusedCopy } from "./sync";
 import { newNotesConflictKey, type NotesValue } from "./syncTypes";
 
 const CONFLICT_PREFIX = "notes_conflict:";
@@ -7,12 +10,36 @@ const CONFLICT_PREFIX = "notes_conflict:";
 export interface ConflictMeta {
   key: string;
   updatedAt: number;
+  /** only on this device: the server had no room for it (see SyncManager.keptNotes) */
+  onThisDevice?: boolean;
 }
 
 export interface ConflictContent {
   key: string;
   doc: Record<string, unknown> | null;
   updatedAt: number;
+  /** the stored note is broken; `doc` is null then, because showing it could blank the app */
+  damaged?: boolean;
+}
+
+/** A backup as the app may use it, whatever is stored in it. */
+export function conflictContent(key: string, value: unknown): ConflictContent {
+  const v = (typeof value === "object" && value !== null ? value : {}) as { doc?: unknown; updated_at?: unknown };
+  const updatedAt = typeof v.updated_at === "number" ? v.updated_at : 0;
+  if (v.doc == null) return { key, doc: null, updatedAt };
+  return isNotesDoc(v.doc) ? { key, doc: v.doc, updatedAt } : { key, doc: null, updatedAt, damaged: true };
+}
+
+/** Store a note as a new backup copy. A random key, so it can never land on an existing one. */
+export async function pushConflictCopy(
+  api: SyncApi,
+  token: string,
+  adk: Uint8Array,
+  note: { doc: NotesValue["doc"]; updated_at: number },
+): Promise<void> {
+  const key = newNotesConflictKey();
+  const text = JSON.stringify({ doc: note.doc, updated_at: note.updated_at });
+  await api.pushBlob(token, { key, ...encryptBlob(text, adk, key), base_version: 0 });
 }
 
 /** Cheap: list conflict-copy keys from the manifest (no decryption). Newest first. */
@@ -49,12 +76,7 @@ export async function getConflict(
   if (blob.key !== key) {
     throw new Error(`sync server answered "${key}" with blob "${blob.key}"`);
   }
-  const value = JSON.parse(decryptBlob(blob.ciphertext, blob.nonce, adk, key)) as NotesValue;
-  return {
-    key,
-    doc: value.doc ?? null,
-    updatedAt: typeof value.updated_at === "number" ? value.updated_at : 0,
-  };
+  return conflictContent(key, JSON.parse(decryptBlob(blob.ciphertext, blob.nonce, adk, key)));
 }
 
 /** Delete a conflict copy server-side. */
@@ -66,12 +88,23 @@ export interface RestoreResult {
   notes: NotesValue;
 }
 
+/** The chosen backup holds no usable note. Nothing was changed. */
+export class DamagedCopyError extends Error {
+  constructor() {
+    super("This backup is damaged and can't be restored.");
+    this.name = "DamagedCopyError";
+  }
+}
+
 /**
  * Restore a conflict copy as the current note. If the current note has content and
  * differs from the copy, it is first pushed as a fresh conflict copy (so nothing is
  * lost); then the chosen copy becomes the new current note (updated_at = now → wins
  * LWW), and the restored blob is deleted. Returns the new current note to apply locally.
  * A network failure backing up the current note aborts the restore (nothing deleted).
+ *
+ * `kept` is a backup that exists only on this device; the caller removes that one itself.
+ * `keepCopy` takes the current note when the server has no room for one more backup.
  */
 export async function restoreConflict(opts: {
   api: SyncApi;
@@ -80,29 +113,29 @@ export async function restoreConflict(opts: {
   key: string;
   current: NotesValue;
   now: number;
+  kept?: ConflictContent;
+  keepCopy?: (note: NotesValue) => Promise<void>;
 }): Promise<RestoreResult> {
   const { api, token, adk, key, current, now } = opts;
-  const restored = await getConflict(api, token, adk, key);
+  const restored = opts.kept ?? (await getConflict(api, token, adk, key));
+  if (restored.damaged) throw new DamagedCopyError();
 
   const hasContent = current.doc !== null && current.doc !== undefined;
-  const differs = JSON.stringify(current.doc ?? null) !== JSON.stringify(restored.doc);
+  const differs = !sameDoc(current, restored);
   if (hasContent && differs) {
-    // Fresh random key so the backup can NEVER collide with an existing conflict blob — a
-    // base_version:0 push onto an occupied key would 409 and (if we ignored it) silently
-    // drop the unsynced current note. With a fresh key a 409 is unreachable; any genuine
-    // failure (network) propagates and aborts BEFORE we delete the restored copy, so the
-    // current note is never lost.
-    const backupKey = newNotesConflictKey();
-    const { ciphertext, nonce } = encryptBlob(JSON.stringify(current), adk, backupKey);
+    // Any failure stops here, BEFORE the restored copy is deleted, so the current note is
+    // never lost. A full backup list is no failure when the device can keep the note.
     try {
-      await api.pushBlob(token, { key: backupKey, ciphertext, nonce, base_version: 0 });
+      await pushConflictCopy(api, token, adk, current);
     } catch (e) {
-      if (!(e instanceof ConflictError)) throw e; // defensive: a fresh key shouldn't 409
+      if (!isRefusedCopy(e) || !opts.keepCopy) throw e;
+      await opts.keepCopy(current);
     }
   }
 
-  await api.deleteBlob(token, key);
-  return { notes: { doc: restored.doc, updated_at: now } };
+  if (!opts.kept) await api.deleteBlob(token, key);
+  // Newer than what it replaces, also when that was written on a device whose clock is ahead.
+  return { notes: { doc: restored.doc, updated_at: Math.max(now, current.updated_at + 1) } };
 }
 
 /** First ~max chars of plain text extracted from a TipTap JSON doc (for previews). */

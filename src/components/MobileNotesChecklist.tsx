@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import type { NotesDoc } from "../lib/store";
 import { appendNoteItem, noteChecklistItems, setNoteItemDone } from "../lib/mobileNotes";
 
@@ -6,9 +6,11 @@ interface Props {
   doc: NotesDoc;
   onChange: (doc: NotesDoc) => void;
   onOpenSettings: () => void;
+  /** Above the list: "Sync has stopped". */
+  notice?: ReactNode;
 }
 
-export default function MobileNotesChecklist({ doc, onChange, onOpenSettings }: Props) {
+export default function MobileNotesChecklist({ doc, onChange, onOpenSettings, notice }: Props) {
   const [draft, setDraft] = useState("");
   const items = noteChecklistItems(doc);
   const remaining = items.filter((item) => !item.done).length;
@@ -33,6 +35,7 @@ export default function MobileNotesChecklist({ doc, onChange, onOpenSettings }: 
       </header>
 
       <div className="mobile-notes__body">
+        {notice}
         <p className="mobile-notes__count" aria-live="polite">
           {items.length === 0 ? "Your notes list" : `${remaining} remaining`}
         </p>
