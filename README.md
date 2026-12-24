@@ -56,15 +56,32 @@ Or skip installing and [use it in your browser](https://app.focusbox.net).
 
 ## Private by default, synced if you want
 
-- **Local-first** — no account, nothing leaves your machine. Your tasks and
-  notes live in a single file on your own disk.
+- **Local-first** — no account needed. Your tasks and notes live in a single file
+  on your own disk, and stay there unless you turn on sync or connect one of the
+  services below.
 - **Nothing watching** — no analytics, no telemetry, no productivity grades.
 - **Optional sync** — $2/mo (or $20/yr) keeps your devices in step,
   **end-to-end encrypted**: your tasks, notes and settings are encrypted on your
-  device, and the server never sees your password or keys. Alongside the
-  encrypted blobs it necessarily stores the routing metadata any server needs —
-  your email address, and when each blob was last written. Turn it on in the app
+  device, and the server never sees your password or keys. It can see your email
+  address and subscription, when something was last saved and how large it is, and
+  the internet address you connect from, but never the text. Turn it on in the app
   under **Settings → Account**. The app is fully usable without it, forever.
+
+In the desktop app you can also connect Todoist, Google Calendar and Claude. All
+three are off until you add them, and this is what each one gets:
+
+- **Todoist**: the tasks and comments you add, change, tick or delete in Focusbox,
+  the small steps it adds as subtasks, and what you park for later.
+- **Google Calendar**: the events you add, move or delete in Focusbox. If you drag a
+  task onto the day, its title becomes the event's name.
+- **Claude** (with your own API key and the Today view on): your Todoist tasks with
+  their project, labels, priority, dates and length, to sort them, and one task at a
+  time, with its first step if it has one, to write its small steps. From your notes,
+  only a line you pick with "Do this". If you turn on topics, the titles and projects
+  of upcoming tasks. When you ask a question, also that question, the chat so far,
+  and the names and times of the rest of today's events.
+
+The desktop app also checks GitHub for updates, when it starts and every 30 minutes.
 
 ## Built with
 

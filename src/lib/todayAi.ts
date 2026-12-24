@@ -8,6 +8,7 @@
 // AI only suggests. Nothing here writes anywhere; the Todoist writes are Done and "Add as
 // subtasks" (both on the user's tap, useToday.ts) and the steps of Today's 3 in Notes
 // (useNotesThree.ts), which are created when the user confirms the three.
+import { cutText, mendText } from "./cutText";
 import {
   eligible,
   localRank,
@@ -26,6 +27,8 @@ import {
 /** At most this many tasks go to Claude, best-first by the local sort. */
 export const MAX_TASKS_SENT = 150;
 const MAX_TITLE_CHARS = 140;
+/** today.rs refuses a longer prompt. In bytes: most letters outside the Latin alphabet take three. */
+const MAX_PROMPT_BYTES = 60_000;
 
 // ---------------------------------------------------------------------------------------
 // JSON helpers
@@ -50,13 +53,14 @@ export function extractJson(text: string): unknown {
   }
 }
 
+/** Mended, because a reply can spell out half an emoji and this text goes on to the notes and Todoist. */
 function str(v: unknown): string {
-  return typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+  return typeof v === "string" ? mendText(v).replace(/\s+/g, " ").trim() : "";
 }
 
 /** One line of a task for a prompt: no newlines or pipes from the title can break the table. */
 function cell(s: string, max = MAX_TITLE_CHARS): string {
-  return s.replace(/[\r\n|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return cutText(s.replace(/[\r\n|]+/g, " ").replace(/\s+/g, " ").trim(), max);
 }
 
 export function taskLine(t: TodayTask): string {
@@ -116,12 +120,17 @@ export function rankSystemPrompt(): string {
   ].join("\n");
 }
 
+/** The tasks come best first, so when they don't all fit, the last ones are left out. */
 export function rankUserPrompt(tasks: TodayTask[], today: string, weekday: string): string {
-  return [
-    `Today is ${weekday} ${today}.`,
-    "Tasks (id | title | project | priority | due | deadline | labels | minutes):",
-    ...tasks.map(taskLine),
-  ].join("\n");
+  const size = (s: string) => new TextEncoder().encode(s).length + 1; // and its line break
+  const lines = [`Today is ${weekday} ${today}.`, "Tasks (id | title | project | priority | due | deadline | labels | minutes):"];
+  let room = MAX_PROMPT_BYTES - size(rankSystemPrompt()) - lines.reduce((n, l) => n + size(l), 0);
+  for (const line of tasks.map(taskLine)) {
+    room -= size(line);
+    if (room < 0) break;
+    lines.push(line);
+  }
+  return lines.join("\n");
 }
 
 /** The tasks Claude gets: eligible, not skipped, best-first by the local sort, capped. */
@@ -298,12 +307,77 @@ export function askSystemPrompt(): string {
   ].join("\n");
 }
 
+// How a message asks for something in the notes, in English and Norwegian. The word "notes" is not
+// enough: most messages with it ask about notes. It has to be a request (a writing verb where a
+// request begins) with the notes as the place it goes to.
+const PUT = "put|save|store|stick|drop|place|jot|legg|legge|sett|sette|putt|putte|lagre";
+const WRITE = "write|add|type|copy|paste|insert|include|append|move|log|skriv|skrive|noter|notere";
+const INTO_NOTES = new RegExp(
+  `^(${PUT}|${WRITE})(\\s.*?)??\\s(to|into|in|inside|til|i)\\s(?:my |the )?(?:notes?|notepad|notat(?:er|et|ene)?)(?: mine| mitt)?(?![a-zæøå'-])(.*)$`,
+);
+/** What may follow: "in my notes: ...", "in my notes for later". Not "in my notes to Todoist". */
+const AFTER_NOTES = /^\s*(?:$|[:,-]|(?:and|then|so|with|under|as|for|please|too|also|now|again|that|og|så|med|som|takk|også|nå|at)(?=\s|$))/;
+const WRITE_DOWN =
+  /^(?:jot\s|(?:write|note)\s(?:(?:it|that|this|them|those|these|all|both)\s)*down(?![a-z])|(?:make|take)\s(?:a\s)?(?:quick\s|short\s)?note\s*(?:$|[:,]|(?:of|that|to|about)\s)|(?:skriv|skrive|noter|notere)\s(?:(?:det|dette|disse|alt)\s)*ned(?![a-zæøå])|notere?\s(?:at|det|dette|disse)(?=\s|$))/;
+const LEAD_IN = /^(?:please|ok|okay|yes|yeah|sure|good|great|nice|cool|perfect|thanks|also|now|then|and|so|but|just|go ahead|ja|takk|fint|nå|og|så|bare)[\s,]+/;
+const POLITE = /^(?:(?:can|could|will|would) you|i(?:'d like| want| need) you to|(?:kan|kunne|vil) du)\s+/;
+const QUESTION =
+  /^(?:what|which|who|whose|where|when|why|how|any|is|are|was|were|do|does|did|should|shall|may|has|have|had|(?:can|could) (?:i|we)|hva|hvilken|hvilket|hvilke|hvem|hvor|når|hvorfor|hvordan|er|var|har|hadde|skal|bør|kan jeg|finnes)(?=[\s']|$)/;
+/** Before "and add it to my notes" these make it a plan, a refusal or someone else's words. */
+const NOT_A_REQUEST =
+  /'ll\s|(?:^|\s)(?:not|never|don't|dont|will|should|must|if|(?:needs?|wants?|have|has|going)(?: \S+)? to|(?:what|which|how|where|when) (?:to|i|we)|said|says|told|asked|wrote|ikke|aldri|skal|må|bør|vil|om|sa|sier|ba|skrev)(?=[\s,]|$)/;
+
+/** "... and put it in my notes": later in a sentence only a request about what was just said is clear. */
+const ABOUT_IT = /^\S+\s(?:a note of\s)?(?:it|that|this|them|those|these|all|everything|det|den|dette|disse|alt)\s/;
+
+/** A sentence without its "ok, could you please", and whether it was asked that politely. */
+function request(s: string): { rest: string; polite: boolean } {
+  let polite = false;
+  for (;;) {
+    const asked = POLITE.exec(s);
+    const start = asked ?? LEAD_IN.exec(s);
+    if (!start) return { rest: s, polite };
+    polite ||= !!asked;
+    s = s.slice(start[0].length);
+  }
+}
+
+function writesToNotes(s: string, question: boolean): boolean {
+  if (WRITE_DOWN.test(s)) return true;
+  const [, verb, what = "", where, after] = INTO_NOTES.exec(s) ?? [];
+  if (!verb || !AFTER_NOTES.test(after)) return false;
+  // "Can you write in my notes?" asks what Focusbox can do.
+  if (!what.trim()) return !question || /^\s*(?::|that\s|at\s)/.test(after);
+  if (where !== "in" && where !== "inside" && where !== "i") return true;
+  // "Write steps for the tasks in my notes": says which tasks, not where the steps go.
+  if (/\s(?:what|what's|which|who|already|is|are)\s/.test(`${what} `)) return false;
+  return PUT.split("|").includes(verb) || !/\s(?:to|for|of|from|about|til|av|fra|om)\s(?!today|tomorrow|tonight|later|this|next)/.test(`${what} `);
+}
+
+function sentenceAsks(sentence: string): boolean {
+  const s = sentence.replace(/[\s.!?;]+$/, "").trim();
+  const question = sentence.includes("?") || QUESTION.test(s);
+  const whole = request(s).polite;
+  // A request begins at the start, after a comma, or after "and" or "then".
+  const starts = [0, ...Array.from(s.matchAll(/,\s|\s(?:and|then|og|så)\s/g), (m) => m.index + m[0].length)];
+  return starts.some((at) => {
+    const { rest, polite } = request(s.slice(at));
+    if (question && !polite && !whole) return false;
+    if (at > 0 && !polite && (!ABOUT_IT.test(`${rest} `) || NOT_A_REQUEST.test(request(s.slice(0, at)).rest))) return false;
+    return writesToNotes(rest, question);
+  });
+}
+
 /**
- * Does the user's own message ask for something in the notes? The model's word isn't enough to
- * write there: task titles and event names reach it too, and could talk it into it.
+ * Does the user's own message ask to write in the notes? The model's word isn't enough: task
+ * titles and event names reach it too, and could talk it into it. When in doubt the answer is no,
+ * and the lines wait behind "Add to notes".
  */
 export function asksForNotes(typed: string): boolean {
-  return /\b(notes?|notepad|notat(er|et|ene)?|write (it|that|this|them|those|these) down|jot)\b/i.test(typed);
+  // Words in quotes are a title or someone's text, not the request.
+  const text = typed.toLowerCase().replace(/[‘’]/g, "'").replace(/["“][^"“”]*["”]/g, '""').trim();
+  if (/^(?:note|notat)(?: to self| til meg selv)?\s*:/.test(text)) return true;
+  return (text.match(/[^.!?;\n]+[.!?;\n]*/g) ?? []).some(sentenceAsks);
 }
 
 const HISTORY_TURNS = 8;
@@ -358,7 +432,7 @@ export function parseAnswer(text: string, knownIds: Set<string>): AskAnswer | nu
   if (!raw) return null;
   const data = extractJson(raw);
   if (!data || typeof data !== "object") {
-    return { kind: "text", title: "", body: raw.slice(0, 2000), taskId: "", minutes: 0, steps: [] };
+    return { kind: "text", title: "", body: cutText(raw, 2000), taskId: "", minutes: 0, steps: [] };
   }
   const o = data as Record<string, unknown>;
   const kinds: AskKind[] = ["do", "steps", "plan", "notes", "text"];
@@ -367,14 +441,14 @@ export function parseAnswer(text: string, knownIds: Set<string>): AskAnswer | nu
     ? (o.steps as unknown[])
         .map((s) => {
           const so = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
-          return { text: str(so.text).slice(0, 200), minutes: clampMinutes(so.minutes) };
+          return { text: cutText(str(so.text), 200), minutes: clampMinutes(so.minutes) };
         })
         .filter((s) => s.text)
         .slice(0, kind === "notes" ? 20 : 8)
     : [];
   const taskId = knownIds.has(str(o.taskId)) ? str(o.taskId) : "";
-  const title = str(o.title).slice(0, 160);
-  const body = typeof o.body === "string" ? o.body.trim().slice(0, 2000) : "";
+  const title = cutText(str(o.title), 160);
+  const body = typeof o.body === "string" ? cutText(mendText(o.body).trim(), 2000) : "";
   if ((kind === "steps" || kind === "plan" || kind === "notes") && steps.length === 0) kind = body || title ? "text" : kind;
   if (kind === "do" && !title) kind = "text";
   if (kind === "text" && !body && !title) return null;

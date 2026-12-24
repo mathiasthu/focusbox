@@ -215,6 +215,8 @@ describe("htmlToText", () => {
     expect(htmlToText("&lt;script&gt;alert(1)&lt;/script&gt;")).toBe("<script>alert(1)</script>");
     expect(htmlToText("&amp;lt;")).toBe("&lt;");
     expect(htmlToText("&#0; &#xD800; &bogus;")).toBe("&bogus;");
+    // Words every JavaScript object answers to.
+    expect(htmlToText("a &constructor; &Constructor; &valueOf; b")).toBe("a &constructor; &Constructor; &valueOf; b");
   });
   it("tidies blank lines and spaces", () => {
     expect(htmlToText("<div>a</div>\n\n\n\n<div>   b   </div>")).toBe("a\n\nb");

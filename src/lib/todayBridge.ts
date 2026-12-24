@@ -6,6 +6,7 @@
 // the mock never reaches the bundle (`npm run check:csp` and the dist grep in HANDOFF
 // confirm it).
 import { invoke } from "@tauri-apps/api/core";
+import { mendText } from "./cutText";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
 import type { ListTask, TaskList, TaskPatch } from "./todoistTasks";
@@ -114,8 +115,9 @@ const real: TodayBridge = {
     invoke<(string | null)[]>("today_add_subtasks", { parentId, items }).then((ids) => ids.length),
   createSubtasks: (parentId, items) => invoke<(string | null)[]>("today_add_subtasks", { parentId, items }),
   reopenTask: (id, requestId) => invoke("today_reopen_task", { id, requestId }),
+  // Mended: a line stored by an older version can hold half an emoji, and then nothing is sent at all.
   claude: (model, system, user, schema, maxTokens) =>
-    invoke<ClaudeReply>("claude_complete", { model, system, user, schema, maxTokens }),
+    invoke<ClaudeReply>("claude_complete", { model, system, user: mendText(user), schema, maxTokens }),
   events: (timeMin, timeMax) => invoke<CalEvent[]>("google_events", { timeMin, timeMax }),
   comments: (id) => invoke("todoist_task_comments", { id }),
   addComment: (id, content, requestId) => invoke("todoist_task_comment_add", { id, content, requestId }),

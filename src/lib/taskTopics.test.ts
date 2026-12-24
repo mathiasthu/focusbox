@@ -34,6 +34,12 @@ describe("task topics", () => {
     expect(p).toContain("b | Ship | Luxvps");
   });
 
+  it("a long title or topic is never cut inside a character", () => {
+    const half = (s: string) => /\\ud[89a-f]/i.test(JSON.stringify(s));
+    for (let n = 198; n < 202; n++) expect(half(topicUserPrompt([task("a", `${"x".repeat(n)}😀 more`)], projects, []))).toBe(false);
+    for (let n = 17; n < 22; n++) expect(half(cleanTopic(`${"x".repeat(n)}𠮷𠮷`)!)).toBe(false);
+  });
+
   it("topics are cleaned to one or two Title Case words", () => {
     expect(cleanTopic("business")).toBe("Business");
     expect(cleanTopic("  life & home stuff ")).toBe("Life Home");

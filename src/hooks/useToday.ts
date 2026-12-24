@@ -7,7 +7,8 @@
 //   polling. A failed load (offline, outage, rate limit) retries by itself with a growing
 //   wait (5 s up to 5 min), and at once when the network comes back.
 // - Claude re-ranks only when the task list actually changed, so the extra loads don't add
-//   Claude calls. The last ranking is cached per day.
+//   Claude calls. The last ranking is cached per day. An answer that was no use counts as
+//   asked too: for the same tasks it is asked again after an hour, or on a reload by hand.
 // - Done closes the task in Todoist, but only after the 5 s undo window, so Undo never has
 //   to write anything. "Not today" never touches Todoist and calls no ranking: it only
 //   moves the task down locally.
@@ -56,6 +57,29 @@ export function taskSignature(tasks: TodayTask[], day: string): string {
     day,
     tasks.map((t) => [t.id, t.content, t.project, t.priority, t.due, t.deadline, t.labels, t.minutes, t.parentId]),
   ]);
+}
+
+/** The same tasks go to Claude again this long after an answer that was no use. */
+export const ASK_AGAIN_MS = 60 * 60_000;
+
+/** What the last ranking was made from ("" = none yet), and when Claude's answer to it was no use. */
+export interface RankedFor {
+  sig: string;
+  uselessAt: number | null;
+}
+
+/** Whether a load has to rank: the tasks changed, or it is worth asking Claude once more. */
+export function needsRanking(last: RankedFor, sig: string, now: number, byHand: boolean): boolean {
+  if (last.sig !== sig) return true;
+  if (last.uselessAt === null) return false;
+  const waited = now - last.uselessAt;
+  return byHand || waited < 0 || waited >= ASK_AGAIN_MS;
+}
+
+/** Claude answered (and was paid) but the answer was cut off halfway. Any other error means there
+ *  was no answer, so the next load may ask. */
+export function paidForNothing(code: string): boolean {
+  return code === "bad_response";
 }
 
 interface Cache {
@@ -142,7 +166,9 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   const pendingRef = useRef<PendingDone | null>(null);
   /** `closing` as a ref, for callbacks created once. */
   const closingRef = useRef<string[]>([]);
-  const rankedSig = useRef("");
+  const rankedFor = useRef<RankedFor>({ sig: "", uselessAt: null });
+  /** A reload by hand is waiting: it may ask Claude again. */
+  const byHand = useRef(false);
   const lastLoadAt = useRef(0);
   const loading = useRef(false);
   const again = useRef(false);
@@ -241,7 +267,9 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     const skipped = skippedRef.current;
     let text: string | null = null;
     let note: string | null = null;
-    if (st?.claude && tasks.length) {
+    let useless = false;
+    const send = st?.claude ? tasksForAi(tasks, day, skipped) : [];
+    if (send.length) {
       setRanking(true);
       try {
         const b = await getBridge();
@@ -249,13 +277,16 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
         const reply = await b.claude(
           MODEL_IDS[modelRef.current],
           rankSystemPrompt(),
-          rankUserPrompt(tasksForAi(tasks, day, skipped), day, weekday(t)),
+          rankUserPrompt(send, day, weekday(t)),
           RANK_SCHEMA,
           8000,
         );
-        if (reply.stopReason === "refusal" || reply.stopReason === "max_tokens") note = "Claude didn't answer, so this is the plain sort";
-        else text = reply.text;
+        if (reply.stopReason === "refusal" || reply.stopReason === "max_tokens") {
+          note = "Claude didn't answer, so this is the plain sort";
+          useless = true;
+        } else text = reply.text;
       } catch (e) {
+        useless = paidForNothing(String(e));
         note = `Plain sort: ${errorText(e, "Claude")}`;
       }
     }
@@ -266,15 +297,20 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     }
     // Re-read the skipped list: a Not today tapped while Claude was answering must stay last.
     const r = rankWithFallback(text, tasks, day, skippedRef.current);
-    if (text !== null && r.source === "local") note = "Claude's answer couldn't be read, so this is the plain sort";
+    if (text !== null && r.source === "local") {
+      note = "Claude's answer couldn't be read, so this is the plain sort";
+      useless = true;
+    }
     putRanked(r.ranked);
     setSource(r.source);
     setAiNote(note);
     const prev = stepsRef.current.day === day ? stepsRef.current.steps : {};
     setSteps(day, mergeSteps(prev, r.ranked));
     setRanking(false);
-    // A failed Claude call leaves the signature empty, so the next load asks Claude again.
-    rankedSig.current = st?.claude && r.source !== "ai" ? "" : sigFor(tasks, st);
+    // No answer from Claude leaves the signature empty, so the next load asks again. A useless one
+    // was paid for: without this, a failing calendar would have it asked again every few minutes.
+    const asked = !st?.claude || r.source === "ai" || useless;
+    rankedFor.current = { sig: asked ? sigFor(tasks, st) : "", uselessAt: useless ? Date.now() : null };
     saveJson(K_CACHE, { day, ranked: r.ranked, source: r.source } satisfies Cache);
   }, [sigFor, putRanked, setSteps]);
 
@@ -285,7 +321,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
         tasksRef.current = [];
         rankedRef.current = null;
         setRanked(null);
-        rankedSig.current = "";
+        rankedFor.current = { sig: "", uselessAt: null };
         const code = st ? "no_token" : "status";
         setError(code);
         return code;
@@ -297,7 +333,9 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
         if (!enabledRef.current) return null;
         tasksRef.current = tasks;
         setError(null);
-        if (sigFor(tasks, st) !== rankedSig.current) await rank(tasks, st);
+        const hand = byHand.current;
+        byHand.current = false;
+        if (needsRanking(rankedFor.current, sigFor(tasks, st), Date.now(), hand)) await rank(tasks, st);
         setTasksDay(dayKey(new Date()));
         return null;
       } catch (e) {
@@ -403,6 +441,11 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   }, [refreshTasks, refreshEvents, clearRetry]);
   refreshRef.current = refresh;
 
+  const reload = useCallback(() => {
+    byHand.current = true;
+    return refresh();
+  }, [refresh]);
+
   // Coming back to the window: re-load when the data is 10+ minutes old, or at once when
   // a retry is waiting. The network coming back also retries at once.
   useEffect(() => {
@@ -454,7 +497,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
       // Switched off: no retry may reach the network.
       clearRetry();
       retryAttempt.current = 0;
-      rankedSig.current = "";
+      rankedFor.current = { sig: "", uselessAt: null };
       setRetrying(false);
       // Switched off inside the undo window: drop the Done, as if Undo was tapped.
       // Nothing for this feature may reach the network while it is off.
@@ -645,8 +688,8 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
       setNow(Date.now());
       if (Date.now() - lastLoadAt.current > STALE_MS) await refresh();
     },
-    /** Cmd/Ctrl+R and the Retry buttons: load everything now. */
-    reload: refresh,
+    /** Cmd/Ctrl+R and the Retry buttons: load everything now, and ask Claude again if its last answer was no use. */
+    reload,
     refreshGoogle,
     applyEvent,
     refreshEvents: () => refreshEvents(status),

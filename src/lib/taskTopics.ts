@@ -6,6 +6,7 @@
 // changed tasks go to Haiku; the list never waits on it. Without a Claude key or when the call
 // fails, the list just shows without labels.
 
+import { cutText } from "./cutText";
 import type { ListTask, ProjectRef } from "./todoistTasks";
 
 const K_ON = "focusbox-task-topics";
@@ -99,7 +100,7 @@ export const TOPIC_SCHEMA = {
 } as const;
 
 export function topicUserPrompt(tasks: ListTask[], projects: ProjectRef[], existing: string[]): string {
-  const lines = tasks.map((t) => `${t.id} | ${t.content.replace(/\s+/g, " ").slice(0, 200)} | ${projectName(t, projects) || "Inbox"}`);
+  const lines = tasks.map((t) => `${t.id} | ${cutText(t.content.replace(/\s+/g, " "), 200)} | ${projectName(t, projects) || "Inbox"}`);
   return [`Existing topics: ${existing.length ? existing.join(", ") : "none yet"}`, "Items (id | title | project):", ...lines].join("\n");
 }
 
@@ -114,7 +115,7 @@ export function cleanTopic(raw: unknown): string | null {
     .slice(0, 2);
   if (words.length === 0) return null;
   const t = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-  return t.length > 20 ? t.slice(0, 20).trim() : t;
+  return cutText(t, 20).trim();
 }
 
 /** Haiku's reply as id -> topic, only for ids that were asked about. */

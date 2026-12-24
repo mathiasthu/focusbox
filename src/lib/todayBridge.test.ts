@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { errorText, GOOGLE_UNAVAILABLE, isRetryable, statusAfterEventsError, type TodayStatus } from "./todayBridge";
+import { describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { errorText, getBridge, GOOGLE_UNAVAILABLE, isRetryable, statusAfterEventsError, type TodayStatus } from "./todayBridge";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({ text: "", stopReason: "end_turn" })) }));
 
 const connected: TodayStatus = { todoist: true, claude: true, google: "connected", googleEmail: "you@example.com" };
 
@@ -24,6 +27,13 @@ describe("Google status after a calendar error", () => {
   it("explains the codes in plain words", () => {
     expect(errorText("no_client")).toBe(GOOGLE_UNAVAILABLE);
     expect(errorText("reconnect")).toMatch(/Reconnect/);
+  });
+});
+
+describe("a question to Claude", () => {
+  it("goes out whole, also with half an emoji that an older version stored in a line", async () => {
+    await (await getBridge()).claude("m", "system", "task | Call \uD83D Sam 😀 | -", null, 100);
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("claude_complete", expect.objectContaining({ user: "task | Call \uFFFD Sam 😀 | -" }));
   });
 });
 
