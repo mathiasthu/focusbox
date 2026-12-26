@@ -27,5 +27,27 @@ export function storeDesign(d: Design): void {
   }
 }
 
+/** How the button of the new look runs down: the dot gets smaller, or it opens into a ring. */
+export type Circle = "shrink" | "ring";
+
+const CIRCLE_KEY = "focusbox-circle";
+
+export function storedCircle(): Circle {
+  try {
+    return localStorage.getItem(CIRCLE_KEY) === "ring" ? "ring" : "shrink";
+  } catch {
+    return "shrink";
+  }
+}
+
+export function storeCircle(c: Circle): void {
+  if (isDemo()) return;
+  try {
+    localStorage.setItem(CIRCLE_KEY, c);
+  } catch {
+    /* private mode or full: the choice just doesn't stick */
+  }
+}
+
 /** The version this window is showing. */
 export const runningDesign: Design = storedDesign();

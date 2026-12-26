@@ -9,6 +9,7 @@ import type { PickedLine } from "../../lib/pickedLines";
 import type { VisibleTask } from "../../lib/taskMap";
 import type { RankedTask } from "../../lib/todayRank";
 import { CONNECT_WAITING, unreadText } from "../../lib/todayBridge";
+import type { Circle } from "../../lib/design";
 import type { DayStyle, TodayModel } from "../../lib/todaySettings";
 import CrossedOffPrompt from "../CrossedOffPrompt";
 import Timer, { type TimerHandle } from "../Timer";
@@ -35,6 +36,7 @@ interface Props {
   today: TodayState | null;
   model: TodayModel;
   dayStyle: DayStyle;
+  circle: Circle;
   /** Local day key. */
   day: string;
   /** The lines of the notes picked with "Do this". */
@@ -412,6 +414,7 @@ export default function DotView(p: Props) {
         {(t) => (
           <DotCore
             t={t}
+            circle={p.circle}
             root={root}
             layer={layer}
             tasks={tasks}

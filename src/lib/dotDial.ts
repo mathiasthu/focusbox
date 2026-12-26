@@ -2,32 +2,45 @@
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
-/**
- * The part of the disc that is used up, clockwise from the top. `gone` runs from 0 to 1, `r` is how
- * far the shape reaches (a touch over 100, so no thin line of the full colour shows). While the
- * slice is thin it stays near the rim, clear of the number in the middle.
- */
-export function slicePath(gone: number, r = 100.4): string {
-  if (gone <= 0.0005) return "";
-  if (gone >= 0.9995) return `M100 ${100 - r}A${r} ${r} 0 1 1 99.9 ${100 - r}Z`;
-  const a = gone * 2 * Math.PI;
-  const hole = 62 * (1 - clamp((gone - 0.06) / 0.05, 0, 1));
-  const big = gone > 0.5 ? 1 : 0;
-  const at = (q: number) => `${round(100 + q * Math.sin(a))} ${round(100 - q * Math.cos(a))}`;
-  return hole > 0.5
-    ? `M100 ${round(100 - hole)}V${round(100 - r)}A${r} ${r} 0 ${big} 1 ${at(r)}L${at(hole)}A${round(hole)} ${round(hole)} 0 ${big} 0 100 ${round(100 - hole)}Z`
-    : `M100 100V${round(100 - r)}A${r} ${r} 0 ${big} 1 ${at(r)}Z`;
-}
-const round = (n: number) => Math.round(n * 100) / 100;
-
-/** The last sliver keeps clear of the number as well: radius of the empty middle. */
-export function heartRadius(gone: number): number {
-  return gone >= 0.9995 ? 0 : 62 * clamp((gone - 0.89) / 0.04, 0, 1);
+/** Shrinking dot: how small it gets, as a share of its full width. The words in the middle don't
+ *  shrink along, and they need more of a small button than of a big one. `size` is its width in px. */
+export function smallestDot(size: number): number {
+  return clamp(0.62 + (400 - size) * 0.0008, 0.62, 0.86);
 }
 
-/** Where the number changes colour, as a share of the turn. */
-export function maskShare(gone: number): number {
-  return gone < 0.11 ? 0 : gone > 0.91 ? 1 : gone;
+/** Shrinking dot: its radius when this share of the block is used up. Even in area, not in width, so
+ *  what is left of the colour is what is left of the time. */
+export function dotRadius(gone: number, size: number): number {
+  return 100 * Math.sqrt(1 - clamp(gone, 0, 1) * (1 - smallestDot(size) ** 2));
+}
+
+/** Open ring: the middle of the band, and how wide the band is. */
+export const RING_R = 91.5;
+export const RING_WIDTH = 17;
+const RING_LENGTH = 2 * Math.PI * RING_R;
+/** The whole ring, drawn backwards from the top: what is left always ends at the top. */
+export const RING_PATH = `M100 ${100 - RING_R}A${RING_R} ${RING_R} 0 0 0 100 ${100 + RING_R}A${RING_R} ${RING_R} 0 0 0 100 ${100 - RING_R}`;
+
+/** Open ring: what is left, as a dash and where it begins. The round ends stick out by half the band's
+ *  width, so the line stops short of the top and of the clock by that much; at the very start the
+ *  ring is closed. The gap is longer than the ring, so the dash never repeats. */
+export function ringDash(gone: number): { dash: string; offset: string } {
+  const g = clamp(gone, 0, 1);
+  const ends = RING_WIDTH * clamp(g / 0.01, 0, 1);
+  const line = Math.max(0.01, (1 - g) * RING_LENGTH - ends);
+  return { dash: `${line.toFixed(3)} ${Math.ceil(RING_LENGTH) + 40}`, offset: (-ends / 2).toFixed(3) };
+}
+/** Two round ends are a dot, and it can't get any shorter: the last bit of the time fades instead. */
+export function ringFade(gone: number): number {
+  return clamp(((1 - gone) * RING_LENGTH) / RING_WIDTH, 0, 1);
+}
+
+/** How long the edge can stand still before anyone could see it: it moves on after a fourteenth of a
+ *  pixel. Hours on the clock then cost a few small redraws a second instead of sixty. */
+export function restMs(circle: "shrink" | "ring", size: number, totalMs: number): number {
+  const least = smallestDot(size);
+  const px = circle === "ring" ? 2 * Math.PI * (RING_R / 100) * (size / 2) : ((1 - least ** 2) / (2 * least)) * (size / 2);
+  return clamp((0.07 * totalMs) / Math.max(1, px), 0, 1000);
 }
 
 /** A longer block is a bigger dot. */

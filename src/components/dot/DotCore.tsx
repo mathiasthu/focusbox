@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { TimerView } from "../Timer";
+import type { Circle } from "../../lib/design";
 import { lengthWord, lowerFirst, minuteWord, timeWord } from "../../lib/dotDial";
 import {
   addMove,
@@ -36,7 +37,7 @@ import {
   PlusIcon,
   SettingsIcon,
 } from "../icons";
-import DotDial from "./DotDial";
+import DotDial, { type Stage } from "./DotDial";
 import Lengths from "./Lengths";
 import { fadeCopy, glide, rise, rowTops, shoot, shuffle, type Shot } from "./motion";
 
@@ -59,6 +60,8 @@ export type StartTask = (task: DotTask | null, minutes: number | null) => void;
 
 interface Props {
   t: TimerView;
+  /** How the button runs down (Settings > General). */
+  circle: Circle;
   root: RefObject<HTMLDivElement | null>;
   /** Where leaving copies fade out. */
   layer: RefObject<HTMLDivElement | null>;
@@ -518,21 +521,20 @@ export default function DotCore(props: Props) {
   const unit = (n: number) => (n === 1 ? "minute" : "minutes");
   /** From an hour on the dot says hours, as the button did. */
   const number = (n: number) => (n < 60 ? <b>{n}</b> : <b className="dt-word">{n % 60 ? `${Math.floor(n / 60)} h ${n % 60}` : lengthWord(n)}</b>);
-  const share = t.durationMs > 0 ? 1 - t.remainingMs / t.durationMs : 0;
-  const dial =
+  const dial: { stage: Stage; label: string; text: ReactNode } =
     mode === "home"
-      ? { gone: 0, label: `Start ${minuteWord(plan)}`, text: <><b className="dt-word">Start</b><span>{plan > 60 ? lengthWord(plan) : minuteWord(plan)}</span></> }
+      ? { stage: "full", label: `Start ${minuteWord(plan)}`, text: <><b className="dt-word">Start</b><span>{plan > 60 ? lengthWord(plan) : minuteWord(plan)}</span></> }
       : mode === "focus"
         ? t.status === "paused"
-          ? { gone: share, label: `${minuteWord(left)} left. Carry on`, text: <>{number(left)}<span>Paused</span><small>press to carry on</small></> }
-          : { gone: share, label: `${minuteWord(left)} left. Pause`, text: <>{number(left)}<span>{left < 60 ? `${unit(left)} left` : "left"}</span><small>until {until}</small></> }
+          ? { stage: "run", label: `${minuteWord(left)} left. Carry on`, text: <>{number(left)}<span>Paused</span><small>press to carry on</small></> }
+          : { stage: "run", label: `${minuteWord(left)} left. Pause`, text: <>{number(left)}<span>{left < 60 ? `${unit(left)} left` : "left"}</span><small>until {until}</small></> }
         : mode === "timeup"
-          ? { gone: 1, label: extra ? `Time's up. ${minuteWord(extra)} extra` : `Time's up after ${minuteWord(block)}`, text: extra ? <><b>+{extra}</b><span>{unit(extra)} extra</span></> : <>{number(block)}{block < 60 && <span>{unit(block)}</span>}</> }
+          ? { stage: "over", label: extra ? `Time's up. ${minuteWord(extra)} extra` : `Time's up after ${minuteWord(block)}`, text: extra ? <><b>+{extra}</b><span>{unit(extra)} extra</span></> : <>{number(block)}{block < 60 && <span>{unit(block)}</span>}</> }
           : mode === "break"
             ? over
-              ? { gone: 0, label: "I'm back", text: <b className="dt-word">Back?</b> }
-              : { gone: share, label: `Break, ${minuteWord(left)} left. I'm back`, text: <><b>{left}</b><span>{unit(left)}</span><small>back at {until}</small></> }
-            : { gone: ended?.whole ? 0 : 0.5, label: "Done", text: null };
+              ? { stage: "full", label: "I'm back", text: <b className="dt-word">Back?</b> }
+              : { stage: "run", label: `Break, ${minuteWord(left)} left. I'm back`, text: <><b>{left}</b><span>{unit(left)}</span><small>back at {until}</small></> }
+            : { stage: ended?.whole ? "full" : "half", label: "Done", text: null };
 
   const fit = big.length > 70 ? 0.5 : big.length > 34 ? 0.68 : 1;
   const shown = props.room.low ? 2 : props.room.tall ? 5 : 3;
@@ -715,7 +717,11 @@ export default function DotCore(props: Props) {
 
       <div className="dt-hold">
         <DotDial
-          gone={dial.gone}
+          look={props.circle}
+          stage={dial.stage}
+          total={t.durationMs}
+          left={t.remainingMs}
+          going={t.status === "focusing"}
           tone={mode === "break" || mode === "done" ? "green" : "clay"}
           ticked={mode === "done" && !!ended?.whole}
           over={mode === "timeup" ? extraMs / 1_800_000 : null}

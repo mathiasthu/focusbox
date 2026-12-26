@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import type { ThemeMode } from "../lib/theme";
 import { ACCENTS, type AccentId } from "../lib/accent";
+import type { Circle } from "../lib/design";
 import { SUPPORT_URL, SUPPORT_EMAIL, APP_VERSION } from "../lib/config";
 import { isTrayAvailable } from "../lib/tray";
 import { isAutostartAvailable } from "../lib/autostart";
@@ -49,6 +50,10 @@ async function openMail() {
   }
 }
 
+const CIRCLES: { value: Circle; label: string }[] = [
+  { value: "shrink", label: "Shrinking dot" },
+  { value: "ring", label: "Open ring" },
+];
 const MODES: { value: ThemeMode; label: string }[] = [
   { value: "system", label: "System" },
   { value: "light", label: "Light" },
@@ -104,6 +109,9 @@ interface Props {
   today: ComponentProps<typeof TodaySettings> | null;
   /** The classic look is showing: some switches only mean something there. */
   classic: boolean;
+  /** How the button of the new look runs down (device-local). */
+  circle: Circle;
+  onCircleChange: (c: Circle) => void;
   /** The classic or the new Focusbox; null hides the row (demo, phone). */
   design: ComponentProps<typeof DesignSetting> | null;
 }
@@ -190,6 +198,8 @@ function SettingsDialog({
   demo,
   today,
   classic,
+  circle,
+  onCircleChange,
   design,
 }: Props) {
   const [section, setSection] = useState<SettingsSectionId | undefined>(initialSection);
@@ -301,6 +311,32 @@ function SettingsDialog({
                 ))}
               </div>
             </div>
+
+            {!classic && (
+              <div className="setting setting--col">
+                <div className="setting__row">
+                  <span className="setting__label">Countdown</span>
+                  <div className="segmented" role="group" aria-label="Countdown">
+                    {CIRCLES.map((c) => (
+                      <button
+                        key={c.value}
+                        type="button"
+                        className={`segmented__opt${circle === c.value ? " segmented__opt--active" : ""}`}
+                        aria-pressed={circle === c.value}
+                        onClick={() => onCircleChange(c.value)}
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <span className="setting__hint">
+                  {circle === "shrink"
+                    ? "The dot gets smaller as the time runs out."
+                    : "The dot opens up into a ring that runs out with the time."}
+                </span>
+              </div>
+            )}
 
             {/* Device-local (localStorage), not synced: a zoom that suits one screen doesn't suit another. */}
             {zoom !== null && (

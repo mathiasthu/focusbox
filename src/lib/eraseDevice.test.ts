@@ -56,7 +56,7 @@ function keysInSource(): string[] {
 
 /** Settings and names that say nothing about anyone's work. */
 const HARMLESS = [
-  "focusbox-accent", "focusbox-ask-note-hidden", "focusbox-chime", "focusbox-chime-sound", "focusbox-column-widths",
+  "focusbox-accent", "focusbox-ask-note-hidden", "focusbox-chime", "focusbox-chime-sound", "focusbox-circle", "focusbox-column-widths",
   "focusbox-day-style", "focusbox-design", "focusbox-focus-guard", "focusbox-guard-paused-until",
   "focusbox-guard-start-memory", "focusbox-habits-enabled", "focusbox-menubar-timer", "focusbox-player",
   "focusbox-remind-start-timer", "focusbox-show-tasks", "focusbox-start-prompt-day", "focusbox-sync-notice-away", "focusbox-task-topics",

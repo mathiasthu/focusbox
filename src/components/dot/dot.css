@@ -1023,13 +1023,51 @@
   height: 100%;
   overflow: visible;
 }
+/* What runs down is drawn by DotDial.tsx: the dot's own size, or the ring's length. */
 .dt-dot__full {
   fill: var(--clay);
-  transition: fill 0.3s;
+  transform-origin: 100px 100px;
+  transition: fill 0.3s, opacity 0.3s, transform 0.46s var(--drawer);
 }
-.dt-dot__gone {
+.dt-dot__bed,
+.dt-dot__half {
   fill: var(--pale);
-  transition: fill 0.3s;
+  opacity: 0;
+  transition: fill 0.3s, opacity 0.3s;
+}
+.dt-dot__ring {
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+/* On a layer of its own while it runs, so a redraw leaves the words and the page behind it alone. */
+.dt-dot--ring[data-stage="run"] svg {
+  will-change: transform;
+}
+.dt-dot__track {
+  stroke: var(--pale);
+  transition: stroke 0.3s;
+}
+.dt-dot__left {
+  stroke: var(--clay);
+  transition: opacity 0.3s, stroke 0.3s;
+}
+.dt-dot[data-stage="over"] .dt-dot__bed,
+.dt-dot--shrink[data-stage="run"] .dt-dot__bed,
+.dt-dot[data-stage="half"] .dt-dot__half,
+.dt-dot--ring[data-stage="run"] .dt-dot__ring {
+  opacity: 1;
+}
+.dt-dot[data-stage="over"] .dt-dot__full {
+  opacity: 0;
+}
+.dt-dot--ring[data-stage="run"] .dt-dot__full {
+  opacity: 0;
+  transform: scale(0.72);
+}
+/* On hold: the time that is left steps back. */
+.dt-dot--shrink.dt-dot--still .dt-dot__bed,
+.dt-dot--ring.dt-dot--still .dt-dot__left {
+  opacity: 0.5;
 }
 .dt-dot__edge {
   fill: none;
@@ -1068,8 +1106,14 @@
 .dt-dot--green .dt-dot__full {
   fill: var(--green);
 }
-.dt-dot--green .dt-dot__gone {
+.dt-dot--green :is(.dt-dot__bed, .dt-dot__half) {
   fill: var(--green-pale);
+}
+.dt-dot--green .dt-dot__track {
+  stroke: var(--green-pale);
+}
+.dt-dot--green .dt-dot__left {
+  stroke: var(--green);
 }
 .dt-dot__text {
   grid-area: 1 / 1;
@@ -1080,15 +1124,13 @@
   width: 100%;
   height: 100%;
   pointer-events: none;
+  /* In one go, half way through the fade under it: fading along, the words would pass through the
+     dot's own colour and be gone for a moment. */
+  transition: color 0s 0.12s;
 }
-.dt-dot__text--on {
-  -webkit-mask: conic-gradient(transparent calc(var(--m, 0) * 1turn), #000 0);
-  mask: conic-gradient(transparent calc(var(--m, 0) * 1turn), #000 0);
-}
-.dt-dot__text--off {
+.dt-dot[data-stage="over"] .dt-dot__text,
+.dt-dot--ring[data-stage="run"] .dt-dot__text {
   color: var(--ink);
-  -webkit-mask: conic-gradient(#000 calc(var(--m, 0) * 1turn), transparent 0);
-  mask: conic-gradient(#000 calc(var(--m, 0) * 1turn), transparent 0);
 }
 .dt-dot__text b {
   font-family: var(--font-display);
@@ -1098,6 +1140,9 @@
   letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
 }
+.dt-dot--ring[data-stage="run"] .dt-dot__text b:not(.dt-word) {
+  font-size: calc(var(--d) * 0.38);
+}
 .dt-dot__text b.dt-word {
   font-size: calc(var(--d) * 0.235);
 }
@@ -1106,6 +1151,9 @@
   font-size: calc(9.5px + var(--d) * 0.032);
   font-weight: 600;
   line-height: 1.3;
+}
+.dt-dot[data-small] .dt-dot__text small {
+  display: none;
 }
 .dt-dot__text small {
   font-size: calc(9px + var(--d) * 0.02);
@@ -1813,7 +1861,10 @@
   .dt *::before,
   .dt *::after {
     animation: none !important;
-    transition-property: opacity, color, background-color, border-color, fill !important;
+    transition-property: opacity, color, background-color, border-color, fill, stroke !important;
     transition-duration: 0.15s !important;
+  }
+  .dt-dot__full {
+    transform: none !important;
   }
 }

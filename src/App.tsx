@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadLater } from "./lib/loadLater";
 import { applyZoom, getStoredZoom, storeZoom, zoomForKey, zoomSupported } from "./lib/zoom";
 import { isReloadKey, reloadApp, restartApp } from "./lib/reload";
-import { runningDesign } from "./lib/design";
+import { runningDesign, storeCircle, storedCircle, type Circle } from "./lib/design";
 import { getTaskTopicsOn, storeTaskTopicsOn } from "./lib/taskTopics";
 import type { Editor } from "@tiptap/react";
 import Timer, { type TimerHandle } from "./components/Timer";
@@ -228,6 +228,7 @@ export default function App() {
   const [todayEnabled, setTodayEnabled] = useState<boolean>(getTodayEnabled);
   const [todayModel, setTodayModel] = useState<TodayModel>(getTodayModel);
   const [dayStyle, setDayStyle] = useState<DayStyle>(getDayStyle);
+  const [circle, setCircle] = useState<Circle>(storedCircle);
   const [notesMode, setNotesMode] = useState<NotesMode>(getNotesMode);
   const [askOn, setAskOn] = useState<boolean>(getAskOn);
   const [chatting, setChatting] = useState(false);
@@ -1443,6 +1444,7 @@ export default function App() {
           today={todayOn ? todayView : null}
           model={todayModel}
           dayStyle={dayStyle}
+          circle={circle}
           day={todayOn ? todayView.today : today}
           picked={dotPicked}
           own={ownTasks}
@@ -1718,6 +1720,11 @@ export default function App() {
           onRestoreAside={restoreAside}
           demo={demo}
           classic={!dot}
+          circle={circle}
+          onCircleChange={(c) => {
+            setCircle(c);
+            storeCircle(c);
+          }}
           design={
             mobileWeb || demo
               ? null

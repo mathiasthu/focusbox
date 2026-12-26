@@ -1,11 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { dotScale, heartRadius, maskShare, minutesForScale, slicePath } from "../../lib/dotDial";
+import type { Circle } from "../../lib/design";
+import { dotRadius, dotScale, minutesForScale, restMs, RING_PATH, RING_R, RING_WIDTH, ringDash, ringFade } from "../../lib/dotDial";
 import { LONGEST, MOST, SHORTEST } from "../../lib/dotTasks";
 import { calm } from "./motion";
 
+/** What the button shows: a whole dot, a block running down, time over the block, or the half dot of
+ *  a task that was stopped. */
+export type Stage = "full" | "run" | "over" | "half";
+
 interface Props {
-  /** Share of the block that is used up, 0 to 1. */
-  gone: number;
+  look: Circle;
+  stage: Stage;
+  /** The block and what is left of it, in milliseconds. Only read while it runs down. */
+  total: number;
+  left: number;
+  /** The clock is running, not on hold. */
+  going: boolean;
   tone: "clay" | "green";
   /** The finished tick is drawn over the disc. */
   ticked: boolean;
@@ -27,13 +37,21 @@ const RING = 2 * Math.PI * 108;
 /** From an hour on the dot stays the same size. */
 const sizeOf = (minutes: number) => dotScale(Math.min(LONGEST, minutes));
 
-// The one round button: start button, clock and tick. The used part is drawn straight into the
-// SVG instead of through React, so a jump (15 minutes more) can glide while the clock ticks.
-export default function DotDial({ gone, tone, ticked, over, label, off, onPress, minutes, onMinutes, hint, children }: Props) {
+/** A jump (15 minutes more) glides there in this time. */
+const GLIDE_MS = 420;
+
+// The one round button: start button, clock and tick. What runs down is drawn straight into the SVG
+// instead of through React: the clock renders once a second, and in between the edge moves on by
+// itself in steps too small to see (restMs). Every render sets it right by the clock again.
+export default function DotDial({ look, stage, total, left, going, tone, ticked, over, label, off, onPress, minutes, onMinutes, hint, children }: Props) {
   const btn = useRef<HTMLButtonElement>(null);
-  const slice = useRef<SVGPathElement>(null);
-  const heart = useRef<SVGCircleElement>(null);
-  const shown = useRef(gone);
+  const disc = useRef<SVGCircleElement>(null);
+  const arc = useRef<SVGPathElement>(null);
+  const size = useRef(320);
+  /** The share that is used up, as it is drawn right now. */
+  const shown = useRef(0);
+  const slide = useRef<{ off: number; at: number } | null>(null);
+  const was = useRef<{ look: Circle; stage: Stage } | null>(null);
   const [pull, setPull] = useState<number | null>(null);
   const drag = useRef<{ id: number; x: number; y: number; r: number; unit: number; from: number; on: boolean } | null>(null);
   const dragged = useRef(false);
@@ -42,31 +60,60 @@ export default function DotDial({ gone, tone, ticked, over, label, off, onPress,
 
   const paint = (g: number) => {
     shown.current = g;
-    slice.current?.setAttribute("d", slicePath(g));
-    heart.current?.setAttribute("r", String(heartRadius(g)));
-    btn.current?.style.setProperty("--m", String(maskShare(g)));
+    disc.current?.setAttribute("r", look === "ring" ? "100" : dotRadius(g, size.current).toFixed(3));
+    const { dash, offset } = ringDash(g);
+    arc.current?.setAttribute("stroke-dasharray", dash);
+    arc.current?.setAttribute("stroke-dashoffset", offset);
+    arc.current?.setAttribute("opacity", String(ringFade(g)));
   };
+  const repaint = useRef(paint);
+  repaint.current = paint;
   useLayoutEffect(() => {
-    const from = shown.current;
-    if (calm() || Math.abs(gone - from) < 0.02) {
-      paint(gone);
+    if (!btn.current || typeof ResizeObserver === "undefined") return;
+    const o = new ResizeObserver(([e]) => {
+      size.current = e.contentRect.width || size.current;
+      btn.current?.toggleAttribute("data-small", size.current < 160); // no room for the third line
+      repaint.current(shown.current);
+    });
+    o.observe(btn.current);
+    return () => o.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const before = was.current;
+    was.current = { look, stage };
+    // The ring is only there while a block runs. Outside it, it fades just as it stood.
+    if (look === "ring" && stage !== "run" && before?.look === "ring") {
+      slide.current = null;
       return;
     }
-    let frame = 0;
     const t0 = performance.now();
-    const step = (t: number) => {
-      const k = Math.min(1, Math.max(0, (t - t0) / 420));
-      paint(from + (gone - from) * (1 - (1 - k) ** 3));
-      if (k < 1) frame = requestAnimationFrame(step);
+    const goal = stage === "run" && total > 0 ? 1 - left / total : stage === "over" ? 1 : 0;
+    const moving = stage === "run" && going && !calm();
+    const slid = (t: number) => (slide.current ? slide.current.off * (1 - Math.min(1, (t - slide.current.at) / GLIDE_MS)) ** 3 : 0);
+    // A fresh ring starts where the clock is, and so does a dot that was out of sight.
+    const fresh = !before || before.look !== look || before.stage === "over" || (look === "ring" && before.stage !== "run");
+    if (fresh || calm()) slide.current = null;
+    else if (Math.abs(shown.current - goal - slid(t0)) > 0.001) slide.current = { off: shown.current - goal, at: t0 };
+    let frame = 0;
+    let timer = 0;
+    const step = () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      const t = performance.now();
+      if (slide.current && t - slide.current.at >= GLIDE_MS) slide.current = null;
+      paint((moving ? Math.min(1, goal + (t - t0) / total) : goal) + slid(t));
+      const rest = restMs(look, size.current, total);
+      if (slide.current || (moving && rest < 20)) frame = requestAnimationFrame(step);
+      // A hidden window gets no frames: be right when it comes back.
+      if (slide.current) timer = window.setTimeout(step, GLIDE_MS + 60);
+      else if (moving && rest >= 20) timer = window.setTimeout(step, rest);
     };
-    frame = requestAnimationFrame(step);
-    // A hidden window gets no frames: be right when it comes back.
-    const end = window.setTimeout(() => paint(gone), 480);
+    step();
     return () => {
       cancelAnimationFrame(frame);
-      window.clearTimeout(end);
+      window.clearTimeout(timer);
     };
-  }, [gone]);
+  }, [look, stage, total, left, going]);
   useEffect(() => {
     if (!home) setPull(null);
   }, [home]);
@@ -120,8 +167,9 @@ export default function DotDial({ gone, tone, ticked, over, label, off, onPress,
     <button
       ref={btn}
       type="button"
-      className={`dt-dot dt-dot--${tone}${ticked ? " dt-dot--ticked" : ""}${over !== null ? " dt-dot--over" : ""}${pull !== null ? " dt-dot--pulled" : ""}`}
+      className={`dt-dot dt-dot--${look} dt-dot--${tone}${stage === "run" && !going ? " dt-dot--still" : ""}${ticked ? " dt-dot--ticked" : ""}${over !== null ? " dt-dot--over" : ""}${pull !== null ? " dt-dot--pulled" : ""}`}
       data-g="dot"
+      data-stage={stage}
       style={home ? ({ "--k": pull ?? sizeOf(minutes) } as React.CSSProperties) : undefined}
       aria-label={label}
       title={hint}
@@ -145,9 +193,17 @@ export default function DotDial({ gone, tone, ticked, over, label, off, onPress,
       }}
     >
       <svg viewBox="0 0 200 200" aria-hidden="true">
-        <circle className="dt-dot__full" cx="100" cy="100" r="100" />
-        <path className="dt-dot__gone" ref={slice} />
-        <circle className="dt-dot__gone" ref={heart} cx="100" cy="100" r="0" />
+        <circle className="dt-dot__bed" cx="100" cy="100" r="100" />
+        {look === "ring" && (
+          <g className="dt-dot__ring" fill="none" strokeWidth={RING_WIDTH}>
+            <circle className="dt-dot__track" cx="100" cy="100" r={RING_R} strokeWidth={RING_WIDTH - 0.8} />
+            <g className="dt-dot__left">
+              <path ref={arc} d={RING_PATH} strokeLinecap="round" />
+            </g>
+          </g>
+        )}
+        <circle className="dt-dot__full" ref={disc} cx="100" cy="100" />
+        <path className="dt-dot__half" d="M100 -.4A100.4 100.4 0 0 1 100 200.4Z" />
         <circle className="dt-dot__edge" cx="100" cy="100" r="99" />
         <circle
           className="dt-dot__over"
@@ -158,8 +214,7 @@ export default function DotDial({ gone, tone, ticked, over, label, off, onPress,
         />
         <path className="dt-dot__tick" d="M63 103l26 26 49-55" />
       </svg>
-      <span className="dt-dot__text dt-dot__text--on">{children}</span>
-      <span className="dt-dot__text dt-dot__text--off" aria-hidden="true">{children}</span>
+      <span className="dt-dot__text">{children}</span>
     </button>
   );
 }
