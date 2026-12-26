@@ -11,6 +11,7 @@ import type { ListTask, TaskPatch } from "./todoistTasks";
 const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
 // ?google=0 (not connected), ?google=reconnect, ?google=unavailable (no client in the build).
 const googleParam = params.get("google");
+// ?connect=partial: Google's sign-in comes back with one permission left unticked.
 // ?canEdit=0: Google is connected read-only (the reconnect message on the card and on a drag).
 const canEditParam = params.get("canEdit") !== "0";
 // ?fail=N: the first N task and event loads fail as "offline", to see the retry.
@@ -343,6 +344,7 @@ export const mockBridge: TodayBridge = {
   googleConnect: async () => {
     if (status.google === "unavailable") return "no_client";
     await wait(600);
+    if (params.get("connect") === "partial") return "partial";
     status.google = "connected";
     status.googleEmail = MOCK_EMAIL;
     status.canEdit = true;

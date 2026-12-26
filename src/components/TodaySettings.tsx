@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
+import { CONNECT_BOXES, errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
 import type { DayStyle, NotesMode, TodayModel } from "../lib/todaySettings";
 import CalendarTargetSetting from "./CalendarTargetSetting";
 
@@ -165,9 +165,11 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
           ? null
           : r === "denied"
             ? "Google access wasn't given"
-            : r === "timeout"
-              ? "Timed out. Try again"
-              : GOOGLE_UNAVAILABLE,
+            : r === "partial"
+              ? CONNECT_BOXES
+              : r === "timeout"
+                ? "Timed out. Try again"
+                : GOOGLE_UNAVAILABLE,
       );
       onChanged("google");
     } catch (e) {

@@ -33,7 +33,7 @@ import { useToday } from "./hooks/useToday";
 import { useNotesThree } from "./hooks/useNotesThree";
 import { useNotesPlan } from "./hooks/useNotesPlan";
 import { useMedia } from "./hooks/useMedia";
-import { errorText, getBridge, newRequestId } from "./lib/todayBridge";
+import { CONNECT_BOXES, CONNECT_WAITING, errorText, getBridge, newRequestId } from "./lib/todayBridge";
 import {
   getLeftTab,
   getTodayEnabled,
@@ -239,7 +239,8 @@ export default function App() {
     storeTaskTopicsOn(on);
   };
   const [leftTab, setLeftTab] = useState<LeftTab>(getLeftTab);
-  const [calConnecting, setCalConnecting] = useState(false);
+  /** What to tell the user about connecting the calendar, or null. */
+  const [calConnect, setCalConnect] = useState<string | null>(null);
   const calConnectSeq = useRef(0);
   const [menubarTimer, setMenubarTimer] = useState<boolean>(getMenubarTimer);
   const [chime, setChime] = useState<boolean>(getChime);
@@ -1272,16 +1273,18 @@ export default function App() {
   async function connectCalendar() {
     if (todayView.status?.google === "unavailable") return;
     const my = ++calConnectSeq.current;
-    setCalConnecting(true);
+    setCalConnect(CONNECT_WAITING);
+    let after: string | null = null;
     try {
       const b = await getBridge();
       const r = await b.googleConnect();
       if (my !== calConnectSeq.current || r === "cancelled") return;
+      if (r === "partial") after = CONNECT_BOXES;
       if (r === "ok" || r === "no_client") await todayView.refreshGoogle();
     } catch {
       /* the column keeps its Connect button */
     } finally {
-      if (my === calConnectSeq.current) setCalConnecting(false);
+      if (my === calConnectSeq.current) setCalConnect(after);
     }
   }
   function changeShowTasks(visible: boolean) {
@@ -1394,7 +1397,7 @@ export default function App() {
       upNext={todayView.current}
       nowUntil={nowUntil}
       onConnectCalendar={() => void connectCalendar()}
-      connecting={calConnecting}
+      connectNote={calConnect}
       onClose={o.onClose}
     />
   );
@@ -1456,7 +1459,7 @@ export default function App() {
                           upNext={next}
                           nowUntil={null}
                           onConnect={() => void connectCalendar()}
-                          connecting={calConnecting}
+                          connectNote={calConnect}
                           workBehind
                         />
                       )
@@ -1519,7 +1522,7 @@ export default function App() {
           onSettings={() => openSettings()}
           onConnections={() => openSettings("connections")}
           onConnectCalendar={() => void connectCalendar()}
-          connecting={calConnecting}
+          connectNote={calConnect}
           notes={notesPane}
           lifted={updatePopup}
           begin={dotBegin}

@@ -50,7 +50,7 @@ interface Props {
   /** Re-read the events after a change. */
   refresh: () => Promise<void>;
   onReconnect: () => void;
-  connecting: boolean;
+  connectNote: string | null;
 }
 
 interface Draft extends MinuteRange {
@@ -87,7 +87,7 @@ export default function CalendarEditLayer({
   applyEvent,
   refresh,
   onReconnect,
-  connecting,
+  connectNote,
 }: Props) {
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const drag = useRef<{ id: number; y0: number } | null>(null);
@@ -562,7 +562,7 @@ export default function CalendarEditLayer({
               Reconnect Google
             </button>
           )}
-          {note.kind === "reconnect" && connecting && <span className="today-cal__note-sub">Finish signing in in your browser. Closed it? Tap the button again.</span>}
+          {note.kind === "reconnect" && connectNote && <span className="today-cal__note-sub">{connectNote}</span>}
         </div>
       )}
       {open && (
@@ -574,7 +574,7 @@ export default function CalendarEditLayer({
           onClose={closeCard}
           onDelete={() => removeEvent(open.event)}
           onReconnect={onReconnect}
-          connecting={connecting}
+          connectNote={connectNote}
         />
       )}
     </>

@@ -37,7 +37,7 @@ interface Props {
   /** Epoch ms the running timer ends, when it runs on the current task. */
   nowUntil: number | null;
   onConnectCalendar: () => void;
-  connecting: boolean;
+  connectNote: string | null;
   /** Set while the column is slid in over a narrow window: shows a close button. */
   onClose?: () => void;
 }
@@ -47,7 +47,7 @@ interface Props {
 // "now" line and the Up next task as a clay block. Events open a card (details, delete),
 // blocks drag to other times and dragging on empty time draws a new event: that lives in
 // CalendarEditLayer.tsx.
-export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, onTab, habits, tasks, upNext, nowUntil, onConnectCalendar, connecting, onClose }: Props) {
+export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, onTab, habits, tasks, upNext, nowUntil, onConnectCalendar, connectNote, onClose }: Props) {
   const tabs = leftTabs(tasksOn, habitsOn);
   const tab = effectiveLeftTab(storedTab, tabs);
   const multi = tabs.length > 1;
@@ -102,7 +102,7 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
       >
         {tasksOn && tasks}
         {tab === "today" ? (
-          <DayCalendar today={today} upNext={upNext} nowUntil={nowUntil} onConnect={onConnectCalendar} connecting={connecting} />
+          <DayCalendar today={today} upNext={upNext} nowUntil={nowUntil} onConnect={onConnectCalendar} connectNote={connectNote} />
         ) : tab === "tasks" ? (
           null
         ) : (
@@ -154,14 +154,14 @@ export function DayCalendar({
   upNext,
   nowUntil,
   onConnect,
-  connecting,
+  connectNote,
   workBehind = false,
 }: {
   today: TodayState;
   upNext: RankedTask | null;
   nowUntil: number | null;
   onConnect: () => void;
-  connecting: boolean;
+  connectNote: string | null;
   /** The page with the whole day: work blocks lie behind, so appointments get the width. */
   workBehind?: boolean;
 }) {
@@ -204,9 +204,9 @@ export function DayCalendar({
         <button type="button" className="btn btn--primary today-cal__connect" onClick={onConnect}>
           {reconnect ? "Reconnect Google Calendar" : "Connect Google Calendar"}
         </button>
-        {connecting && (
+        {connectNote && (
           <span className="setting__hint" role="status">
-            Finish signing in in your browser. Closed it? Tap the button again.
+            {connectNote}
           </span>
         )}
         <span className="setting__hint">Focusbox only changes your calendar when you add, move or delete an event here.</span>
@@ -283,7 +283,7 @@ export function DayCalendar({
           applyEvent={today.applyEvent}
           refresh={today.refreshGoogle}
           onReconnect={onConnect}
-          connecting={connecting}
+          connectNote={connectNote}
         />
         {running !== null && now !== null && upNext && (
           <div

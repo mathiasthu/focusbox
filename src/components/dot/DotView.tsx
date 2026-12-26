@@ -8,7 +8,7 @@ import type { Habit } from "../../lib/habits";
 import type { PickedLine } from "../../lib/pickedLines";
 import type { VisibleTask } from "../../lib/taskMap";
 import type { RankedTask } from "../../lib/todayRank";
-import { unreadText } from "../../lib/todayBridge";
+import { CONNECT_WAITING, unreadText } from "../../lib/todayBridge";
 import type { DayStyle, TodayModel } from "../../lib/todaySettings";
 import CrossedOffPrompt from "../CrossedOffPrompt";
 import Timer, { type TimerHandle } from "../Timer";
@@ -54,7 +54,7 @@ interface Props {
   onSettings: () => void;
   onConnections: () => void;
   onConnectCalendar: () => void;
-  connecting: boolean;
+  connectNote: string | null;
   notes: ReactNode;
   /** A line of the notes that can be picked (open, whole, with words), by its element or null for the
    *  line with the cursor. */
@@ -195,7 +195,7 @@ export default function DotView(p: Props) {
         <button type="button" className="dt-quiet" onClick={p.onConnectCalendar}>
           {google === "reconnect" ? "Reconnect your calendar" : "Show your calendar here"}
         </button>
-        {p.connecting && <small role="status">Finish signing in in your browser.</small>}
+        {p.connectNote && <small role="status">{p.connectNote === CONNECT_WAITING ? "Finish signing in in your browser." : p.connectNote}</small>}
       </div>
     ) : today?.eventsError && google === "connected" ? (
       <p className="dt-note" role="status">

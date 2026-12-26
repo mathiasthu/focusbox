@@ -20,11 +20,11 @@ interface Props {
   /** Delete the event. Rejects with an error code when it fails. */
   onDelete: () => Promise<void>;
   onReconnect: () => void;
-  connecting: boolean;
+  connectNote: string | null;
 }
 
 /** A small card with an event's details. Plain text only: Google descriptions can hold HTML. */
-export default function EventCard({ event, anchor, accountCanEdit, onClose, onDelete, onReconnect, connecting }: Props) {
+export default function EventCard({ event, anchor, accountCanEdit, onClose, onDelete, onReconnect, connectNote }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -134,9 +134,9 @@ export default function EventCard({ event, anchor, accountCanEdit, onClose, onDe
           <button type="button" className="btn btn--primary cal-card__btn" onClick={onReconnect}>
             Reconnect Google
           </button>
-          {connecting && (
+          {connectNote && (
             <p className="cal-card__hint" role="status">
-              Finish signing in in your browser. Closed it? Tap the button again.
+              {connectNote}
             </p>
           )}
         </div>

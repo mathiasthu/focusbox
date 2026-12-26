@@ -20,9 +20,11 @@
 //!
 //! Writes, all only on the user's tap: close a Todoist task (Done, after its undo window,
 //! so Undo never needs a write), add subtasks ("Add as subtasks"), and create or delete a
-//! Google Calendar event (calendar_edit.rs). Google needs calendar.readonly (the calendar
-//! list and events) plus calendar.events (those two writes); `GoogleBundle.scope` records
-//! what the user really granted, and `canEdit` in the status follows it.
+//! Google Calendar event (calendar_edit.rs). Google is asked for two permissions and nothing
+//! wider: calendar.calendarlist.readonly (which calendars there are) and calendar.events
+//! (reading events, and those writes). Connections made up to 0.2.67 hold calendar.readonly
+//! instead of the first; they keep working until the user connects again.
+//! `GoogleBundle.scope` records what was granted, and `canEdit` in the status follows it.
 
 #[path = "calendar_edit.rs"]
 pub mod calendar_edit;
@@ -49,7 +51,7 @@ const GOOGLE_AUTH: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_REVOKE: &str = "https://oauth2.googleapis.com/revoke";
 const GOOGLE_CAL: &str = "https://www.googleapis.com/calendar/v3";
-const GOOGLE_SCOPE_READ: &str = "https://www.googleapis.com/auth/calendar.readonly";
+const GOOGLE_SCOPE_LIST: &str = "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
 const GOOGLE_SCOPE_EVENTS: &str = "https://www.googleapis.com/auth/calendar.events";
 
 const CLAUDE_SERVICE: &str = "com.mathiass.focusbox.anthropic";
@@ -149,8 +151,8 @@ mod vault {
 pub struct GoogleBundle {
     #[serde(default)]
     pub refresh_token: String,
-    /// The account, for "Connected as …". From the primary calendar's id, so no scope
-    /// beyond calendar.readonly is needed. Empty when unknown.
+    /// The account, for "Connected as …". From the primary calendar's id in the calendar
+    /// list, so no permission for the user's profile is needed. Empty when unknown.
     #[serde(default)]
     pub email: String,
     /// Google refused the refresh token (revoked, or expired in testing mode): Settings and
@@ -170,6 +172,16 @@ pub fn scope_allows_edit(scope: &str) -> bool {
     scope
         .split_whitespace()
         .any(|s| s == GOOGLE_SCOPE_EVENTS || s == "https://www.googleapis.com/auth/calendar")
+}
+
+/// The scopes a sign-in gave, or None when one the app needs is missing: Google's consent
+/// screen has a tick box for each, and without both no event can be shown. Google may leave
+/// the field out when it granted exactly what was asked (RFC 6749, 5.1).
+pub fn granted_scopes(token_reply: &Value) -> Option<String> {
+    let asked = format!("{GOOGLE_SCOPE_LIST} {GOOGLE_SCOPE_EVENTS}");
+    let got = token_reply.get("scope").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(&asked);
+    let has = |want: &str| got.split_whitespace().any(|s| s == want);
+    (has(GOOGLE_SCOPE_LIST) && has(GOOGLE_SCOPE_EVENTS)).then(|| got.to_string())
 }
 
 /// "unavailable": this build has no OAuth client · "disconnected" · "connected" ·
@@ -762,9 +774,8 @@ pub fn auth_url(client_id: &str, redirect: &str, challenge: &str, state: &str) -
         .append_pair("client_id", client_id)
         .append_pair("redirect_uri", redirect)
         .append_pair("response_type", "code")
-        // Both: calendar.readonly lists the calendars, calendar.events creates and deletes.
-        .append_pair("scope", &format!("{GOOGLE_SCOPE_READ} {GOOGLE_SCOPE_EVENTS}"))
-        .append_pair("include_granted_scopes", "true")
+        // No include_granted_scopes: it would add the wider permission older versions asked for.
+        .append_pair("scope", &format!("{GOOGLE_SCOPE_LIST} {GOOGLE_SCOPE_EVENTS}"))
         .append_pair("code_challenge", challenge)
         .append_pair("code_challenge_method", "S256")
         .append_pair("state", state)
@@ -899,7 +910,7 @@ async fn token_call(t: &Today, body: String) -> Result<Value, String> {
 
 /// The account's address: the primary calendar's id is the signed-in email. Best effort.
 async fn primary_email(t: &Today, access: &str) -> Option<String> {
-    let r = t.client.get(format!("{}/calendars/primary", t.cal_url)).bearer_auth(access).send().await.ok()?;
+    let r = t.client.get(format!("{}/users/me/calendarList/primary", t.cal_url)).bearer_auth(access).send().await.ok()?;
     if !r.status().is_success() {
         return None;
     }
@@ -909,8 +920,9 @@ async fn primary_email(t: &Today, access: &str) -> Option<String> {
 }
 
 /// Connect: open Google's sign-in in the browser and wait for the loopback redirect.
-/// Returns "ok", "denied", "timeout", "cancelled" (a newer Connect took over) or
-/// "no_client" (this build has no Google sign-in).
+/// Returns "ok", "denied", "partial" (a permission was left unticked: nothing is saved),
+/// "timeout", "cancelled" (a newer Connect took over) or "no_client" (this build has no
+/// Google sign-in).
 #[tauri::command]
 pub async fn google_connect<R: Runtime>(app: AppHandle<R>, t: State<'_, Arc<Today>>) -> Result<String, String> {
     use tauri_plugin_opener::OpenerExt;
@@ -957,10 +969,17 @@ pub async fn google_connect<R: Runtime>(app: AppHandle<R>, t: State<'_, Arc<Toda
     // send a refresh token on every sign-in, including a reconnect.
     let refresh = v.get("refresh_token").and_then(Value::as_str).ok_or("bad_response")?;
     let access = v.get("access_token").and_then(Value::as_str).unwrap_or("").to_string();
+    let Some(scope) = granted_scopes(&v) else {
+        // Hand the half permission back, but not over a working connection: Google revokes
+        // for the whole app, so that one would stop too.
+        if bundle.refresh_token.is_empty() {
+            revoke(&t, refresh).await;
+        }
+        return Ok("partial".into());
+    };
     bundle.refresh_token = refresh.to_string();
     bundle.needs_reconnect = false;
-    // What Google really granted: the consent screen lets the user untick a scope.
-    bundle.scope = v.get("scope").and_then(Value::as_str).unwrap_or("").to_string();
+    bundle.scope = scope;
     bundle.email = if access.is_empty() { String::new() } else { primary_email(&t, &access).await.unwrap_or_default() };
     t.save_google(bundle).await?;
     if !access.is_empty() {
@@ -978,15 +997,20 @@ pub async fn google_disconnect(t: State<'_, Arc<Today>>) -> Result<(), String> {
 pub(crate) async fn disconnect_google(t: &Arc<Today>) -> Result<(), String> {
     let b = t.google().await?;
     if !b.refresh_token.is_empty() {
-        let _ = t
-            .client
-            .post(GOOGLE_REVOKE)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .body(form(&[("token", &b.refresh_token)]))
-            .send()
-            .await;
+        revoke(t, &b.refresh_token).await;
     }
     t.save_google(GoogleBundle::default()).await
+}
+
+/// Take the permission back at Google. Best effort: offline, the token is only forgotten here.
+async fn revoke(t: &Today, refresh_token: &str) {
+    let _ = t
+        .client
+        .post(GOOGLE_REVOKE)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(form(&[("token", refresh_token)]))
+        .send()
+        .await;
 }
 
 /// A usable access token, refreshed silently from the stored refresh token when the cached
@@ -1406,18 +1430,46 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn auth_url_asks_for_read_and_edit_and_uses_pkce() {
+    fn auth_url_asks_for_the_list_and_events_only_and_uses_pkce() {
         let u = auth_url("id.apps.googleusercontent.com", "http://127.0.0.1:5000", "chal", "st");
         let parsed = url::Url::parse(&u).unwrap();
         let q: HashMap<_, _> = parsed.query_pairs().into_owned().collect();
         assert_eq!(
             q["scope"],
-            "https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/calendar.events"
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events"
         );
-        assert_eq!(q["include_granted_scopes"], "true");
+        // It would bring back the wider permission an older version was given.
+        assert!(!q.contains_key("include_granted_scopes"));
         assert_eq!(q["code_challenge_method"], "S256");
         assert_eq!(q["redirect_uri"], "http://127.0.0.1:5000");
         assert_eq!(q["access_type"], "offline");
+    }
+
+    #[test]
+    fn a_sign_in_counts_only_with_both_permissions() {
+        let both = format!("{GOOGLE_SCOPE_EVENTS} {GOOGLE_SCOPE_LIST}");
+        assert_eq!(granted_scopes(&json!({ "scope": both })), Some(both.clone()));
+        assert!(scope_allows_edit(&granted_scopes(&json!({ "scope": both })).unwrap()));
+        for one in [GOOGLE_SCOPE_LIST, GOOGLE_SCOPE_EVENTS, "openid"] {
+            assert_eq!(granted_scopes(&json!({ "scope": one })), None, "{one}");
+        }
+        // Left out means: exactly what was asked for.
+        for v in [json!({}), json!({ "scope": "" })] {
+            assert!(scope_allows_edit(&granted_scopes(&v).unwrap()));
+        }
+    }
+
+    #[test]
+    fn the_address_comes_from_the_calendar_list() {
+        let m = mock(|head, _| {
+            if head.starts_with("GET /cal/users/me/calendarList/primary ") {
+                (200, r#"{"id":"person@example.com","primary":true}"#.into())
+            } else {
+                (403, "{}".into())
+            }
+        });
+        let t = connected(&m);
+        assert_eq!(tauri::async_runtime::block_on(primary_email(&t, "tok")), Some("person@example.com".into()));
     }
 
     #[test]

@@ -202,6 +202,11 @@ export function unreadText(names: string[]): string {
   return names[0] ? `Couldn't load your calendar "${names[0]}"` : "Couldn't load one of your calendars";
 }
 
+/** While Google's sign-in is open in the browser. */
+export const CONNECT_WAITING = "Finish signing in in your browser. Closed it? Tap the button again.";
+/** Google's page has a tick box for each permission, and one was left empty ("partial"). */
+export const CONNECT_BOXES = "Focusbox needs both calendar permissions. Connect again and tick both boxes.";
+
 export function newRequestId(): string {
   return crypto.randomUUID();
 }
