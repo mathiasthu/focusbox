@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, ArrowRight, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Coffee, Crosshair,
+  ArrowLeft, ArrowLeftRight, ArrowRight, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Coffee, Crosshair,
   ExternalLink, List, ListChecks, ListOrdered, MessageSquare, NotebookText, PanelLeftOpen, Pause, Pencil, Play, Plus,
   SendHorizontal, Settings, Shield, Trash, Users, X,
   type LucideIcon, type LucideProps,
@@ -13,6 +13,7 @@ function icon(Glyph: LucideIcon) {
   };
 }
 
+export const ArrowLeftIcon = icon(ArrowLeft);
 export const ArrowLeftRightIcon = icon(ArrowLeftRight);
 export const ArrowRightIcon = icon(ArrowRight);
 export const CheckIcon = icon(Check);

@@ -614,39 +614,71 @@
   outline: none;
 }
 
-/* ---- notes stay notes: one button on the line under the pointer ---- */
-.dt[data-mode="home"] .dt-notes :is(.ProseMirror > ul > li, .ProseMirror > ol > li) {
-  padding-right: 70px;
-}
+/* ---- notes stay notes: one button in the margin, in front of the line under the pointer ---- */
 .dt button.dt-dothis {
   position: absolute;
-  right: 16px;
+  right: calc(100% - 27px); /* grows to the left, over the edge: the note stays readable */
   z-index: 5;
-  height: 30px;
-  margin-top: -15px;
-  padding: 0 13px;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin-top: -12px;
+  padding: 0 5px;
   border-radius: var(--radius-pill);
-  background: var(--clay);
-  color: var(--on-clay);
+  background: var(--pale);
+  color: var(--clay-text);
   font-size: var(--text-md);
   font-weight: 600;
   white-space: nowrap;
+  animation: fade-in 0.14s ease both;
+  transition: background-color 0.16s, color 0.16s;
+}
+/* A bigger target than it looks: the whole margin. */
+.dt button.dt-dothis::before {
+  content: "";
+  position: absolute;
+  inset: -5px -4px;
+}
+.dt-dothis svg {
+  flex: none;
+}
+.dt-dothis span {
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: max-width 0.22s var(--ease-out), opacity 0.16s, margin 0.22s var(--ease-out);
 }
 .dt button.dt-dothis:hover {
-  background: var(--clay-deep);
+  background: var(--clay);
+  color: var(--on-clay);
+}
+.dt-dothis:hover span {
+  max-width: 80px;
+  margin: 0 6px 0 5px;
+  opacity: 1;
 }
 .dt button.dt-dothis--off,
 .dt button.dt-dothis--off:hover {
-  border: 1px solid var(--line-strong);
   background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
   color: var(--ink);
 }
-/* A picked line shows that it is one. While its clock runs it has the stronger focus mark. */
-.dt-notes li[data-picked]:not([data-focused="true"]):not([data-checked="true"]):not(:has(> p > s:only-child)) > p,
-.dt-notes li[data-picked]:not([data-focused="true"]):not([data-checked="true"]) > div > p {
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--clay) 11%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--clay) 11%, transparent);
+/* A picked line shows that it is one, from its bullet to the edge of the text. While its clock runs
+   it has the stronger focus mark. */
+.dt-notes li[data-picked]:not([data-focused="true"], [data-checked="true"], :has(> p > s:only-child)) {
+  position: relative;
+  isolation: isolate;
+}
+.dt-notes li[data-picked]:not([data-focused="true"], [data-checked="true"], :has(> p > s:only-child))::before {
+  content: "";
+  position: absolute;
+  inset: -4px -10px -4px -1.4em;
+  z-index: -1;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--clay) 13%, transparent);
+}
+.dt-notes ul[data-type="taskList"] li[data-picked]::before {
+  left: -6px;
 }
 
 /* ---- the whole day on one page ---- */
