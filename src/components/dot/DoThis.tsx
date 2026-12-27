@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { ArrowLeftIcon, XIcon } from "../icons";
 
 export interface FoundLine {
   pos: number;
@@ -20,8 +21,10 @@ interface Props {
 /** Only whole lines: the points under a line belong to it. */
 const LINES = ".ProseMirror > ul > li, .ProseMirror > ol > li";
 
-// Notes stay notes. Resting the pointer on a line of a list shows this one button, and only then the
-// line becomes the next task; on the line that is on top it takes it off again. From the keyboard:
+// Notes stay notes. Resting the pointer on a line of a list shows this one button in the margin, in
+// front of the line and on the side of the start screen; its words slide out over the edge, so they
+// never cover the note. Only a press makes the line the next task; on the line that is on top it takes
+// it off again. From the keyboard:
 // Cmd+Enter (Ctrl+Enter) on the line, or the button in the notes toolbar.
 export default function DoThis({ host, find, top, onTake, onLeave }: Props) {
   const [at, setAt] = useState<{ y: number; line: Element; id: string | null } | null>(null);
@@ -84,7 +87,8 @@ export default function DoThis({ host, find, top, onTake, onLeave }: Props) {
       title={off ? "Take it off the start screen. It stays in your notes." : `Make this your next task (${/Mac/.test(navigator.platform) ? "⌘" : "Ctrl+"}Enter)`}
       onClick={() => press.current(at.line)}
     >
-      {off ? "Not now" : "Do this"}
+      {off ? <XIcon size={14} /> : <ArrowLeftIcon size={14} />}
+      <span>{off ? "Not now" : "Do this"}</span>
     </button>
   );
 }

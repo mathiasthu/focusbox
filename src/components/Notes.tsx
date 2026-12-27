@@ -17,7 +17,8 @@ interface Props {
   doc: NotesDoc;
   onChange: (doc: NotesDoc) => void;
   onEditorReady: (editor: Editor | null) => void;
-  onLineDragChange: (dragging: boolean) => void;
+  /** Left out in the new look: there is nowhere to drop a line, so there is no handle. */
+  onLineDragChange?: (dragging: boolean) => void;
   onFocusLine: (pos: number) => void;
   /** The new look: only whole, open lines, and only while the clock is at rest. */
   canFocusLine?: (pos: number) => boolean;
@@ -620,10 +621,10 @@ export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, 
     const pos = view.posAtDOM(li, 0) - 1;
     e.dataTransfer.setData(LINE_DRAG_MIME, String(pos));
     e.dataTransfer.effectAllowed = "copy";
-    onLineDragChange(true);
+    onLineDragChange?.(true);
   }
   function onHandleDragEnd() {
-    onLineDragChange(false);
+    onLineDragChange?.(false);
   }
 
   return (
@@ -656,7 +657,7 @@ export default function Notes({ doc, onChange, onEditorReady, onLineDragChange, 
             openNoteLink(a.getAttribute("href") ?? "");
           }}
         />
-        {handleTop !== null && (
+        {onLineDragChange && handleTop !== null && (
           <button
             type="button"
             className="line-handle"

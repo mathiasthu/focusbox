@@ -1418,7 +1418,7 @@ export default function App() {
       doc={notesDoc}
       onChange={updateNotes}
       onEditorReady={(ed) => { editorRef.current = ed; }}
-      onLineDragChange={setLineDragging}
+      onLineDragChange={dot ? undefined : setLineDragging}
       // In the new look this is "Do this", for the next task: never while the clock runs.
       onFocusLine={dot ? (pos) => dotTake.current?.(pos) : focusLineAt}
       canFocusLine={dot ? (pos) => timerStatus === "set timer" && !!dotLineAt(pos) : undefined}
