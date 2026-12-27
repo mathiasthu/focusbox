@@ -49,7 +49,7 @@ describe("how long the user is free", () => {
   it("an empty day, and broken events", () => {
     expect([agenda([], at(9)).big, agenda([], at(9)).head]).toEqual(["Free all day", "Free all day"]);
     expect(agenda([{ ...ev("x", at(9), at(10)), start: "nope" }], at(9)).items).toEqual([]);
-    expect(agenda([ev("Early", at(8), at(9))], at(10)).head).toBe("Nothing planned");
+    expect(agenda([ev("Early", at(8), at(9))], at(10)).head).toBe("No more appointments today");
   });
 });
 

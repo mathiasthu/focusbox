@@ -452,7 +452,7 @@ export function ConnectionsSettings({
         }}
         hint={
           "Stored in the macOS Keychain, never synced. Without a key, Today's 3 uses a plain sort. " +
-          'With the Today view on, Claude gets your tasks (title, project, labels, priority, dates, length) and, from your notes, only a line you pick with "Do this". ' +
+          'With the Today view on, Claude gets your tasks (title, project, labels, priority, dates, length), and nothing from your notes. ' +
           "When you ask something, it also gets your question, the chat and the names and times of today's remaining events."
         }
       />

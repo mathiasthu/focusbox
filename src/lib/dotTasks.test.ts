@@ -7,7 +7,7 @@ const task = (id: string, content: string, extra: Partial<TodayTask> = {}): Toda
 const ranked = (id: string, title: string, extra: Partial<TodayTask> = {}): RankedTask =>
   ({ task: task(id, title, extra), title, reason: "" }) as unknown as RankedTask;
 const line = (text: string) => ({ id: text.toLowerCase(), text });
-const base = { picked: [], asleep: [], ranked: [] as RankedTask[], three: [], all: [], own: [], typed: [], why: () => "", firstStep: () => undefined };
+const base = { picked: [], asleep: [], ranked: [] as RankedTask[], three: [], own: [], typed: [], why: () => "" };
 
 describe("which task comes first", () => {
   it("Today's 3 in their order, then the rest", () => {
@@ -33,13 +33,10 @@ describe("which task comes first", () => {
     const list = buildDotTasks({ ...base, asleep: ["1"], ranked: [ranked("1", "One"), ranked("2", "Two")] });
     expect(list.map((t) => t.title)).toEqual(["Two"]);
   });
-  it("open subtasks are the moves", () => {
-    const list = buildDotTasks({
-      ...base,
-      ranked: [ranked("1", "Reply")],
-      all: [task("1", "Reply"), task("5", "Open her email", { parentId: "1" }), task("6", "Write back", { parentId: "1" })],
-    });
-    expect(list[0].steps).toEqual(["Open her email", "Write back"]);
+  it("a task is its own words: the first step that came with the order isn't passed on", () => {
+    const list = buildDotTasks({ ...base, ranked: [{ ...ranked("1", "Luxvps work"), firstStep: "Open the website" }] });
+    expect(list[0].title).toBe("Luxvps work");
+    expect(Object.keys(list[0])).toEqual(["key", "source", "id", "title", "why", "minutes", "ranked"]);
   });
   it("own list: open ones only", () => {
     const list = buildDotTasks({ ...base, own: [{ id: "a", text: "Done one", done: true }, { id: "b", text: " Open one ", done: false }] });

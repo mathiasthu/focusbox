@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dotRadius, dotScale, lowerFirst, minutesForScale, minuteWord, lengthWord, readMinutes, restMs, ringDash, ringFade, smallestDot, timeWord } from "./dotDial";
+import { dotRadius, dotScale, minutesForScale, minuteWord, lengthWord, readMinutes, restMs, ringDash, ringFade, smallestDot, timeWord } from "./dotDial";
 
 describe("the shrinking dot", () => {
   it("starts full and never gets smaller than its words need", () => {
@@ -79,7 +79,4 @@ describe("a length typed by hand", () => {
 it("words", () => {
   expect(minuteWord(1)).toBe("1 minute");
   expect(minuteWord(5)).toBe("5 minutes");
-  expect(lowerFirst("Write back")).toBe("write back");
-  expect(lowerFirst("PDF it")).toBe("PDF it");
-  expect(lowerFirst("I call Sam")).toBe("I call Sam");
 });

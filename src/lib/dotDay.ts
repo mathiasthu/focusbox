@@ -1,21 +1,12 @@
-// What the new look remembers on this device: how far each task got, what was finished today and
+// What the new look remembers on this device: the time each task had, what was finished today and
 // the order the user chose. Not synced on purpose (the sync server takes no new keys, and it is
 // this computer's day). Pure logic; useDotDay.ts reads and writes it.
-import { cutText } from "./cutText";
 import { dayKey } from "./habits";
 import { norm } from "./notesThree";
 
 export interface Place {
-  /** The small moves. Empty: the task itself is the move. */
-  steps: string[];
-  step: number;
-  /** The known moves are done but the task isn't: "Good. Keep going." */
-  open: boolean;
+  /** Worked on it so far, over all its blocks. */
   spentMs: number;
-  /** Claude was asked for moves (once per task). */
-  asked: boolean;
-  /** Moves the user typed here. */
-  mine?: string[];
   /** Epoch ms of the last change; old places are dropped. */
   at: number;
 }
@@ -49,7 +40,8 @@ export interface DotDay {
 }
 
 const KEEP_PLACE_MS = 14 * 24 * 60 * 60_000;
-export const STEP_MAX = 120;
+/** The longest thing to type on an empty start screen. */
+export const TYPED_MAX = 120;
 
 export function emptyDay(day: string): DotDay {
   return { day, order: [], did: [], typed: [], kept: [], asleep: [], places: {} };
@@ -61,16 +53,8 @@ const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
 function readPlace(raw: unknown): Place | null {
   if (!raw || typeof raw !== "object") return null;
   const p = raw as Record<string, unknown>;
-  const steps = strings(p.steps).slice(0, 12);
-  return {
-    steps,
-    step: Math.min(Math.floor(num(p.step)), Math.max(0, steps.length - 1)),
-    open: p.open === true,
-    spentMs: num(p.spentMs),
-    asked: p.asked === true,
-    mine: strings(p.mine),
-    at: num(p.at),
-  };
+  // Up to v0.2.69 a place also held small steps. They are left behind here.
+  return { spentMs: num(p.spentMs), at: num(p.at) };
 }
 
 function readLive(raw: unknown): DotDay["live"] {
@@ -85,7 +69,7 @@ function readLive(raw: unknown): DotDay["live"] {
 export function settle(d: DotDay): DotDay {
   if (!d.live) return d;
   const { live, ...rest } = d;
-  const next = setPlace(rest, live.key, { ...placeOf(rest, live.key, []), spentMs: Math.max(live.spentMs, d.places[live.key]?.spentMs ?? 0) }, live.at);
+  const next = setPlace(rest, live.key, { ...placeOf(rest, live.key), spentMs: Math.max(live.spentMs, d.places[live.key]?.spentMs ?? 0) }, live.at);
   if (dayKey(new Date(live.at)) !== d.day) return next; // yesterday's: the time counts, but not as something done today
   return logDid(next, { key: live.key, title: live.title, at: live.at, minutes: Math.max(1, Math.round(live.spentMs / 60_000)), half: true });
 }
@@ -123,63 +107,12 @@ export function readDay(raw: unknown, day: string, now: number): DotDay {
   };
 }
 
-export function placeOf(d: DotDay, key: string, steps: string[]): Place {
-  return d.places[key] ?? { steps, step: 0, open: false, spentMs: 0, asked: false, at: 0 };
-}
-
-const same = (a: string, b: string) => norm(a) === norm(b);
-
-/**
- * Where a task was left, or a fresh start with the moves it comes with. The moves of a task with
- * open subtasks in Todoist are always today's subtasks: one that was added since shows up, one
- * that was finished elsewhere is gone. Only what was done here, and moves typed here, are kept.
- */
-export function placeFor(d: DotDay, task: { key: string; steps: string[]; firstStep: string }): Place {
-  const own = task.steps.length ? task.steps : task.firstStep ? [task.firstStep] : [];
-  const p = placeOf(d, task.key, own);
-  if (!task.steps.length) return p.steps.length === 0 && !p.open ? { ...p, steps: own } : p;
-  const done = d.places[task.key] ? p.steps.slice(0, p.open ? p.steps.length : p.step) : [];
-  const mine = p.steps.slice(done.length).filter((s) => p.mine?.some((m) => same(m, s)));
-  const left = [...mine, ...task.steps.filter((s) => !done.some((x) => same(x, s)))];
-  return { ...p, steps: [...done, ...left], step: left.length ? done.length : Math.max(0, done.length - 1), open: left.length === 0 };
+export function placeOf(d: DotDay, key: string): Place {
+  return d.places[key] ?? { spentMs: 0, at: 0 };
 }
 
 export function setPlace(d: DotDay, key: string, p: Place, now: number): DotDay {
   return { ...d, places: { ...d.places, [key]: { ...p, at: now } } };
-}
-
-/** "Did it": the next move, or "keep going" when the known ones are done. `title` stands in for the
- *  move when there was none yet. */
-export function nextMove(p: Place, title = ""): Place {
-  if (!p.steps.length && title) return { ...p, steps: [title], open: true };
-  if (p.step + 1 < p.steps.length) return { ...p, step: p.step + 1, open: false };
-  return { ...p, open: true };
-}
-
-/** Change the move on screen. Nothing typed keeps the old one. */
-export function rewrite(p: Place, text: string): Place {
-  const s = cutText(text.replace(/\s+/g, " ").trim(), STEP_MAX);
-  if (!s) return p;
-  if (!p.steps.length) return { ...p, steps: [s] };
-  return { ...p, steps: p.steps.map((x, i) => (i === p.step ? s : x)) };
-}
-
-/** Another small move after the last one. */
-export function addMove(p: Place, text: string): Place {
-  const s = cutText(text.replace(/\s+/g, " ").trim(), STEP_MAX);
-  if (!s) return p;
-  const steps = [...p.steps, s];
-  return { ...p, steps, step: steps.length - 1, open: false, mine: [...(p.mine ?? []), s] };
-}
-
-/** Claude's moves arrive, maybe after the clock started: what was already on screen or done stays. */
-export function takeMoves(p: Place, moves: string[]): Place {
-  const asked = { ...p, asked: true };
-  const fresh = moves.filter((m) => m.trim() && !p.steps.some((s) => same(s, m)));
-  if (!fresh.length) return asked;
-  if (!p.steps.length && !p.open) return { ...asked, steps: fresh };
-  const steps = [...p.steps, ...fresh];
-  return p.open ? { ...asked, steps, step: p.steps.length, open: false } : { ...asked, steps };
 }
 
 /** One dot per task on the day: stopping twice or finishing after a stop keeps one. */

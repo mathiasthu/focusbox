@@ -42,7 +42,7 @@ export default function DesignSetting({ timerBusy, onRestart }: Props) {
       {next === runningDesign ? (
         <span className="setting__hint">
           {runningDesign === "classic"
-            ? "New has one big button and shows your next small step. Your notes, tasks and settings are the same in both."
+            ? "New has one big button and shows one task at a time. Your notes, tasks and settings are the same in both."
             : "Your notes, tasks and settings are the same in both, so you can go back any time."}
         </span>
       ) : (

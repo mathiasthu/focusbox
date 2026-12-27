@@ -104,7 +104,7 @@ export function agenda(events: CalEvent[], now: number): Agenda {
   }
   const current = running.find((r) => r.counts) ?? null;
   const planned = events.some((e) => !e.allDay);
-  const head = until > now ? `Busy until ${shortTime(until)}` : next ? `Free until ${shortTime(next.start)}` : planned ? "Nothing planned" : "Free all day";
+  const head = until > now ? `Busy until ${shortTime(until)}` : next ? `Free until ${shortTime(next.start)}` : planned ? "No more appointments today" : "Free all day";
   const then = until > now || !next ? "" : `then ${next.title}`;
   const [big, small] = current
     ? [`${span(current.end - now)} left`, `of ${current.title}`]

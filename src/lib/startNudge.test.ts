@@ -112,6 +112,10 @@ describe("todayFacts", () => {
     });
     expect(todayFacts({ state: "active", three }, three[0], "b", 5, "2026-12-14").currentOnTimer).toBe(false);
   });
+  it("without steps (the new look) only the task itself", () => {
+    const cur = { ...three[0], firstStep: "Open the website" };
+    expect(todayFacts({ state: "active", three }, cur, "a", 5, "2026-12-14", false)).toMatchObject({ currentTitle: "Task a", firstStep: "" });
+  });
 });
 
 describe("buildStartConfig", () => {

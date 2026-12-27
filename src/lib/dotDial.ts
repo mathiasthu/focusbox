@@ -84,8 +84,3 @@ export function readMinutes(raw: string): number {
 export function minuteWord(n: number): string {
   return `${n} minute${n === 1 ? "" : "s"}`;
 }
-
-/** "Then write two lines back": the first letter goes small, unless it is a name or a short form. */
-export function lowerFirst(s: string): string {
-  return /^(I\b|I'|[A-Z][A-Z0-9])/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
-}

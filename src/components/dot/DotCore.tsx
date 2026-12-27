@@ -1,19 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { TimerView } from "../Timer";
 import type { Circle } from "../../lib/design";
-import { lengthWord, lowerFirst, minuteWord, timeWord } from "../../lib/dotDial";
+import { lengthWord, minuteWord, timeWord } from "../../lib/dotDial";
 import {
-  addMove,
   cancelled,
   forget,
   logDid,
-  nextMove,
-  placeFor,
-  rewrite,
+  placeOf,
   setPlace,
   settle,
-  STEP_MAX,
-  takeMoves,
+  TYPED_MAX,
   type Did,
   type DotDay,
   type Place,
@@ -21,8 +17,6 @@ import {
 import { planMinutes, stepBack, toFront, type DotTask } from "../../lib/dotTasks";
 import { norm } from "../../lib/notesThree";
 import { timeLabel } from "../../lib/todayCalendar";
-import type { TodayModel } from "../../lib/todaySettings";
-import { useDotMoves } from "../../hooks/useDotMoves";
 import {
   ArrowLeftRightIcon,
   CalendarIcon,
@@ -89,7 +83,6 @@ interface Props {
   /** Narrow windows: the day and the notes are drawers. */
   onDay: (() => void) | null;
   onAllTasks: (() => void) | null;
-  moves: { on: boolean; model: TodayModel };
   onBegin: (t: DotTask | null) => void;
   /** Finished, or stopped for now (`whole` says which). */
   onFinish: (f: Finished) => void;
@@ -110,8 +103,6 @@ export interface Added {
 }
 
 const BREAK_MINUTES = 5;
-/** How long a move shows as ticked before the next one takes its place. */
-const TICK_MS = 380;
 const DONE_MS = 1500;
 const STOP_MS = 2300;
 /** Before this a start was a slip: "Cancel" goes back as if nothing happened. */
@@ -134,17 +125,11 @@ export default function DotCore(props: Props) {
   const [run, setRun] = useState<Run | null>(null);
   const [ended, setEnded] = useState<(Finished & { minutes: number }) | null>(null);
   const [plan, setPlan] = useState(10);
-  const [ticked, setTicked] = useState(false);
-  const [editing, setEditing] = useState(false);
   const [more, setMore] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [addNote, setAddNote] = useState("");
   const [saving, setSaving] = useState(false);
-  /** Moves arrived for the task on the start screen while it was being read: they show small first,
-   *  so the big words and the button stay put. */
-  const [shy, setShy] = useState<string | null>(null);
   const [thought, setThought] = useState("");
-  const [another, setAnother] = useState("");
   const [typed, setTyped] = useState("");
   const [kept, setKept] = useState(false);
   const [, beat] = useState(0);
@@ -167,7 +152,7 @@ export default function DotCore(props: Props) {
           : "focus";
   const front = tasks[0] ?? null;
   const task = mode === "home" ? front : (live?.task ?? null);
-  const place = task ? placeFor(day, task) : null;
+  const place = task ? placeOf(day, task.key) : null;
 
   // ---- the clock ----------------------------------------------------------------------
   const over = t.status === "time's up";
@@ -216,12 +201,7 @@ export default function DotCore(props: Props) {
   const picked = useRef(false);
   useEffect(() => {
     picked.current = false;
-    setEditing(false);
-    setShy(null);
   }, [frontKey]);
-  useEffect(() => {
-    if (mode !== "home") setShy(null);
-  }, [mode]);
   useEffect(() => {
     if (!picked.current) setPlan(planMinutes(frontMinutes));
   }, [frontKey, frontMinutes]);
@@ -230,52 +210,13 @@ export default function DotCore(props: Props) {
     setPlan(m);
   };
 
-  // ---- moves --------------------------------------------------------------------------
-  const moves = place?.steps ?? [];
-  const keepGoing = !!place?.open && moves.length > 0;
-  const at = keepGoing ? moves.length : (place?.step ?? 0);
+  // ---- the words ----------------------------------------------------------------------
+  // The task in the user's own words, and nothing else: no steps, whoever wrote them (Mathias, 2026-12-27).
   // Words being typed on an empty start screen are never swept away by tasks that load meanwhile.
   const asking = mode === "home" && (!task || !!typed.trim());
   const waiting = asking && props.loading && !typed;
-  const small = mode === "home" && !!task && shy === task.key && moves[at] ? moves[at] : "";
-  const big = waiting
-    ? "Getting your tasks…"
-    : asking
-      ? "What do you want to do?"
-      : !task
-        ? "Just this, for now."
-        : small
-          ? task.title
-    : keepGoing
-      ? mode === "home"
-        ? "Pick it up again"
-        : "Good. Keep going."
-      : (moves[at] ?? task.title);
-  const own = !!task && !small && !keepGoing && moves.length > 0 && moves[at] !== task.title;
-  const name = !task || asking ? "" : own || keepGoing ? task.title : mode === "focus" ? "Right now" : task.source === "line" ? "Next up, from your notes" : "Next up";
-  /** Moves are still on their way: the button must not change its meaning when they arrive. */
-  const wanted = !!task && !!place && !place.asked && task.steps.length === 0 && task.source !== "typed" && moves.length < 2;
-  const pending = wanted && props.moves.on;
-  // The last move finishes the task: when it has several, or when the task itself is the move.
-  const last = !!task && !keepGoing && ((moves.length === 0 && !pending) || (moves.length > 1 && at === moves.length - 1));
-  const then = !keepGoing && moves[at + 1] ? `Then ${lowerFirst(moves[at + 1])}` : "";
-  const change = (key: string, fn: (p: Place) => Place, from: DotTask) => update((d) => setPlace(d, key, fn(placeFor(d, from)), Date.now()));
-
-  useDotMoves({
-    on: props.moves.on && !asking && (mode === "home" || mode === "focus"),
-    model: props.moves.model,
-    task,
-    first: moves[0] ?? "",
-    // The start screen only needs the first move; the rest is asked for once the clock runs.
-    wanted: wanted && (mode === "focus" || moves.length === 0),
-    running: mode === "focus",
-    onMoves: (key, found) => {
-      const target = task?.key === key ? task : tasks.find((x) => x.key === key);
-      if (!target) return;
-      if (mode === "home" && task?.key === key && moves.length === 0 && found.length) setShy(key);
-      change(key, (p) => takeMoves(p, found), target);
-    },
-  });
+  const big = waiting ? "Getting your tasks…" : asking ? "What do you want to do?" : (task?.title ?? "Just this, for now.");
+  const name = !task || asking ? "" : mode === "focus" ? "Right now" : task.source === "line" ? "Next up, from your notes" : "Next up";
 
   // ---- what the buttons do --------------------------------------------------------------
   /** The time worked in this run, added to what the task already had. */
@@ -283,7 +224,6 @@ export default function DotCore(props: Props) {
   function begin(what: DotTask | null, minutes = plan) {
     window.clearTimeout(landing.current);
     setEnded(null);
-    setTicked(false);
     setMore(false);
     setTyped("");
     const left = banked();
@@ -307,20 +247,10 @@ export default function DotCore(props: Props) {
       if (!words) return begin(task);
       const id = norm(words);
       update((d) => ({ ...d, typed: [words, ...d.typed.filter((x) => norm(x) !== id)] }));
-      return begin({ key: `x:${id}`, source: "typed", id, title: words, why: "", minutes: null, firstStep: "", steps: [], ranked: null }, task ? 10 : plan);
+      return begin({ key: `x:${id}`, source: "typed", id, title: words, why: "", minutes: null, ranked: null }, task ? 10 : plan);
     }
     if (mode === "focus") return t.status === "paused" ? t.resume() : t.pause();
     if (mode === "break") back();
-  }
-  function did() {
-    if (!task || ticked) return;
-    if (last) return finish(true);
-    setTicked(true);
-    const target = task;
-    after(TICK_MS, () => {
-      setTicked(false);
-      change(target.key, (p) => nextMove(p, target.title), target);
-    });
   }
   function finish(whole: boolean) {
     if (ended || mode === "home" || mode === "break") return;
@@ -344,12 +274,11 @@ export default function DotCore(props: Props) {
         next = forget(d, task.key);
         if (task.source === "line" && task.ranked) next = { ...next, asleep: [...next.asleep, task.ranked.task.id] };
       } else if (task) {
-        next = setPlace(d, task.key, { ...placeFor(d, task), spentMs: spent }, now);
+        next = setPlace(d, task.key, { ...placeOf(d, task.key), spentMs: spent }, now);
         next = { ...next, order: toFront(next.order.length ? next.order : tasks.map((x) => x.key), task.key) };
       }
       return logDid(next, { key: f.key, title: f.title, at: now, minutes, half: !f.whole });
     });
-    setTicked(false);
     setEnded(f);
     t.clear();
     landing.current = window.setTimeout(() => {
@@ -360,7 +289,6 @@ export default function DotCore(props: Props) {
   }
   function cancel() {
     if (ended || mode !== "focus") return;
-    setTicked(false);
     update(cancelled); // before the clock stops, or the time would be counted after all
     props.onLeave();
     t.clear();
@@ -388,7 +316,7 @@ export default function DotCore(props: Props) {
   }
   const order = tasks.map((x) => x.key);
   function tickOff(x: DotTask, from: DOMRect) {
-    const p = placeFor(day, x);
+    const p = placeOf(day, x.key);
     const f: Finished = { task: x, key: x.key, title: x.title, whole: true, place: p, earlier: day.did.find((d) => d.key === x.key) ?? null };
     const tops = rowTops(list.current);
     props.onTick(f, from);
@@ -423,7 +351,7 @@ export default function DotCore(props: Props) {
   const pane = mode === "home" || mode === "focus" ? "work" : mode;
   const chat = mode === "home" && !!props.ask;
   const seen = useRef<{ mode: Mode | null; pane: string; at: string; chat: boolean }>({ mode: null, pane: "", at: "", chat: false });
-  const moment = `${mode}|${mode === "focus" ? `${at}${big}` : ""}|${props.notesOpen}|${chat}`;
+  const moment = `${mode}|${mode === "focus" ? big : ""}|${props.notesOpen}|${chat}`;
   const before = useRef<{ shots: Map<string, Shot>; copies: ((() => void) | null)[] } | null>(null);
   if (seen.current.mode !== null && seen.current.at !== moment) {
     const r = root.current;
@@ -473,16 +401,12 @@ export default function DotCore(props: Props) {
         if (lands) q(".dt-dot")?.animate([{ transform: "scale(0.6)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 320, delay: 700, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "backwards" });
       }
       if (was.mode === "home" && mode === "focus") {
-        rise(q('[data-s="next"]'), 240);
-        rise(q('[data-s="done"]'), 220);
         rise(q(".dt-acts"), 240);
       }
       if ((mode === "focus" || mode === "timeup") && was.mode !== "focus" && was.mode !== "timeup") rise(q(".dt-foot"), 280);
       if (mode === "done" && ended?.whole) {
         q(".dt-dot")?.animate([{ transform: "none" }, { transform: "scale(0.93)", offset: 0.26 }, { transform: "scale(1.045)", offset: 0.62 }, { transform: "none" }], { duration: 520, delay: 60, easing: "ease-out" });
       }
-    } else if (mode === "focus" && was.at !== moment) {
-      rise(q('[data-s="next"]'), 120, 6);
     }
     const fl = flight.current;
     if (lands && fl) {
@@ -560,44 +484,18 @@ export default function DotCore(props: Props) {
 
       <div className="dt-read">
         {pane === "work" && (
-          <div className={`dt-pane${mode === "focus" && at > 0 ? " dt-pane--went" : ""}`} key="work">
+          <div className="dt-pane" key="work">
             <p className="dt-name" data-g="name">{name}</p>
             <ol className="dt-moves">
-              {mode === "focus" && at > 0 && (
-                <li key={at - 1} data-s="done">
-                  <CheckIcon size={18} strokeWidth={2.2} />
-                  <b data-g={`m${at - 1}`}><i>{moves[at - 1]}</i></b>
-                </li>
-              )}
-              <li key={at} data-s="now" className={ticked ? "is-ticked" : undefined}>
-                {editing && task ? (
-                  <MoveEditor
-                    text={keepGoing ? "" : (moves[at] ?? "")}
-                    onDone={(text) => {
-                      setEditing(false);
-                      if (text) change(task.key, (p) => (p.open ? addMove(p, text) : rewrite(p, text)), task);
-                    }}
-                  />
-                ) : (
-                  <b data-g={`m${at}`} style={{ "--fit": fit } as React.CSSProperties}>
-                    <i>{big}</i>
-                    {mode === "home" && task && !asking && !small && task.steps.length === 0 && (
-                      <button type="button" className="dt-pencil" aria-label="Change the first move" title="Change the first move" onClick={() => setEditing(true)}>
-                        <PencilIcon size={16} />
-                      </button>
-                    )}
-                  </b>
-                )}
+              <li data-s="now">
+                <b data-g="words" style={{ "--fit": fit } as React.CSSProperties}>
+                  <i>{big}</i>
+                </b>
               </li>
-              {mode === "focus" && then && (
-                <li key={at + 1} data-s="next">
-                  <b data-g={`m${at + 1}`}><i>{then}</i></b>
-                </li>
-              )}
             </ol>
             {mode === "home" && task && !asking && (
               <p className="dt-sub">
-                {small ? `First: ${lowerFirst(small)}` : place && (place.step > 0 || place.open || place.spentMs > 0) ? "You stopped here. It kept your place." : task.why || "Just this one first."}
+                {place && place.spentMs > 0 ? `You stopped here after ${timeWord(Math.max(1, Math.round(place.spentMs / 60_000)))}.` : task.why || "Just this one first."}
               </p>
             )}
             {asking && !waiting && (
@@ -609,42 +507,20 @@ export default function DotCore(props: Props) {
                 }}
               >
                 <label className="visually-hidden" htmlFor="dt-typed">One thing you want to do</label>
-                <input id="dt-typed" value={typed} maxLength={STEP_MAX} autoComplete="off" placeholder="One thing is enough" onChange={(e) => setTyped(e.target.value)} />
+                <input id="dt-typed" value={typed} maxLength={TYPED_MAX} autoComplete="off" placeholder="One thing is enough" onChange={(e) => setTyped(e.target.value)} />
               </form>
             )}
             {mode === "focus" && (
               <div className="dt-acts" data-g="acts">
-                {task && !keepGoing && (
-                  <button type="button" className="dt-btn" data-main onClick={did}>
-                    <CheckIcon size={18} /> {last ? "Did it, all done" : "Did it"}
+                {task && (
+                  <button type="button" className="dt-btn" data-main onClick={() => finish(true)}>
+                    <CheckIcon size={18} /> Did it
                   </button>
-                )}
-                {task && keepGoing && (
-                  <form
-                    className="dt-pill dt-pill--more"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!another.trim()) return;
-                      change(task.key, (p) => addMove(p, another), task);
-                      setAnother("");
-                    }}
-                  >
-                    <label className="visually-hidden" htmlFor="dt-another">Another small move</label>
-                    <input id="dt-another" data-main value={another} maxLength={STEP_MAX} autoComplete="off" placeholder="Another small move? Type it" onChange={(e) => setAnother(e.target.value)} />
-                    <button type="submit">Add</button>
-                  </form>
                 )}
                 <button type="button" className="dt-quiet" onClick={t.status === "paused" ? t.resume : t.pause}>
                   {t.status === "paused" ? <PlayIcon size={17} /> : <PauseIcon size={17} />}
                   {t.status === "paused" ? "Carry on" : "Pause"}
                 </button>
-                {/* One button for done: "Did it" goes from move to move. All of it at once only when
-                    there is no move left, or behind Pause when several are. */}
-                {task && (keepGoing || (t.status === "paused" && moves.length > 1 && !last)) && (
-                  <button type="button" className="dt-quiet" onClick={() => finish(true)}>
-                    {keepGoing ? "Finish the task" : "Finish the whole task"}
-                  </button>
-                )}
                 {workedMs < SLIP_MS ? (
                   <button type="button" className="dt-quiet" title="Back to the start screen. This start won't count" onClick={cancel}>
                     Cancel
@@ -690,7 +566,7 @@ export default function DotCore(props: Props) {
             <p className="dt-name">{ended.title}</p>
             <h2 className="dt-big">{ended.whole ? "That one is done." : "Good place to stop."}</h2>
             <p className="dt-sub">
-              {ended.whole ? `It took ${timeWord(ended.minutes)}.` : `You gave it ${timeWord(ended.minutes)}. It keeps your place.`}
+              {ended.whole ? `It took ${timeWord(ended.minutes)}.` : `You gave it ${timeWord(ended.minutes)}. It stays on top.`}
             </p>
           </div>
         )}
@@ -701,7 +577,7 @@ export default function DotCore(props: Props) {
             <h2 className="dt-big">{over ? "Ready when you are." : "Stand up for a bit."}</h2>
             <p className="dt-sub">
               {over ? "" : "Water, window, stretch. "}
-              {front ? `${over ? "Next" : "When you're back"}: ${lowerFirst(placeFor(day, front).steps[placeFor(day, front).step] ?? front.title)}.` : ""}
+              {front ? `${over ? "Next" : "When you're back"}: ${front.title}` : ""}
             </p>
             <div className="dt-acts">
               <button type="button" className="dt-btn" data-main onClick={back}>
@@ -896,49 +772,5 @@ function TaskRow({ task, onPick, onTick }: { task: DotTask; onPick: () => void; 
         </small>
       </button>
     </li>
-  );
-}
-
-/** The first move, in place: Enter keeps it, Escape leaves it as it was. */
-function MoveEditor({ text, onDone }: { text: string; onDone: (text: string) => void }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  const done = useRef(false);
-  const fit = () => {
-    const n = ref.current;
-    if (!n) return;
-    n.style.height = "0";
-    n.style.height = `${n.scrollHeight}px`;
-  };
-  useLayoutEffect(() => {
-    fit();
-    ref.current?.focus({ preventScroll: true });
-    ref.current?.select();
-  }, []);
-  const end = (value: string) => {
-    if (done.current) return;
-    done.current = true;
-    onDone(value.trim());
-  };
-  return (
-    <textarea
-      ref={ref}
-      className="dt-edit"
-      aria-label="The first move"
-      defaultValue={text}
-      rows={1}
-      maxLength={STEP_MAX}
-      placeholder="The very first move"
-      onInput={fit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          end(e.currentTarget.value);
-        } else if (e.key === "Escape") {
-          e.stopPropagation();
-          end("");
-        }
-      }}
-      onBlur={(e) => end(e.currentTarget.value)}
-    />
   );
 }

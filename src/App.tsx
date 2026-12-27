@@ -925,7 +925,7 @@ export default function App() {
   // jump to a task's line when its timer starts.
   const notesThree = useNotesThree({
     enabled: todayOn,
-    // The new look shows the small steps itself, so nothing is copied into the notes.
+    // The new look has no steps, and nothing is copied into the notes.
     mode: dot ? "off" : notesMode,
     editorRef,
     status: todayView.status,
@@ -973,6 +973,7 @@ export default function App() {
     todayView.activeId,
     todayView.loadedAt(),
     todayView.tasksDay ?? "",
+    !dot, // the new look shows the user's own words only
   );
   useEffect(() => {
     if (isTauri && (!todayOn || todayView.status?.todoist === false)) {
@@ -1442,7 +1443,6 @@ export default function App() {
           onTick={handleTimerTick}
           onTimeUp={handleTimerFinish}
           today={todayOn ? todayView : null}
-          model={todayModel}
           dayStyle={dayStyle}
           circle={circle}
           day={todayOn ? todayView.today : today}

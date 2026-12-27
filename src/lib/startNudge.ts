@@ -156,6 +156,8 @@ export function todayFacts(
   activeId: string | null,
   loadedAt: number,
   dayStr: string,
+  /** The card names a first step (the classic look). */
+  steps = true,
 ): TodayFacts {
   if (!view) return { ...NO_FACTS, rows: [] };
   return {
@@ -163,7 +165,7 @@ export function todayFacts(
     rows: view.three.map((r) => r.title),
     currentId: current?.task.id ?? "",
     currentTitle: current?.title ?? "",
-    firstStep: current?.firstStep ?? "",
+    firstStep: (steps && current?.firstStep) || "",
     currentOnTimer: activeId !== null && activeId === current?.task.id,
     loadedAt,
     day: dayStr,

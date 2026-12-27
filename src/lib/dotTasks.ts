@@ -4,7 +4,7 @@
 // notes. Pure logic.
 import { matchTask } from "./notesPlan";
 import { norm } from "./notesThree";
-import type { RankedTask, TodayTask } from "./todayRank";
+import type { RankedTask } from "./todayRank";
 
 export interface DotTask {
   /** "l:" a picked line in the notes (its id), "t:" Todoist, "o:" Focusbox's own list, "x:" typed for now. */
@@ -12,12 +12,9 @@ export interface DotTask {
   source: "line" | "todoist" | "own" | "typed";
   id: string;
   title: string;
-  /** One short line under the first move; "" = nothing to say. */
+  /** One short line under the title; "" = nothing to say. */
   why: string;
   minutes: number | null;
-  firstStep: string;
-  /** Open subtasks in Todoist: when there are any, they are the moves. */
-  steps: string[];
   /** The Todoist task (also for a line that stands for one). */
   ranked: RankedTask | null;
 }
@@ -28,25 +25,19 @@ interface Sources {
   ranked: RankedTask[];
   /** Ids of Today's 3, in order. */
   three: string[];
-  /** Every open Todoist task, to find subtasks. */
-  all: TodayTask[];
   own: { id: string; text: string; done: boolean }[];
   typed: string[];
   /** Todoist tasks that stay out of sight: their line in the notes was finished today. */
   asleep: string[];
   why: (t: RankedTask) => string;
-  firstStep: (t: RankedTask) => string | undefined;
 }
 
 export function buildDotTasks(s: Sources): DotTask[] {
   const out: DotTask[] = [];
   const used = new Set<string>(s.asleep);
-  const subtasks = (id: string) => s.all.filter((t) => t.parentId === id).map((t) => t.content.trim()).filter(Boolean);
   const from = (r: RankedTask | null) => ({
     why: r ? s.why(r) : "",
     minutes: r?.task.minutes ?? null,
-    firstStep: (r && s.firstStep(r)) || "",
-    steps: r ? subtasks(r.task.id) : [],
     ranked: r,
   });
   for (const text of s.typed) {

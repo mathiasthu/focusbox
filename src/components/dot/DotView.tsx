@@ -10,7 +10,7 @@ import type { VisibleTask } from "../../lib/taskMap";
 import type { RankedTask } from "../../lib/todayRank";
 import { CONNECT_WAITING, unreadText } from "../../lib/todayBridge";
 import type { Circle } from "../../lib/design";
-import type { DayStyle, TodayModel } from "../../lib/todaySettings";
+import type { DayStyle } from "../../lib/todaySettings";
 import CrossedOffPrompt from "../CrossedOffPrompt";
 import Timer, { type TimerHandle } from "../Timer";
 import UndoToast from "../UndoToast";
@@ -34,7 +34,6 @@ interface Props {
   onTimeUp: () => void;
   /** The Today view, or null when it is off (and on the web). */
   today: TodayState | null;
-  model: TodayModel;
   dayStyle: DayStyle;
   circle: Circle;
   /** Local day key. */
@@ -141,12 +140,10 @@ export default function DotView(p: Props) {
       picked: p.picked.filter((l) => !l.done),
       ranked: ranked ?? [],
       three: threeIds ? threeIds.split(",") : [],
-      all: raw ?? [],
       own: today ? [] : p.own,
       typed: day.typed,
       asleep: day.asleep,
       why: (r) => cleanReason(r.reason) || r.task.project,
-      firstStep: (r) => r.firstStep,
     });
   }, [p.picked, rankedKey, threeIds, raw, today === null, p.own, day.typed, day.asleep]); // eslint-disable-line react-hooks/exhaustive-deps
   // The task on top stays there when Claude's order comes in: nothing changes under your hand.
@@ -183,7 +180,7 @@ export default function DotView(p: Props) {
     const task = raw?.find((t) => t.id === id);
     const r: RankedTask | null = today?.ranked?.find((x) => x.task.id === id) ?? (task ? { task, title: task.content, reason: "" } : null);
     start.current?.(
-      known ?? (r ? { key: `t:${id}`, source: "todoist", id, title: r.title, why: "", minutes: r.task.minutes, firstStep: r.firstStep ?? "", steps: [], ranked: r } : null),
+      known ?? (r ? { key: `t:${id}`, source: "todoist", id, title: r.title, why: "", minutes: r.task.minutes, ranked: r } : null),
       minutes,
     );
   };
@@ -364,7 +361,7 @@ export default function DotView(p: Props) {
         const { task, title } = crossed.task;
         setToast(
           line ?? {
-            task: { key: `t:${task.id}`, source: "todoist", id: task.id, title, why: "", minutes: null, firstStep: "", steps: [], ranked: crossed.task },
+            task: { key: `t:${task.id}`, source: "todoist", id: task.id, title, why: "", minutes: null, ranked: crossed.task },
             key: `t:${task.id}`,
             title,
             whole: true,
@@ -464,7 +461,6 @@ export default function DotView(p: Props) {
             onNotes={toggleNotes}
             onDay={showDay ? () => openDrawer("day") : null}
             onAllTasks={p.whole?.tasks ? (openWhole ?? null) : null}
-            moves={{ on: today?.status?.claude === true, model: p.model }}
             onBegin={p.begin}
             onFinish={finished}
             onLeave={p.leave}
