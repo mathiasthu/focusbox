@@ -74,11 +74,11 @@ three are off until you add them, and this is what each one gets:
 - **Google Calendar**: the events you add, move or delete in Focusbox. If you put the
   suggested task on the day, its title becomes the event's name.
 - **Claude** (with your own API key and the Today view on): your Todoist tasks with
-  their project, labels, priority, dates and length, to sort them, and one task at a
-  time, with its first step if it has one, to write its small steps. From your notes,
-  only a line you pick with "Do this". If you turn on topics, the titles and projects
-  of upcoming tasks. When you ask a question, also that question, the chat so far,
-  and the names and times of the rest of today's events.
+  their project, labels, priority, dates and length, to sort them. In the classic look
+  also the three tasks you confirm, to write their small steps, unless you turn that
+  off. Since v0.2.70 nothing from your notes. If you turn on topics, the titles and
+  projects of upcoming tasks. When you ask a question, also that question, the chat so
+  far, and the names and times of the rest of today's events.
 
 The desktop app also checks GitHub for updates, when it starts and every 30 minutes.
 
