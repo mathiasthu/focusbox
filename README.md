@@ -1,28 +1,48 @@
-<div align="center">
+<p align="center">
+  <img src="public/app-icons/icon-256.png" alt="Focusbox app icon" width="92">
+</p>
 
-<a href="https://focusbox.net"><img src="media/banner.png" width="880" alt="Focusbox. Know what fits before your next meeting." /></a>
+<h1 align="center">Focusbox</h1>
 
-[**Website**](https://focusbox.net) · [**Use it in the browser**](https://app.focusbox.net) · [**Download**](https://github.com/mathiasthu/focusbox/releases/latest) · [**Discord**](https://discord.gg/ddG9HXYdyC)
+<p align="center">
+  <strong>Know what fits before your next meeting.</strong><br>
+  A small app with your calendar, your tasks and a focus timer.
+</p>
 
-[![Latest release](https://img.shields.io/github/v/release/mathiasthu/focusbox?style=flat-square&labelColor=171410&color=10273A)](https://github.com/mathiasthu/focusbox/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/mathiasthu/focusbox/total?style=flat-square&labelColor=171410&color=10273A)](https://github.com/mathiasthu/focusbox/releases)
-[![Mac and Windows](https://img.shields.io/badge/runs_on-Mac_·_Windows_·_browser-10273A?style=flat-square&labelColor=171410)](#download)
+<p align="center">
+  <a href="https://github.com/mathiasthu/focusbox/releases/latest"><strong>Download for Mac and Windows</strong></a> or <a href="https://app.focusbox.net"><strong>use it in the browser</strong></a><br>
+  <sub>Free · Apple silicon Mac or Windows 11 · no account needed</sub>
+</p>
 
-</div>
+<p align="center">
+  <a href="https://focusbox.net/#film"><img src="media/preview.gif" alt="A block of work in Focusbox, start to finish: press Start, note a thought, get asked back when you open the news, finish after 25 minutes" width="880"></a>
+</p>
 
-A small app with your calendar, your tasks and a focus timer. It shows how long you have, you pick something that fits and press Start. Free for Mac and Windows. The browser version has the timer, tasks and notes.
+<p align="center">
+  <a href="https://github.com/mathiasthu/focusbox/releases/latest"><img src="https://img.shields.io/github/v/release/mathiasthu/focusbox?style=flat-square&labelColor=3a3733&color=b8532a" alt="Latest release"></a>
+  <a href="https://github.com/mathiasthu/focusbox/releases"><img src="https://img.shields.io/github/downloads/mathiasthu/focusbox/total?style=flat-square&labelColor=3a3733&color=b8532a" alt="Downloads"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/runs_on-Mac_·_Windows_·_browser-b8532a?style=flat-square&labelColor=3a3733" alt="Runs on Mac, Windows and in the browser"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-source--available-b8532a?style=flat-square&labelColor=3a3733" alt="Source-available license"></a>
+</p>
 
-<a href="https://focusbox.net/#film"><img src="media/preview.gif" width="880" alt="A block of work in Focusbox, start to finish" /></a>
+<p align="center">
+  <a href="https://focusbox.net">Website</a> ·
+  <a href="#download">Download</a> ·
+  <a href="#two-looks">Two looks</a> ·
+  <a href="#private-by-default-synced-if-you-want">Privacy</a> ·
+  <a href="#develop--build-from-source">Build it</a> ·
+  <a href="https://discord.gg/ddG9HXYdyC">Discord</a>
+</p>
 
-[Watch the whole film, with sound](https://focusbox.net/#film) or [download the MP4](media/focusbox-film.mp4). It shows the new look. The app opens in the classic look, and [you can switch](#two-looks).
+Focusbox shows how long you have. You pick something that fits and press Start. The browser version has the timer, tasks and notes.
 
-## What you get
+| A timer | A task list | Notes |
+| --- | --- | --- |
+| 30 minutes, 1 hour, 1.5 hours or 2 hours. Then add more time or stop. | Type a task, press Enter, tick it off. | One page beside the timer, with headings, lists and checkboxes. |
 
-- **A timer.** 30 minutes, 1 hour, 1.5 hours or 2 hours. When it's up, add more time or stop. There are eleven sounds if you want one, off by default.
-- **A task list.** Type a task, press Enter, tick it off.
-- **Notes.** One page beside the timer, with headings, lists and checkboxes. Markdown shortcuts work (`# `, `- `, `1. `, `[ ] `).
+It saves as you type, follows your light or dark theme and comes in twelve accent colours. There are eleven sounds for when the time is up, off by default. Markdown shortcuts work in the notes (`#`, `-`, `1.`, `[ ]`). On a Mac the countdown also shows in the menu bar.
 
-It saves as you type, follows your light or dark theme and comes in twelve accent colours. On a Mac the countdown also shows in the menu bar.
+The clip shows the new look; the app opens in the classic look, and [you can switch](#two-looks). [Watch the whole film, with sound](https://focusbox.net/#film) or [download the MP4](media/focusbox-film.mp4).
 
 ## Extras, all off until you switch them on
 
@@ -66,6 +86,9 @@ After that it keeps itself up to date. Or skip the install and [use it in the br
   the internet address you connect from, but never the text. Turn it on in the app
   under **Settings → Account**. The app is fully usable without it, forever.
 
+<details>
+<summary><b>What Todoist, Google Calendar and Claude get when you connect them</b></summary>
+
 In the desktop app you can also connect Todoist, Google Calendar and Claude. All
 three are off until you add them, and this is what each one gets:
 
@@ -80,15 +103,16 @@ three are off until you add them, and this is what each one gets:
   projects of upcoming tasks. When you ask a question, also that question, the chat so
   far, and the names and times of the rest of today's events.
 
+</details>
+
 The desktop app also checks GitHub for updates, when it starts and every 30 minutes.
 
-## Built with
-
-[Tauri 2](https://tauri.app) (Rust) · [React](https://react.dev) +
-TypeScript + [Vite](https://vitejs.dev) · [TipTap](https://tiptap.dev) for the
-editor. One codebase builds the macOS app, the Windows app, and the web app.
-
 ## Develop / build from source
+
+[Tauri 2](https://tauri.app) (Rust), [React](https://react.dev), TypeScript, [Vite](https://vitejs.dev) and [TipTap](https://tiptap.dev) for the editor. One codebase builds the macOS app, the Windows app and the web app.
+
+<details>
+<summary><b>Build it yourself</b></summary>
 
 Requires [Node.js](https://nodejs.org), the [Rust toolchain](https://rustup.rs),
 and platform build tools (Xcode Command Line Tools on macOS; MSVC + WebView2 on
@@ -100,8 +124,10 @@ npm run tauri dev      # run with hot reload
 npm run tauri build    # build the installable app for your OS
 ```
 
-Both installers are produced in CI on every `v*` tag — see
+Both installers are produced in CI on every `v*` tag, see
 [`.github/workflows/build-apps.yml`](.github/workflows/build-apps.yml).
+
+</details>
 
 ## Support
 
