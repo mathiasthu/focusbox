@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { SUGGESTION, useCalendarDrag, type Moving } from "../hooks/useCalendarDrag";
 import { errorText, getBridge } from "../lib/todayBridge";
@@ -21,7 +21,8 @@ import {
 import { DAY_END_HOUR, dayStartMs, minToPx, minutesIntoDay, timeLabel, timeRange, type CalEvent, type Placed } from "../lib/todayCalendar";
 import EventCard, { RECONNECT_TEXT } from "./EventCard";
 import UndoToast from "./UndoToast";
-import { UsersIcon } from "./icons";
+import { CalendarDaysIcon, CoffeeIcon, FootprintsIcon, HeadphonesIcon, UsersIcon, UtensilsIcon } from "./icons";
+import { eventDraftRange } from "../lib/dayPlanner";
 
 /** Up next's suggested slot: drawn here so it can be dragged to a time and become an event. */
 export interface Suggestion {
@@ -36,6 +37,8 @@ export interface Suggestion {
 }
 
 interface Props {
+  addRef?: Ref<() => void>;
+  current?: boolean;
   events: CalEvent[];
   placed: Placed[];
   /** The grid is drawn this many times its natural size (useFillScale in TodayColumn). */
@@ -78,6 +81,8 @@ const UNDO_MS = 8000;
  * only ever starts on empty time.
  */
 export default function CalendarEditLayer({
+  addRef,
+  current = true,
   events,
   placed,
   k,
@@ -89,6 +94,7 @@ export default function CalendarEditLayer({
   onReconnect,
   connectNote,
 }: Props) {
+  const draftRef = useRef<HTMLInputElement>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const drag = useRef<{ id: number; y0: number } | null>(null);
   const [sweep, setSweep] = useState<MinuteRange | null>(null);
@@ -330,6 +336,24 @@ export default function CalendarEditLayer({
     setSweep(null);
   }
 
+  useImperativeHandle(addRef, () => () => {
+    if (saving.current || moving || drag.current) return;
+    if (draftRef.current) {
+      draftRef.current.focus();
+      draftRef.current.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    const range = eventDraftRange(now, current);
+    setOpen(null);
+    if (!accountCanEdit) {
+      setNote({ kind: "reconnect", text: RECONNECT_TEXT, top: 0 });
+      surfaceRef.current?.scrollIntoView({ block: "start" });
+      return;
+    }
+    setNote(null);
+    setDraft({ ...range, title: "", saving: false });
+  });
+
   async function create(d: Draft) {
     const title = d.title.trim();
     if (!title) {
@@ -427,7 +451,7 @@ export default function CalendarEditLayer({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
       />
-      <ul className="today-cal__events" aria-label="Today's events">
+      <ul className="today-cal__events" aria-label={current ? "Today's events" : "Calendar events"}>
         {visible.map((p) => (
           <li
             key={eventKey(p)}
@@ -452,12 +476,15 @@ export default function CalendarEditLayer({
               {...bind(sourceOf(p))}
             >
               <span className="today-cal__event-title">
+                {addRef && !p.guests && p.cols === 1 && p.height * k >= 48 && (
+                  <EventIcon event={p} />
+                )}
                 {guestsLabel(p.guests) && (
                   <UsersIcon className="today-cal__guests" size={12} role="img" aria-label={guestsLabel(p.guests)} />
                 )}
                 {p.title}
               </span>
-              {p.height * k >= 40 && <span className="today-cal__event-time">{p.time}</span>}
+              {p.height * k >= (addRef ? 48 : 40) && <span className="today-cal__event-time">{p.time}</span>}
             </button>
             {stretchable(p) && (
               <span
@@ -528,6 +555,7 @@ export default function CalendarEditLayer({
         >
           {draft && !draft.saving && (
             <input
+              ref={draftRef}
               className="today-cal__draft-input"
               type="text"
               autoFocus
@@ -579,6 +607,15 @@ export default function CalendarEditLayer({
       )}
     </>
   );
+}
+
+function EventIcon({ event }: { event: Placed }) {
+  const Icon = event.behind ? HeadphonesIcon
+    : /\b(breakfast|coffee|break)\b/i.test(event.title) ? CoffeeIcon
+    : /\b(lunch|dinner|meal)\b/i.test(event.title) ? UtensilsIcon
+    : /\b(walk|run|gym|workout)\b/i.test(event.title) ? FootprintsIcon
+    : /\b(call|meeting|review)\b/i.test(event.title) ? UsersIcon : CalendarDaysIcon;
+  return <Icon size={15} />;
 }
 
 /** The column a block takes among the ones it overlaps with. */

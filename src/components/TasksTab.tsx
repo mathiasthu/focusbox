@@ -1,7 +1,9 @@
 import TaskDetail from "./TaskDetail";
 import "./TaskListDesign.css";
+import "./DayTasks.css";
+import { DayText, ProjectDot, dayTaskOrder } from "./DayTaskContent";
 import { playLeave, TICK_HOLD_MS } from "../lib/leave";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, getBridge, newRequestId, type TodayBridge } from "../lib/todayBridge";
 import {
   groupNoDate,
@@ -42,7 +44,7 @@ import {
   type TopicCache,
 } from "../lib/taskTopics";
 import { MODEL_IDS } from "../lib/todaySettings";
-import { CalendarIcon, ChevronDownIcon, PlusIcon } from "./icons";
+import { CalendarIcon, ChevronDownIcon, ListChecksIcon, PlusIcon } from "./icons";
 import { Calendar, displayDay, SchedulePicker } from "./SchedulePicker";
 import { readSchedule, scheduleChange } from "../lib/taskSchedule";
 import { useSlidingMarker } from "../lib/slidingMarker";
@@ -54,6 +56,8 @@ interface Props {
   now: number;
   /** Small topic labels from Claude Haiku over each day's tasks (Settings > Today, needs the Claude key). */
   topics?: boolean;
+  wholeDay?: boolean;
+  dayHeader?: (add: ReactNode) => ReactNode;
   blocked?: string[];
   revision?: number;
   onBusyChange?: (busy: boolean) => void;
@@ -81,7 +85,7 @@ function loadView(): TasksView {
 // The Tasks tab of the left column, straight from Todoist, in three views: Upcoming (overdue
 // and the next 7 days), No date, and one project (or all of them). Every change goes out at
 // once; a row shows it is waiting, and on failure it stays as it was with a Retry.
-export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], revision, topics = false, kept }: Props) {
+export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], revision, topics = false, kept, wholeDay, dayHeader }: Props) {
   const [data, setData] = useState<{ tasks: ListTask[]; projects: ProjectRef[] } | null>(() => kept?.current ?? null);
   useEffect(() => {
     if (kept && data) kept.current = data;
@@ -408,11 +412,45 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
           : `Nothing open in ${data?.projects.find((p) => p.id === shownView.projectId)?.name ?? "this project"}.`;
   const selected = data?.tasks.find(t => t.id === editing);
   const openedAt = useRef<{ x: number; y: number } | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<{ id: string; top: number; pageTop: number; order: string[] } | null>(null);
+  const [direction, setDirection] = useState(0);
+  useLayoutEffect(() => {
+    const saved = returnTo.current;
+    if (!saved) return;
+    const page = tab.current?.closest<HTMLElement>(".dt-page");
+    if (editing) {
+      // On stacked layouts the reader starts at the top of the Tasks section.
+      const section = tab.current?.closest<HTMLElement>(".dt-page__tasks");
+      if (page && section && page.scrollHeight > page.clientHeight) {
+        page.scrollTop += section.getBoundingClientRect().top - page.getBoundingClientRect().top;
+      }
+      return;
+    }
+    if (!scroller.current) return;
+    returnTo.current = null;
+    if (page) page.scrollTop = saved.pageTop;
+    scroller.current.scrollTop = saved.top;
+    const buttons = Array.from(scroller.current.querySelectorAll<HTMLButtonElement>(".tasks-row__title:enabled"));
+    const original = buttons.find(b => b.dataset.dayId === saved.id);
+    const target = original ?? buttons[Math.min(saved.order.indexOf(saved.id), buttons.length - 1)];
+    (target ?? tab.current?.querySelector<HTMLElement>('[aria-selected="true"]'))?.focus({ preventScroll: true });
+    if (!original) target?.scrollIntoView({ block: "nearest" });
+  }, [editing]);
+  const childCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (wholeDay) for (const t of data?.tasks ?? []) {
+      if (t.parentId) counts.set(t.parentId, (counts.get(t.parentId) ?? 0) + 1);
+    }
+    return counts;
+  }, [data, wholeDay]);
   const renderItem = (t: ListTask, groupKey: GroupKey) =>
     data && (
       <li key={t.id} className={fresh === t.id ? "tasks-list__item tasks-list__item--fresh" : "tasks-list__item"}>
         <TaskRow
           task={t}
+          wholeDay={wholeDay}
+          childrenOpen={childCounts.get(t.id)}
           group={groupKey}
           projects={data.projects}
           showProject={showProject}
@@ -422,6 +460,13 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
           locked={stale || adding || restoring || composing || blocked.includes(t.id) || held.includes(t.id)}
           onComplete={(row) => complete(t, row)}
           onOpen={(x, y) => {
+            if (wholeDay && scroller.current) {
+              const list = scroller.current;
+              const order = Array.from(list.querySelectorAll<HTMLButtonElement>(".tasks-row__title:enabled"), b => b.dataset.dayId!);
+              const pageTop = list.closest<HTMLElement>(".dt-page")?.scrollTop ?? 0;
+              returnTo.current = { id: t.id, top: list.scrollTop, pageTop, order };
+              setDirection(0);
+            }
             openedAt.current = { x, y };
             setEditing(t.id);
           }}
@@ -429,44 +474,68 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
       </li>
     );
 
-  return (
-    <div className="tasks-tab" ref={tab}>
-      {selected && data && (
-        <TaskDetail
-          origin={openedAt.current}
-          key={selected.id}
-          task={selected}
-          projects={data.projects}
-          subtasks={data.tasks.filter(t => t.parentId === selected.id)}
-          blocked={[...blocked, ...held]}
-          onClose={() => setEditing(null)}
-          onDelete={() => remove(selected)}
-          onComplete={() => {
-            setEditing(null);
-            complete(selected, null);
-          }}
-          onSaved={updated => {
-            setData(d => d && { ...d, tasks: d.tasks.map(t => t.id === updated.id ? updated : t) });
-            setEditing(null);
-            onChangedRef.current();
-            void load();
-          }}
-          onChildrenChanged={(id, content) => {
-            // Show the acknowledged change now. Reconcile with Todoist after editing,
-            // when the Today refresh can no longer invalidate the list request.
-            if (id) setData(d => {
-              if (!d) return d;
-              const tasks = d.tasks.filter(t => t.id !== id);
-              if (content) tasks.push({ id, content, projectId: selected.projectId,
-                priority: 1, due: null, parentId: selected.id });
-              return { ...d, tasks };
-            });
-            setFocus(n => n + 1);
-            onChangedRef.current();
-          }}
-        />
-      )}
-      <ViewTabs view={shownView} onView={setView} tasks={data?.tasks ?? []} projects={data?.projects ?? []} />
+  const unavailable = [...blocked, ...held];
+  if (wholeDay && editing) {
+    // A child can also be its own list row with an outstanding write.
+    for (const [id, state] of Object.entries(rows)) if (state.kind === "pending") unavailable.push(id);
+  }
+  const order = editing && data && returnTo.current
+    ? dayTaskOrder(returnTo.current.order, editing, data.tasks, unavailable)
+    : [];
+  const detail = selected && data && (
+    <TaskDetail
+      day={wholeDay ? {
+        order, direction,
+        go: (id) => {
+          setDirection(order.indexOf(id) - order.indexOf(selected.id));
+          setEditing(id);
+        },
+      } : undefined}
+      origin={openedAt.current}
+      key={selected.id}
+      task={selected}
+      projects={data.projects}
+      subtasks={data.tasks.filter(t => t.parentId === selected.id)}
+      blocked={unavailable}
+      onClose={() => setEditing(null)}
+      onDelete={() => remove(selected)}
+      onComplete={() => {
+        setEditing(null);
+        complete(selected, null);
+      }}
+      onSaved={updated => {
+        setData(d => d && { ...d, tasks: d.tasks.map(t => t.id === updated.id ? updated : t) });
+        setEditing(null);
+        onChangedRef.current();
+        void load();
+      }}
+      onChildrenChanged={(id, content) => {
+        // Show the acknowledged change now. Reconcile with Todoist after editing,
+        // when the Today refresh can no longer invalidate the list request.
+        if (id) setData(d => {
+          if (!d) return d;
+          const tasks = d.tasks.filter(t => t.id !== id);
+          if (content) tasks.push({ id, content, projectId: selected.projectId,
+            priority: 1, due: null, parentId: selected.id });
+          return { ...d, tasks };
+        });
+        setFocus(n => n + 1);
+        onChangedRef.current();
+      }}
+    />
+  );
+  if (wholeDay && detail) return <div className="tasks-tab" ref={tab}>{detail}</div>;
+
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const addControl = (
+    <button type="button" className="tasks-compose" ref={addButton} disabled={composing || editing !== null || adding} onClick={() => setComposing(true)}>
+      <PlusIcon size={wholeDay ? 16 : 18} />
+      Add task
+    </button>
+  );
+  const list = (
+    <>
       {loadError && (
         <p className="tasks-tab__error" role="alert">
           {loadError}. <button type="button" className="tasks-link" onClick={() => void load()}>Retry</button>
@@ -501,8 +570,11 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
                   </>}
                 </SchedulePicker>
               ) : <>
-                {g.label}
+                {wholeDay && g.key === dayKey(tomorrow) ? "Tomorrow" : g.label}
                 <span className="tasks-group__count">{g.tasks.length}</span>
+                {wholeDay && g.key === dayKey(tomorrow) && (
+                  <time dateTime={g.key}>{tomorrow.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</time>
+                )}
               </>}
             </h3>
             {showTopics
@@ -515,6 +587,17 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
               : <ul className="tasks-list">{g.tasks.map((t) => renderItem(t, g.key))}</ul>}
           </section>
         ))}
+    </>
+  );
+  return (
+    <div className="tasks-tab" ref={tab}>
+      {detail}
+      {wholeDay && (dayHeader ? dayHeader(addControl) : addControl)}
+      <ViewTabs view={shownView} onView={v => {
+        if (scroller.current) scroller.current.scrollTop = 0;
+        setView(v);
+      }} tasks={data?.tasks ?? []} projects={data?.projects ?? []} />
+      {wholeDay ? <div className="day-task-list" ref={scroller}>{list}</div> : list}
       <div className="tasks-footer">
         {undo && (
           <div className="tasks-undo" role="status">
@@ -525,18 +608,16 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
             {undoError && <button type="button" className="undo-toast__btn" onClick={() => setUndo(null)}>Dismiss</button>}
           </div>
         )}
-        {!composing ? (
-          <button type="button" className="tasks-compose" ref={addButton} disabled={editing !== null || adding} onClick={() => setComposing(true)}>
-            <PlusIcon size={18} />
-            Add task
-          </button>
-        ) : (
+        {!composing ? (!wholeDay && addControl) : (
           <form
+            data-day-compose={wholeDay || undefined}
             className="tasks-add tasks-add--active"
             onSubmit={(e) => { e.preventDefault(); void add(); }}
             onKeyDown={(e) => {
-              if (e.key !== "Escape" || adding) return;
+              if (e.key !== "Escape") return;
+              if (wholeDay) e.preventDefault();
               e.stopPropagation();
+              if (adding) return;
               cancelAdd();
               if (partial) void load();
             }}
@@ -584,6 +665,8 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
 
 function TaskRow({
   task,
+  wholeDay,
+  childrenOpen,
   group,
   projects,
   showProject,
@@ -595,6 +678,8 @@ function TaskRow({
   onOpen,
 }: {
   task: ListTask;
+  wholeDay?: boolean;
+  childrenOpen?: number;
   group: GroupKey;
   projects: ProjectRef[];
   showProject: boolean;
@@ -635,11 +720,19 @@ function TaskRow({
         onChange={(e) => onComplete(e.currentTarget.closest<HTMLElement>(".tasks-row"))}
       />
       <div className="tasks-row__main">
-        <button type="button" className="tasks-row__title" disabled={pending || locked}>
-          {task.content}
+        <button type="button" className="tasks-row__title" data-day-id={wholeDay ? task.id : undefined} disabled={pending || locked}>
+          {wholeDay ? <DayText text={task.content} /> : task.content}
         </button>
-        {task.description && <div className="tasks-row__description">{task.description}</div>}
-        {(project || date) && (
+        {!wholeDay && task.description && <div className="tasks-row__description">{task.description}</div>}
+        {wholeDay ? (project || date || !!childrenOpen) && (
+          <div className="tasks-row__meta">
+            {project && <div className="tasks-row__project"><ProjectDot id={task.projectId} />{project}</div>}
+            {!!childrenOpen && <span className="day-task-count" title={countText(childrenOpen, "open subtask")}>
+              <ListChecksIcon size={15} />{childrenOpen}
+            </span>}
+            {date && <span className={"tasks-row__due tasks-row__due--" + tone}>{date.replace(/^(\d+) (AM|PM)$/, "$1:00 $2")}</span>}
+          </div>
+        ) : (project || date) && (
           <div className="tasks-row__meta">
             {date && (
               <span className={`tasks-row__due tasks-row__due--${tone ?? "later"}`}>

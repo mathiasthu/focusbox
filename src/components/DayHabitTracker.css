@@ -1,0 +1,211 @@
+.dt-page__habits {
+  --habit-divider: color-mix(in srgb, var(--ink) 7%, transparent);
+  --habit-air: clamp(14px, 2.35vh, 26px);
+}
+
+.dt-page__habits .habits__head {
+  min-height: var(--day-head);
+  padding: 0 var(--day-pad);
+  align-items: center;
+  gap: 8px;
+  border: 0;
+}
+.dt-page__habits .habits__title {
+  font-size: clamp(21px, 1.68vw, 29px);
+  font-weight: 490;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+.dt-page__habits .habit-count {
+  color: var(--day-muted);
+  font-size: var(--text-md);
+  text-align: right;
+}
+
+.dt-page__habits .habit-period {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: -1px var(--day-pad) 10px;
+  color: var(--day-muted);
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-align: center;
+}
+.dt-page__habits :is(.dt-week-step, .dt-save-habit) {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: var(--radius-sm);
+}
+.dt-page__habits .dt-week-step:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dt-page__habits :is(.dt-week-step:enabled, .dt-save-habit):hover {
+  background: var(--task-fill-hover);
+  color: var(--ink);
+}
+.dt-page__habits .dt-week-reset:hover {
+  color: var(--day-accent);
+}
+
+.dt-page__habits :is(.habit-dates, .habit-ticks, .habit__history) {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  column-gap: clamp(4px, 0.56vw, 8px);
+}
+.dt-page__habits .habit-dates {
+  padding: 0 var(--day-pad);
+  font-size: var(--text-xs);
+  text-align: center;
+  line-height: 1.4;
+  color: var(--day-muted);
+}
+.dt-page__habits .habit-dates b {
+  display: block;
+  margin-top: 4px;
+  font-weight: 560;
+  font-size: var(--text-lg);
+}
+.dt-page__habits .habit-dates [aria-current] b {
+  color: var(--day-accent);
+  font-weight: 700;
+}
+
+.dt-page__habits .habits__list {
+  padding: 0 var(--day-pad);
+  gap: 0;
+}
+.dt-page__habits .habit {
+  display: block;
+  padding: var(--habit-air) 0;
+  border: 0;
+  border-bottom: 1px solid var(--habit-divider);
+  border-radius: 0;
+  background: transparent;
+}
+.dt-page__habits .habit__toggle {
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: 0;
+  gap: 11px;
+}
+.dt-page__habits .habit__toggle:focus-visible {
+  outline-offset: 4px;
+  outline-color: var(--day-accent);
+}
+.dt-page__habits .habit__name {
+  padding-right: 26px;
+  color: var(--ink);
+  font-size: var(--text-lg);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.dt-page__habits .habit-symbol {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  color: var(--day-accent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: var(--radius-lg);
+}
+.dt-page__habits .habit-symbol--blue { color: var(--day-blue); }
+.dt-page__habits .habit-symbol--purple { color: var(--day-purple); }
+.dt-page__habits .habit-symbol--gold { color: var(--day-gold); }
+.dt-page__habits .habit-symbol--green { color: var(--day-green); }
+
+.dt-page__habits .habit__check {
+  width: 18px;
+  height: 18px;
+  align-self: center;
+  grid-row: auto;
+  border-color: color-mix(in srgb, var(--day-muted) 77%, transparent);
+}
+.dt-page__habits .habit--done .habit__check {
+  background: var(--day-green);
+  border-color: var(--day-green);
+  color: var(--bg);
+}
+.dt-page__habits .habit__toggle:hover .habit__check {
+  border-color: var(--day-green);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--day-green) 16%, transparent);
+}
+.dt-page__habits .habit__more {
+  top: calc(var(--habit-air) + 1px);
+  right: 26px;
+}
+.dt-page__habits .habit__more-btn {
+  width: 29px;
+  height: 29px;
+}
+@media (hover: none) {
+  .dt-page__habits .habit__more-btn { opacity: 1; }
+}
+.dt-page__habits .habit__menu-item--danger { color: var(--danger); }
+
+.dt-page__habits .habit-ticks,
+.dt-page__habits .habit__meta--history {
+  margin-top: 13px;
+}
+.dt-page__habits .habit-tick {
+  display: grid;
+  place-items: center;
+  height: 26px;
+  border-radius: var(--radius-sm);
+  background: var(--habit-divider);
+}
+.dt-page__habits .habit-tick i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--day-muted) 77%, transparent);
+}
+.dt-page__habits .habit-tick--done,
+.dt-page__habits .habit__cell--done {
+  color: var(--day-green);
+  background: color-mix(in srgb, currentColor 19%, transparent);
+  border-color: var(--day-green);
+}
+.dt-page__habits .habit-tick[aria-current] {
+  box-shadow: inset 0 0 0 1px var(--day-accent);
+}
+.dt-page__habits .habit__cell { width: auto; }
+.dt-page__habits .habit__meta-foot { flex-wrap: wrap; }
+.dt-page__habits .habit__streak { color: var(--day-accent); }
+.dt-page__habits .habits__empty {
+  color: var(--day-muted);
+  padding: 8px 0;
+  font-style: normal;
+}
+
+.dt-page__habits .habits__add {
+  display: flex;
+  position: relative;
+  align-items: center;
+  margin: 10px var(--day-pad) 26px;
+  color: var(--day-accent);
+}
+.dt-page__habits .habits__add > svg {
+  position: absolute;
+  pointer-events: none;
+}
+.dt-page__habits .habits__add .habits__input {
+  border: 0;
+  background: transparent;
+  padding: 10px 0 10px 23px;
+  min-width: 0;
+  font-weight: 600;
+}
+.dt-page__habits .habits__add .habits__input::placeholder {
+  opacity: 1;
+  color: var(--day-accent);
+}
+.dt-page__habits .habits__input:focus {
+  outline: 2px solid var(--day-accent);
+  outline-offset: 3px;
+}

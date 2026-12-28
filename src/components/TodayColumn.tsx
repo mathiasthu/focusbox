@@ -156,6 +156,8 @@ export function DayCalendar({
   onConnect,
   connectNote,
   workBehind = false,
+  current = true,
+  addRef,
 }: {
   today: TodayState;
   upNext: RankedTask | null;
@@ -164,13 +166,16 @@ export function DayCalendar({
   connectNote: string | null;
   /** The page with the whole day: work blocks lie behind, so appointments get the width. */
   workBehind?: boolean;
+  current?: boolean;
+  addRef?: React.Ref<() => void>;
 }) {
   const nowRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrolled = useRef(false);
   const connected = today.status?.google === "connected";
   // Every pixel value below is drawn times k (the layout functions work in the 44 px hour).
-  const k = useFillScale(gridRef, connected);
+  const fill = useFillScale(gridRef, connected);
+  const k = workBehind ? Math.max(fill, 1.4) : fill;
 
   // Bring the now line into view once, when the calendar first shows.
   useEffect(() => {
@@ -216,7 +221,7 @@ export function DayCalendar({
 
   const events = today.events ?? [];
   const allDay = allDayEvents(events);
-  const now = nowLine(today.now);
+  const now = current ? nowLine(today.now) : null;
   // While the timer runs on the current task the block is where the work really is: from the
   // now line to the end of the timer (never shorter than the suggested block's minimum).
   const running = upNext && nowUntil !== null && now !== null ? nowUntil : null;
@@ -276,6 +281,8 @@ export function DayCalendar({
         <CalendarEditLayer
           events={events}
           placed={placed}
+          current={current}
+          addRef={addRef}
           k={k}
           now={today.now}
           accountCanEdit={today.status.canEdit === true}
@@ -296,7 +303,7 @@ export function DayCalendar({
         )}
         {now !== null && (
           <div ref={nowRef} className="today-cal__now" style={{ top: now * k }}>
-            <span className="today-cal__now-label">{timeLabel(today.now)}</span>
+            <span className="today-cal__now-label">{workBehind ? timeLabel(today.now).split(" ")[0] : timeLabel(today.now)}</span>
           </div>
         )}
       </div>

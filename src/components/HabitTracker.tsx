@@ -6,6 +6,7 @@ import {
   type MouseEvent,
 } from "react";
 import {
+  addDays,
   bestStreak,
   dayKey,
   dayLabel,
@@ -14,6 +15,7 @@ import {
   lastSevenDays,
   liveHabits,
   newHabit,
+  parseDayKey,
   renameHabit,
   streak,
   todayProgress,
@@ -21,8 +23,14 @@ import {
   weekRate,
   type Habit,
 } from "../lib/habits";
+import {
+  BookOpenIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CircleCheckIcon,
+  FootprintsIcon, LeafIcon, MoonIcon, PlusIcon,
+} from "./icons";
+import "./DayHabitTracker.css";
 
 interface Props {
+  wholeDay?: boolean;
   /** The full list, tombstones included; only live habits are shown. onChange gets the
    * full list back, so a delete stays as a tombstone and syncs to the other devices. */
   habits: Habit[];
@@ -39,7 +47,8 @@ interface Props {
 const MAX_NAME = 80;
 
 /** The contents of the habits column (App.tsx supplies the <section> around it). */
-export default function HabitTracker({ habits, onChange, today, pendingIds, onRequestDelete }: Props) {
+export default function HabitTracker({ habits, onChange, today, pendingIds, onRequestDelete, wholeDay = false }: Props) {
+  const [weeksBack, setWeeksBack] = useState(0);
   const [draft, setDraft] = useState("");
 
   function addHabit() {
@@ -59,16 +68,31 @@ export default function HabitTracker({ habits, onChange, today, pendingIds, onRe
   const visible = liveHabits(habits).filter((h) => !pendingIds.has(h.id));
   const { done, total } = todayProgress(visible, today);
   const rate = weekRate(visible, today);
-  const week = lastSevenDays(today);
+  const period = wholeDay ? habitWeek(today, weeksBack) : null;
+  const week = period?.week ?? lastSevenDays(today);
+  const rateLabel = rate === null ? undefined : `This week ${Math.round(rate * 100)}%`;
 
   return (
     <>
       <header className="habits__head">
         <h2 className="habits__title">Habits</h2>
-        <span className="habits__date">{dayLabel(today)}</span>
+        {wholeDay ? (
+          <span className="habit-count" role="status" title={rateLabel}>{done} of {total} today</span>
+        ) : (
+          <span className="habits__date">{dayLabel(today)}</span>
+        )}
       </header>
 
-      {total > 0 && (
+      {period && total > 0 && (
+        <HabitWeek
+          {...period}
+          today={today}
+          previous={() => setWeeksBack((w) => w + 1)}
+          next={() => setWeeksBack((w) => Math.max(0, w - 1))}
+          reset={() => setWeeksBack(0)}
+        />
+      )}
+      {!wholeDay && total > 0 && (
         <div className="habits__progress">
           <div className="habits__progress-label">
             <span>
@@ -77,7 +101,7 @@ export default function HabitTracker({ habits, onChange, today, pendingIds, onRe
                 {done} of {total}
               </span>
             </span>
-            {rate !== null && <span>This week {Math.round(rate * 100)}%</span>}
+            {rateLabel && <span>{rateLabel}</span>}
           </div>
           <div
             className="habits__bar"
@@ -99,6 +123,7 @@ export default function HabitTracker({ habits, onChange, today, pendingIds, onRe
             habit={habit}
             today={today}
             week={week}
+            wholeDay={wholeDay}
             onUpdate={update}
             onDelete={() => onRequestDelete(habit)}
           />
@@ -111,25 +136,38 @@ export default function HabitTracker({ habits, onChange, today, pendingIds, onRe
       </ul>
 
       <div className="habits__add">
+        {wholeDay && <PlusIcon size={17} />}
         <input
           className="habits__input"
           type="text"
-          placeholder="Add a habit…"
+          placeholder={wholeDay ? "Add a habit" : "Add a habit…"}
           aria-label="Add a habit"
           maxLength={MAX_NAME}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             // isComposing: Enter that confirms an IME candidate (Burmese, Japanese…) is not "add".
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) addHabit();
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") addHabit();
+            if (wholeDay && e.key === "Escape") {
+              e.preventDefault();
+              setDraft("");
+              e.currentTarget.blur();
+            }
           }}
         />
+        {wholeDay && draft.trim() && (
+          <button className="dt-save-habit" type="button" aria-label="Save habit" onClick={addHabit}>
+            <CheckIcon />
+          </button>
+        )}
       </div>
     </>
   );
 }
 
 interface RowProps {
+  wholeDay?: boolean;
   habit: Habit;
   today: string;
   week: { key: string; initial: string }[];
@@ -140,9 +178,65 @@ interface RowProps {
   compact?: boolean;
 }
 
+type WeekProps = Pick<RowProps, "week" | "today"> & {
+  range: string;
+  previous: () => void;
+  next: () => void;
+  reset: () => void;
+};
+
+export function habitWeek(today: string, weeksBack: number) {
+  const week = lastSevenDays(addDays(today, -7 * Math.max(0, weeksBack)));
+  const start = parseDayKey(week[0].key);
+  const end = parseDayKey(week[6].key);
+  const month = (d: Date) => d.toLocaleDateString("en-GB", { month: "short" });
+  const first = start.getMonth() === end.getMonth() ? start.getDate() : `${start.getDate()} ${month(start)}`;
+  const year = end.getFullYear() === parseDayKey(today).getFullYear() ? "" : ` ${end.getFullYear()}`;
+  return { week, range: `${first} – ${end.getDate()} ${month(end)}${year}` };
+}
+
+function HabitWeek({ week, range, today, previous, next, reset }: WeekProps) {
+  const current = week[6].key === today;
+  return (
+    <>
+      <div className="habit-period">
+        <button type="button" className="dt-week-step" aria-label="Previous habit week" onClick={previous}>
+          <ChevronLeftIcon size={14} />
+        </button>
+        <span aria-live="polite">
+          {current ? range : (
+            <button type="button" className="dt-week-reset" title="Back to this week" onClick={reset}>
+              {range}
+            </button>
+          )}
+        </span>
+        <button type="button" className="dt-week-step" aria-label="Next habit week" disabled={current} onClick={next}>
+          <ChevronRightIcon size={14} />
+        </button>
+      </div>
+      <div className="habit-dates">
+        {week.map(({ key, initial }) => (
+          <time key={key} dateTime={key} aria-current={key === today ? "date" : undefined}>
+            {initial}<b>{Number(key.slice(-2))}</b>
+          </time>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function HabitSymbol({ name }: { name: string }) {
+  const [Icon, tint]: [typeof BookOpenIcon, string] = /\b(read|reading|books?|study|learn)\b/i.test(name) ? [BookOpenIcon, "blue"]
+    : /\b(sleep|bed|wake|nap|rest)\b/i.test(name) ? [MoonIcon, "purple"]
+    : /\b(walk|walking|steps?|run|running|gym|exercise|workout|hike)\b/i.test(name) ? [FootprintsIcon, "gold"]
+    : /\b(sweets?|sugar|food|eat|water|meditate|meditation|vegetables?|fruit)\b/i.test(name) ? [LeafIcon, "green"]
+    : [CircleCheckIcon, "accent"];
+  return <span className={`habit-symbol habit-symbol--${tint}`}><Icon size={17} /></span>;
+}
+
 const HISTORY_HEADS = ["M", "T", "W", "T", "F", "S", "S"];
 
-export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = false }: RowProps) {
+export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = false, wholeDay = false }: RowProps) {
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // "Show history" flips this row's dots to a 5-week calendar. Per row, not persisted.
@@ -184,7 +278,8 @@ export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = fal
   const doneToday = isDone(habit, today);
   const current = streak(habit, today);
   const doneInWeek = week.filter((d) => isDone(habit, d.key)).length;
-  const label = `${habit.name}, done ${doneInWeek} of last 7 days, ${
+  const period = week[6].key === today ? "last 7 days" : `7 days ending ${dayLabel(week[6].key)}`;
+  const label = `${habit.name}${wholeDay ? ", today" : ""}, done ${doneInWeek} of ${period}, ${
     current > 0 ? `streak ${current} ${current === 1 ? "day" : "days"}` : "no streak"
   }`;
 
@@ -254,6 +349,35 @@ export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = fal
   const streakText = current === 0 ? "no streak" : `${current} ${current === 1 ? "day" : "days"}`;
   const streakClass = `habit__streak${current === 0 ? " habit__streak--none" : ""}`;
 
+  const history = historyOpen && (
+    <span className="habit__meta habit__meta--history" aria-hidden={wholeDay ? undefined : true}>
+      {wholeDay && <span className="habit__best">Five weeks through today</span>}
+      <span className="habit__history" aria-hidden={wholeDay ? true : undefined}>
+        {HISTORY_HEADS.map((h, i) => (
+          <span key={i} className="habit__cell-head">
+            {h}
+          </span>
+        ))}
+        {historyGrid(today).flatMap((row) =>
+          row.map((cell) => {
+            const dayDone = !cell.isFuture && isDone(habit, cell.key);
+            const cls =
+              "habit__cell" +
+              (dayDone ? " habit__cell--done" : "") +
+              (cell.isFuture ? " habit__cell--future" : "") +
+              (cell.isToday && !dayDone ? " habit__cell--today" : "");
+            const status = cell.isFuture ? "upcoming" : dayDone ? "done" : "not done";
+            return <span key={cell.key} className={cls} title={wholeDay ? `${dayLabel(cell.key)}, ${status}` : undefined} />;
+          }),
+        )}
+      </span>
+      <span className="habit__meta-foot">
+        <BestStreak habit={habit} />
+        <span className={streakClass}>{wholeDay && current > 0 ? "Streak " : ""}{streakText}</span>
+      </span>
+    </span>
+  );
+
   const toggleProps = compact
     ? {}
     : {
@@ -283,43 +407,29 @@ export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = fal
         className="habit__toggle"
         aria-pressed={doneToday}
         aria-label={label}
-        title={doneToday ? "Done today, click to undo" : "Click to mark done today"}
+        title={wholeDay ? `Toggle today · ${current ? `Streak: ${streakText}` : streakText}`
+          : doneToday ? "Done today, click to undo" : "Click to mark done today"}
         onClick={onToggleClick}
         {...toggleProps}
       >
-        <span className="habit__check" aria-hidden="true">
-          {doneToday ? "✓" : ""}
-        </span>
+        {wholeDay ? (
+          <HabitSymbol name={habit.name} />
+        ) : (
+          <span className="habit__check" aria-hidden="true">
+            {doneToday ? "✓" : ""}
+          </span>
+        )}
         <span className="habit__name">{habit.name}</span>
-        {compact ? (
+        {wholeDay ? (
+          <span className="habit__check" aria-hidden="true">
+            {doneToday && <CheckIcon size={13} strokeWidth={2.5} />}
+          </span>
+        ) : compact ? (
           <span className={streakClass} aria-hidden="true">
             {streakText}
           </span>
         ) : historyOpen ? (
-          <span className="habit__meta habit__meta--history" aria-hidden="true">
-            <span className="habit__history">
-              {HISTORY_HEADS.map((h, i) => (
-                <span key={i} className="habit__cell-head">
-                  {h}
-                </span>
-              ))}
-              {historyGrid(today).flatMap((row) =>
-                row.map((cell) => {
-                  const dayDone = !cell.isFuture && isDone(habit, cell.key);
-                  const cls =
-                    "habit__cell" +
-                    (dayDone ? " habit__cell--done" : "") +
-                    (cell.isFuture ? " habit__cell--future" : "") +
-                    (cell.isToday && !dayDone ? " habit__cell--today" : "");
-                  return <span key={cell.key} className={cls} />;
-                }),
-              )}
-            </span>
-            <span className="habit__meta-foot">
-              <BestStreak habit={habit} />
-              <span className={streakClass}>{streakText}</span>
-            </span>
-          </span>
+          history
         ) : (
           <span className="habit__meta" aria-hidden="true">
             <span className="habit__week">
@@ -341,6 +451,23 @@ export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = fal
           </span>
         )}
       </button>
+      {wholeDay && (
+        <>
+          <div className="habit-ticks">
+            {week.map(({ key }) => {
+              const done = isDone(habit, key);
+              const text = `${dayLabel(key)}, ${done ? "done" : "not done"}`;
+              return (
+                <span key={key} className={done ? "habit-tick habit-tick--done" : "habit-tick"}
+                  title={text} role="img" aria-label={text} aria-current={key === today ? "date" : undefined}>
+                  {done ? <CheckIcon size={12} strokeWidth={2.5} /> : <i />}
+                </span>
+              );
+            })}
+          </div>
+          {history}
+        </>
+      )}
       {!compact && onDelete && (
         <div className="habit__more" ref={moreWrapRef}>
           <button

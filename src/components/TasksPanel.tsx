@@ -19,6 +19,7 @@ interface Props {
   now: number;
   onChanged(): void;
   topics: boolean;
+  wholeDay?: boolean;
 }
 
 // The Tasks tab of the left column, and its way out: the arrow, or pulling the header
@@ -133,6 +134,19 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
     else child.current?.close();
   }
   if (!active) return null;
+  const heading = (add?: React.ReactNode) => (
+    <div className="tasks-bar" onPointerDown={down}>
+      {!list.wholeDay && <svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true" fill="currentColor">
+        {[4, 10].map(x => [3, 9, 15].map(y => <circle key={x*20+y} cx={x} cy={y} r="1.25" />))}
+      </svg>}
+      <h2>Tasks</h2>
+      {add}
+      <button className="iconbtn" disabled={busy} onClick={() => void popOut()} aria-label="Open Tasks in a separate window"
+        title={busy ? "Finish editing before opening another window" : "Open Tasks in a separate window"}>
+        <ExternalLinkIcon size={17} />
+      </button>
+    </div>
+  );
   // The wrapper fills the column (TasksPanel.css), so a short list has no seam under it.
   return <div>
     {detached ? <div className="tasks-away">
@@ -140,18 +154,9 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
       <button className="btn btn--sm" onClick={dock}>Dock tasks</button>
       {error && <p role="alert">Close the Tasks window to dock it.</p>}
     </div> : <div className="tasks-host">
-      <div className="tasks-bar" onPointerDown={down}>
-        <svg width="14" height="18" viewBox="0 0 14 18" aria-hidden="true" fill="currentColor">
-          {[4, 10].map(x => [3, 9, 15].map(y => <circle key={x*20+y} cx={x} cy={y} r="1.25" />))}
-        </svg>
-        <h2>Tasks</h2>
-        <button className="iconbtn" disabled={busy} onClick={() => void popOut()} aria-label="Open Tasks in a separate window"
-          title={busy ? "Finish editing before opening another window" : "Open Tasks in a separate window"}>
-          <ExternalLinkIcon size={17} />
-        </button>
-      </div>
+      {!list.wholeDay && heading()}
       {error && <p role="alert">Couldn’t open Tasks. Try again.</p>}
-      <TasksTab {...list} onBusyChange={setBusy} kept={kept} />
+      <TasksTab {...list} dayHeader={list.wholeDay ? heading : undefined} onBusyChange={setBusy} kept={kept} />
     </div>}
   </div>;
 }

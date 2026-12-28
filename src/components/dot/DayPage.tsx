@@ -1,29 +1,78 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SINK_MS, sink } from "./motion";
+import type { TodayState } from "../../hooks/useToday";
+import type { RankedTask } from "../../lib/todayRank";
+import { dayStartMs } from "../../lib/todayCalendar";
+import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon } from "../icons";
+import PageCalendar from "./PageCalendar";
+import { adjacentDay, plannerDate } from "../../lib/dayPlanner";
+import "./DayPage.css";
 
-interface Props {
-  open: boolean;
-  onClose: () => void;
-  /** What opened it: the keyboard goes back there. */
-  from: RefObject<HTMLElement | null>;
-  calendar: (() => ReactNode) | null;
-  /** Stays mounted while the page is closed: it also looks after the separate Tasks window. */
+export interface WholeDay {
+  calendar: { today: TodayState; onConnect: () => void; connectNote: string | null } | null;
+  /** Stays mounted while the page is closed to manage the separate Tasks window. */
   tasks: ((shown: boolean) => ReactNode) | null;
   habits: ReactNode;
 }
 
+interface Props extends WholeDay {
+  now: number;
+  upNext: RankedTask | null;
+  open: boolean;
+  onClose: () => void;
+  /** What opened it: the keyboard goes back there. */
+  from: RefObject<HTMLElement | null>;
+}
+
 /** Things on the page that close themselves with Escape. */
+const ACTIVE_EVENT = ".today-cal__draft, .today-cal [aria-busy=true], .today-cal__note[role=group]";
 const OWN_ESCAPE = "input, textarea, select, [contenteditable='true'], .cal-card, .detail, .habit__menu, .schedule-menu, dialog, [role='menu'], [role='listbox']";
 
 // The whole day on one page, for planning: calendar, all tasks and the habits. The start screen is
 // for doing, so there is one way back.
-export default function DayPage({ open, onClose, from, calendar, tasks, habits }: Props) {
+export default function DayPage({ open, onClose, from, calendar, tasks, habits, now, upNext }: Props) {
   const page = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
+  const today = dayStartMs(calendar?.today.now ?? now);
+  const connected = calendar?.today.status?.google === "connected";
+  const [date, setDate] = useState(today);
+  const lastToday = useRef(today);
+  const heading = new Date(date).toLocaleDateString("en-GB", {
+    weekday: "short", day: "numeric", month: "short", year: "numeric",
+  });
+  const changeDate = (next: number) => {
+    const editing = page.current?.querySelector<HTMLInputElement>(".today-cal__draft-input");
+    if (editing) return editing.focus();
+    if (!page.current?.querySelector(ACTIVE_EVENT)) setDate(next);
+  };
+
+  function leave(escape: boolean) {
+    const root = page.current;
+    const backToTasks = root?.querySelector<HTMLButtonElement>("[data-day-back]");
+    if (backToTasks && (escape || root?.querySelector("[data-day-guard]"))) {
+      backToTasks.click();
+      return;
+    }
+    const draft = root?.querySelector<HTMLElement>(
+      "[data-day-compose] :is(input,textarea,button):enabled, .today-cal__draft-input, .habit--editing input, .habits__add input:not(:placeholder-shown)",
+    );
+    if (draft) return draft.focus();
+    if (root?.querySelector("[data-day-compose], .today-cal [aria-busy=true]")) return;
+    onClose();
+  }
+
   // Closed is closed at once, for the keyboard and for what lies behind. Only the picture takes a
   // moment to go; a timer ends it, because a hidden window never finishes an animation.
   const [shown, setShown] = useState(open);
   if (open && !shown) setShown(true);
+  // The heading and the editable grid share one local day. A draft in progress
+  // keeps its original date when the clock rolls over.
+  useLayoutEffect(() => {
+    const prior = lastToday.current;
+    lastToday.current = today;
+    const editing = !!page.current?.querySelector(ACTIVE_EVENT);
+    setDate(day => !shown || !connected ? today : plannerDate(day, prior, today, editing));
+  }, [shown, connected, today]);
   useLayoutEffect(() => {
     if (open || !shown) return;
     const run = sink(page.current);
@@ -39,7 +88,7 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits }
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if ((e.target as Element | null)?.closest?.(OWN_ESCAPE) || document.querySelector(".cal-card, dialog[open], .habit__menu, .schedule-menu")) return;
-      onClose();
+      leave(true);
     };
     window.addEventListener("keydown", key);
     return () => {
@@ -56,14 +105,27 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits }
     <div className="dt-page" role="region" aria-label="Your whole day" hidden={!shown} inert={!open} ref={page}>
       <header>
         <h2>Your whole day</h2>
-        <button type="button" className="dt-btn dt-btn--go" ref={back} onClick={onClose}>
-          Back to one thing
+        <div className="dt-date" role="group" aria-label="Calendar date">
+          {connected && (
+            <button className="dt-date-step" aria-label="Previous calendar day" onClick={() => changeDate(adjacentDay(date, -1))}>
+              <ChevronLeftIcon size={17} />
+            </button>
+          )}
+          <span aria-live="polite">{heading}</span>
+          {connected && (
+            <button className="dt-date-step" aria-label="Next calendar day" onClick={() => changeDate(adjacentDay(date, 1))}>
+              <ChevronRightIcon size={17} />
+            </button>
+          )}
+          {date !== today && <button className="dt-date-today" onClick={() => changeDate(today)}>Today</button>}
+        </div>
+        <button type="button" className="dt-btn dt-btn--go" ref={back} onClick={() => leave(false)}>
+          <ArrowLeftIcon size={16} /> Back to one thing
         </button>
       </header>
       {calendar && (
         <section className="dt-page__cal" aria-label="Calendar">
-          {/* The calendar measures .today-col and its parent to fill the height. */}
-          {shown && <div className="today-col">{calendar()}</div>}
+          {shown && <PageCalendar key={date} {...calendar} upNext={upNext} date={date} current={date === today} />}
         </section>
       )}
       {tasks && (
@@ -71,7 +133,7 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits }
           {tasks(shown)}
         </section>
       )}
-      {habits && <section className="dt-page__habits habits">{habits}</section>}
+      {habits && <section className="dt-page__habits habits" aria-label="Habits">{habits}</section>}
     </div>
   );
 }

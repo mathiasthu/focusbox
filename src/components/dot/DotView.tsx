@@ -17,7 +17,7 @@ import UndoToast from "../UndoToast";
 import { cleanReason } from "../UpNextCard";
 import { XIcon } from "../icons";
 import DayHabits from "./DayHabits";
-import DayPage from "./DayPage";
+import DayPage, { type WholeDay } from "./DayPage";
 import DayRail from "./DayRail";
 import DoThis, { type FoundLine } from "./DoThis";
 import DotCore, { type Added, type Finished, type Mode, type StartTask } from "./DotCore";
@@ -46,7 +46,7 @@ interface Props {
   /** Deleted habits whose Undo is still on screen. */
   goneHabits: ReadonlySet<string>;
   /** The page with the whole day; null when there is nothing to show on it. */
-  whole: { calendar: ((next: RankedTask | null) => ReactNode) | null; tasks: ((open: boolean) => ReactNode) | null; habits: ReactNode } | null;
+  whole: WholeDay | null;
   notices: ReactNode;
   /** A line was crossed off that looks like a Todoist task that is still open. */
   crossed: { task: RankedTask; done: () => void; no: () => void } | null;
@@ -489,7 +489,7 @@ export default function DotView(p: Props) {
         {p.notes}
         {!quiet && <DoThis host={notesCol} find={p.findLine} top={tasks[0]?.source === "line" ? tasks[0].id : null} onTake={take} onLeave={p.unpickLine} />}
       </aside>
-      {p.whole && <DayPage open={whole} from={wholeFrom} onClose={() => setWhole(false)} {...p.whole} calendar={p.whole.calendar && (() => p.whole!.calendar!(tasks[0]?.ranked ?? null))} />}
+      {p.whole && <DayPage open={whole} from={wholeFrom} onClose={() => setWhole(false)} {...p.whole} now={now} upNext={tasks[0]?.ranked ?? null} />}
       <div className="dt-ghosts" ref={layer} aria-hidden="true" />
       <div className="dt-air" ref={air} aria-hidden="true" />
       {toast && <UndoToast message={`${toast.title.length > 40 ? `${toast.title.slice(0, 38)}…` : toast.title}: done`} actionLabel="Undo" onAction={undo} lifted={p.lifted} />}

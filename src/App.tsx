@@ -25,7 +25,7 @@ import HabitsPill from "./components/HabitsPill";
 import UndoToast from "./components/UndoToast";
 import SyncNotice from "./components/SyncNotice";
 import { useHabitDelete } from "./hooks/useHabitDelete";
-import TodayColumn, { DayCalendar } from "./components/TodayColumn";
+import TodayColumn from "./components/TodayColumn";
 import UpNextCard from "./components/UpNextCard";
 import AskBar from "./components/AskBar";
 import { useLeftDrawer } from "./hooks/useLeftDrawer";
@@ -1368,6 +1368,7 @@ export default function App() {
   const showLeft = showHabits || todayOn;
   const habitTracker = (
     <HabitTracker
+      wholeDay={dot}
       habits={habits}
       onChange={updateHabits}
       today={today}
@@ -1454,22 +1455,12 @@ export default function App() {
           whole={
             todayOn || showHabits
               ? {
-                  calendar: todayOn
-                    ? (next) => (
-                        <DayCalendar
-                          today={todayView}
-                          upNext={next}
-                          nowUntil={null}
-                          onConnect={() => void connectCalendar()}
-                          connectNote={calConnect}
-                          workBehind
-                        />
-                      )
-                    : null,
+                  calendar: todayOn ? { today: todayView, onConnect: () => void connectCalendar(), connectNote: calConnect } : null,
                   tasks:
                     todayOn && todayView.status?.todoist
                       ? (open) => (
                           <TasksTab
+                            wholeDay
                             blocked={todayView.completingIds}
                             revision={todayView.loadedAt()}
                             active={open}

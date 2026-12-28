@@ -1,0 +1,385 @@
+/* Only the middle column of the whole day. The dock and the separate window
+   continue to use the compact list and modal editor. */
+.dt-page__tasks > div,
+.dt-page__tasks .tasks-host,
+.dt-page__tasks .tasks-tab,
+.dt-page__tasks .detail,
+.dt-page__tasks .detail__frame {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  max-height: none;
+  background: transparent;
+  padding: 0;
+}
+
+.dt-page__tasks .tasks-bar {
+  position: static;
+  padding: 0 var(--day-pad);
+  background: transparent;
+  gap: 14px;
+  flex: none;
+  height: var(--day-head);
+}
+
+.dt-page__tasks .tasks-bar h2 {
+  font: 490 clamp(21px, 1.68cqw, 29px)/1.15 var(--font-display);
+  letter-spacing: -.035em;
+}
+
+.dt-page__tasks .iconbtn {
+  color: var(--day-muted);
+  width: 30px;
+  height: 30px;
+  flex: none;
+  padding: 0;
+}
+
+.dt-page__tasks .iconbtn:hover:not(:disabled) {
+  background: var(--task-fill-hover);
+  color: var(--ink);
+}
+
+.dt-page__tasks .tasks-compose,
+.dt-page__tasks .detail__add {
+  width: auto;
+  padding: 5px 0;
+  gap: 6px;
+  color: var(--day-accent);
+  font: 600 var(--text-md)/1.35 var(--font-ui);
+}
+
+.dt-page__tasks :is(.tasks-compose, .detail__add) svg { color: inherit; }
+.dt-page__tasks :is(.tasks-compose, .detail__add, .day-task-back):hover:not(:disabled) { color: var(--ink); }
+.dt-page__tasks .tasks-compose:disabled { opacity: .55; cursor: default; }
+.dt-page__tasks :is(button, input, textarea):focus-visible {
+  outline: 2px solid var(--day-accent);
+  outline-offset: 2px;
+}
+.dt-page__tasks :is(.habit__menu, .schedule-menu) button:focus-visible { outline-offset: -2px; }
+
+.dt-page__tasks .tasks-tab .tasks-views {
+  margin-inline: var(--day-pad);
+  gap: clamp(12px, 1.55cqw, 22px);
+  border-color: var(--day-line);
+  flex: none;
+}
+.dt-page__tasks .tasks-views__opt {
+  flex-shrink: 0;
+  padding-bottom: 6px;
+  font: 550 var(--text-md)/1.3 var(--font-ui);
+  color: var(--day-muted);
+}
+.dt-page__tasks .tasks-views__opt--menu { flex-shrink: 1; }
+.dt-page__tasks .tasks-views__opt--menu .tasks-chip__caret { width: 13px; height: 13px; }
+.dt-page__tasks .tasks-views__opt:hover { color: var(--ink); }
+.dt-page__tasks .tasks-views__opt--active {
+  font-weight: 660;
+  color: var(--day-accent);
+}
+.dt-page__tasks .tasks-views__menu { max-height: min(340px, 45vh); z-index: 4; }
+
+.dt-page__tasks .day-task-list,
+.dt-page__tasks .detail__main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  padding: 0 calc(var(--day-pad) - 6px) 26px var(--day-pad);
+  scrollbar-width: thin;
+}
+.dt-page__tasks .day-task-list::-webkit-scrollbar,
+.dt-page__tasks .detail__main::-webkit-scrollbar { width: 6px; }
+.dt-page__tasks .tasks-group { margin-top: 20px; }
+.dt-page__tasks .tasks-group__title {
+  font: 650 var(--text-xl)/1.3 var(--font-ui);
+  letter-spacing: -.02em;
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+.dt-page__tasks .tasks-group__count,
+.dt-page__tasks .tasks-group__title time {
+  font: 500 var(--text-sm) var(--font-ui);
+  color: var(--day-muted);
+  letter-spacing: 0;
+}
+.dt-page__tasks .tasks-group__title time { margin-left: auto; }
+.dt-page__tasks .tasks-topic__label { overflow-wrap: anywhere; color: var(--day-muted); }
+.dt-page__tasks .tasks-row {
+  padding: 14px 8px;
+  margin-inline: -8px;
+  gap: 12px;
+}
+.dt-page__tasks .tasks-list__item { scroll-margin-block: 4px; border-color: var(--day-soft); }
+.dt-page__tasks .tasks-list__item:last-child { border: none; }
+.dt-page__tasks .tasks-row__check {
+  margin: 2px 0 0;
+  border-width: 1.6px;
+}
+.dt-page__tasks .tasks-row__check--p3 { --prio: var(--day-blue); }
+.dt-page__tasks .tasks-row__title {
+  font: 550 clamp(var(--text-lg), 1.13cqw, var(--text-2xl))/1.36 var(--font-ui);
+  letter-spacing: -.012em;
+  text-wrap: pretty;
+  padding-right: 24px;
+}
+.dt-page__tasks .tasks-row__actions { top: 12px; right: 5px; }
+.dt-page__tasks .tasks-row__actions .iconbtn { width: 24px; height: 24px; }
+.dt-page__tasks .tasks-row__title:hover { color: var(--ink); }
+.dt-page__tasks .tasks-row__meta {
+  align-items: center;
+  margin-top: 6px;
+  gap: 3px 13px;
+  color: var(--day-muted);
+  font: 400 var(--text-sm)/1.45 var(--font-ui);
+}
+.dt-page__tasks .tasks-row__project,
+.dt-page__tasks .day-task-count {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  margin: 0;
+  text-align: left;
+  gap: 5px;
+}
+.dt-page__tasks .day-project-dot {
+  display: block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+}
+.dt-page__tasks .tasks-row__meta span + span::before { content: none; }
+.dt-page__tasks .tasks-row__due { color: inherit; margin-left: auto; }
+.dt-page__tasks .tasks-row__due--overdue { color: var(--danger); }
+.dt-page__tasks .tasks-footer {
+  flex: none;
+  position: relative;
+  margin: 0;
+  padding: 10px var(--day-pad);
+  border-color: var(--day-line);
+  background: transparent;
+}
+.dt-page__tasks .tasks-footer:empty { display: none; }
+.dt-page__tasks .tasks-footer .tasks-add__input:focus-visible { outline-offset: 0; }
+.dt-page__tasks .tasks-footer .tasks-add__pills { margin-top: 4px; }
+.dt-page__tasks .tasks-add__btn { min-height: 30px; }
+.dt-page__tasks .tasks-undo + .tasks-add { margin-top: 6px; }
+
+/* The detail view takes the place of the list. Only its contents scroll. */
+.dt-page__tasks .detail {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.dt-page__tasks .day-task-tools,
+.dt-page__tasks .day-task-arrows,
+.dt-page__tasks .day-task-actions,
+.dt-page__tasks .day-task-actions .habit__menu-item,
+.dt-page__tasks .day-task-back {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.dt-page__tasks .day-task-tools {
+  height: var(--day-head);
+  padding: 0 var(--day-pad);
+  flex: none;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--day-line);
+}
+.dt-page__tasks :is(.day-task-back, .day-task-title, .day-description) {
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.dt-page__tasks .day-task-back {
+  min-height: 34px;
+  font: 640 var(--text-lg) var(--font-ui);
+  color: var(--day-accent);
+  white-space: nowrap;
+}
+.dt-page__tasks .day-task-arrows {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  gap: 3px;
+  color: var(--ink-soft);
+}
+.dt-page__tasks .day-task-arrows span { min-width: 50px; text-align: center; }
+.dt-page__tasks .day-task-arrows .iconbtn { color: inherit; }
+.dt-page__tasks .day-task-arrows .iconbtn:disabled { opacity: .38; }
+.dt-page__tasks .day-task-actions { position: relative; gap: 5px; }
+.dt-page__tasks .day-task-actions .habit__menu-item { color: var(--danger); }
+.dt-page__tasks .detail__body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+}
+.dt-page__tasks .detail__main { padding-block: clamp(22px, 3.2cqh, 38px); }
+.dt-page__tasks .detail__name { gap: 13px; padding: 0; }
+.dt-page__tasks .detail__name input { width: 21px; height: 21px; margin-top: 5px; }
+.dt-page__tasks .detail__name textarea,
+.dt-page__tasks .day-task-title {
+  font: 630 clamp(var(--text-3xl), 1.6cqw, 29px)/1.26 var(--font-ui);
+  letter-spacing: -.023em;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  min-width: 0;
+}
+
+.dt-page__tasks .detail fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 9px;
+  margin: 18px 0 22px;
+  position: relative;
+}
+.dt-page__tasks .detail .task-schedule { display: contents; }
+.dt-page__tasks .detail :is(.detail__label, .task-schedule__label) { display: none; }
+.dt-page__tasks .detail .dropdown { flex: none; max-width: 100%; }
+.dt-page__tasks .detail .dropdown__btn {
+  width: auto;
+  max-width: 100%;
+  min-height: 31px;
+  padding: 5px 9px;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--ink-soft);
+  font: 500 var(--text-sm)/1.4 var(--font-ui);
+  gap: 6px;
+}
+.dt-page__tasks .detail .dropdown__btn > .tasks-chip__caret { display: none; }
+.dt-page__tasks .detail .schedule-picker .dropdown__btn svg { color: inherit; opacity: 1; }
+.dt-page__tasks .detail #detail-project { padding-left: 22px; }
+.dt-page__tasks .detail fieldset > .day-project-dot,
+.dt-page__tasks .detail .day-flag {
+  position: absolute;
+  top: 12px;
+  left: 10px;
+  pointer-events: none;
+  z-index: 1;
+}
+.dt-page__tasks .detail .day-flag { top: 8px; }
+.dt-page__tasks .day-flag--p1 { color: var(--prio-1); }
+.dt-page__tasks .day-flag--p2 { color: var(--prio-2); }
+.dt-page__tasks .day-flag--p3 { color: var(--day-blue); }
+.dt-page__tasks .detail #detail-priority { padding-left: 30px; }
+.dt-page__tasks .detail .dropdown__menu {
+  width: 230px;
+  min-width: 100%;
+  max-width: min(260px, 70vw);
+  bottom: auto;
+  top: calc(100% + 4px);
+}
+.dt-page__tasks .detail .detail__priority .dropdown__menu { left: auto; width: 140px; }
+.dt-page__tasks .detail .task-schedule :is(.task-schedule__note, .task-schedule__error) {
+  margin: 0;
+  flex-basis: 100%;
+  order: 1;
+}
+.dt-page__tasks .detail .task-schedule > input { margin: 0; flex: 1 1 135px; width: auto; }
+.dt-page__tasks .detail__description { margin: 0; }
+.dt-page__tasks .day-description,
+.dt-page__tasks .detail__description textarea {
+  font: 400 var(--text-lg)/1.56 var(--font-ui);
+  overflow-wrap: anywhere;
+  color: var(--ink-soft);
+}
+.dt-page__tasks .day-description {
+  display: block;
+  white-space: pre-wrap;
+  width: 100%;
+}
+/* A block inside the button exposes its full scroll height in WebKit. */
+.dt-page__tasks .day-summary {
+  display: block;
+  max-height: 3.12em;
+  overflow: hidden;
+}
+.dt-page__tasks .day-description strong { color: var(--ink); }
+.dt-page__tasks .detail__description .detail__add { margin-top: 6px; padding-block: 4px 0; }
+.dt-page__tasks .detail section {
+  margin: clamp(16px, 2.5cqh, 30px) 0 0;
+  padding-top: clamp(14px, 2.05cqh, 23px);
+  border-top: 1px solid var(--day-line);
+}
+.dt-page__tasks .detail h3 {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-transform: none;
+  letter-spacing: -.02em;
+  font: 660 var(--text-xl)/1.36 var(--font-ui);
+  color: var(--ink);
+  margin: 0 0 9px;
+}
+.dt-page__tasks .detail h3 span,
+.dt-page__tasks .detail time {
+  font: 500 var(--text-sm) var(--font-ui);
+  color: var(--day-muted);
+  margin: 0;
+}
+.dt-page__tasks .detail section:first-of-type h3 span { margin-left: auto; }
+.dt-page__tasks .detail__child {
+  padding: clamp(9px, 1.34cqh, 16px) 0;
+  font-size: var(--text-lg);
+  line-height: 1.36;
+  letter-spacing: -.009em;
+  cursor: pointer;
+  border-color: var(--day-soft);
+}
+.dt-page__tasks .detail__child + .detail__add { margin-top: 5px; }
+.dt-page__tasks .detail__post {
+  margin-top: 14px;
+  background: var(--paper);
+  padding: 6px 10px 6px 12px;
+}
+.dt-page__tasks .detail__post textarea { line-height: 1.45; max-height: 8em; overflow-y: auto; }
+.dt-page__tasks .detail__post textarea::placeholder { color: var(--day-muted); }
+.dt-page__tasks .detail__post button {
+  background: transparent;
+  color: var(--day-accent);
+  opacity: 1;
+}
+.dt-page__tasks .detail__post button:disabled { color: var(--day-muted); }
+.dt-page__tasks .detail__post:focus-within { border-color: var(--day-accent); }
+.dt-page__tasks .detail__comment {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  line-height: 1.5;
+}
+.dt-page__tasks .detail__comment svg { align-self: center; color: var(--day-muted); }
+.dt-page__tasks .detail__comment time { margin-left: auto; white-space: nowrap; }
+.dt-page__tasks .detail footer { padding-inline: var(--day-pad); }
+.dt-page__tasks .detail footer small { color: var(--day-muted); min-width: 120px; }
+
+@container dt (max-height: 800px) {
+  .dt-page__tasks .detail__main { padding-top: 16px; }
+  .dt-page__tasks .detail fieldset { margin: 12px 0; }
+  .dt-page__tasks .detail section { margin-top: 15px; padding-top: 12px; }
+  .dt-page__tasks .detail__child { padding: 7px 0; }
+}
+@container dt (max-width: 1180px) {
+  .dt-page__tasks .detail footer [role="alert"] { flex: 1 1 100%; }
+  .dt-page__tasks .day-task-tools { padding-inline: 15px; gap: 4px; }
+  .dt-page__tasks .day-task-arrows,
+  .dt-page__tasks .day-task-actions { gap: 0; }
+  .dt-page__tasks .day-task-back { font-size: var(--text-md); gap: 5px; }
+  .dt-page__tasks .detail fieldset { gap: 6px; }
+  .dt-page__tasks .detail .dropdown__btn { font-size: var(--text-xs); padding-inline: 6px; }
+}
+@container dt (max-width: 930px) {
+  .dt-page__tasks .day-task-tools { padding-inline: 10px; flex-wrap: wrap; height: auto; min-height: var(--day-head); }
+  .dt-page__tasks .day-task-arrows span { min-width: 42px; }
+  .dt-page__tasks .day-task-tools .iconbtn { width: 26px; }
+}
