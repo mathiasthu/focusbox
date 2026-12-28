@@ -19,13 +19,16 @@ import {
   pauseUntil,
   removeAlwaysApp,
   removeAlwaysDomain,
+  removeAdded,
   removeOverride,
   storeAlwaysAllow,
   storePausedUntil,
   toastCopy,
   truncateForToast,
   parkResultMessage,
+  addedAllow,
   addOverride,
+  businessesIn,
   aggregateStats,
   buildGuardConfig,
   defaultAllow,
@@ -76,12 +79,12 @@ describe("defaultAllow (keyword map)", () => {
     expect(a.domains).toEqual(["github.com", "claude.ai"]);
   });
   it("covers luxvps, linkedin, email, website, notion, todoist", () => {
-    expect(defaultAllow("WHMCS ticket").domains).toEqual(["luxvps.net", "billing.luxvps.net"]);
+    expect(defaultAllow("WHMCS ticket")).toEqual({ apps: [], domains: ["luxvps.net", "billing.luxvps.net"] });
     expect(defaultAllow("LinkedIn connections").domains).toEqual(["linkedin.com"]);
     expect(defaultAllow("clear inbox").domains).toEqual(["mail.google.com"]);
     // "website" is both the Momentum site and dev work: it gets both.
     expect(defaultAllow("Momentum website copy").domains).toEqual(["github.com", "claude.ai", "momentumminds.net"]);
-    expect(defaultAllow("Momentum newsletter").domains).toEqual(["momentumminds.net"]);
+    expect(defaultAllow("Momentum newsletter").domains).toEqual(["momentumminds.net", "claude.ai"]);
     expect(defaultAllow("notion page")).toEqual({ apps: ["notion.id"], domains: ["notion.so"] });
     expect(defaultAllow("todoist cleanup")).toEqual({
       apps: ["com.todoist.mac.Todoist"],
@@ -116,6 +119,59 @@ describe("defaultAllow (keyword map)", () => {
   });
   it("is empty for an unknown task", () => {
     expect(defaultAllow("think about pricing")).toEqual({ apps: [], domains: [] });
+  });
+});
+
+describe("one list per business", () => {
+  const CLAUDE_APP = "com.anthropic.claudefordesktop";
+  it("allows Claude for any task that names a business", () => {
+    for (const t of ["Luxvps logo", "Draft the Luxvps poster", 'Print "Luxvps" stickers', "LUXVPS: pick a font", "Momentum Minds poster", "momentumminds.net footer"]) {
+      expect(defaultAllow(t).apps).toContain(CLAUDE_APP);
+      expect(defaultAllow(t).domains).toContain("claude.ai");
+    }
+    for (const t of ["Read and meditate", "Keep the momentums", "luxvpsish", "Call the bank"]) {
+      expect(businessesIn(t)).toEqual([]);
+      expect(defaultAllow(t).apps).toEqual([]);
+    }
+  });
+  it("counts a yes for every task of the same business, also one saved earlier", () => {
+    const saved = parseOverrides({ "luxvps logo": { apps: ["com.example.sketch"], domains: ["example.org"] } });
+    const eff = effectiveAllow("Luxvps poster", saved);
+    expect(eff.apps).toContain("com.example.sketch");
+    expect(eff.domains).toContain("example.org");
+    expect(addedAllow("Momentum Minds poster", saved)).toEqual({ apps: [], domains: [] });
+    expect(addedAllow("Read and meditate", saved)).toEqual({ apps: [], domains: [] });
+  });
+  it("keeps a yes for a task without a business to that task", () => {
+    const o = addOverride({}, normalizeTaskKey("Send DMs"), { app: "com.apple.Notes" });
+    expect(addedAllow("Send more DMs", o)).toEqual({ apps: [], domains: [] });
+    expect(addedAllow("Luxvps logo", o)).toEqual({ apps: [], domains: [] });
+  });
+  it("shares both ways for a task that names two businesses", () => {
+    const o = addOverride({}, normalizeTaskKey("Luxvps and Momentum stickers"), { domain: "a.com" });
+    expect(businessesIn("Luxvps and Momentum stickers")).toEqual(["Luxvps", "Momentum"]);
+    expect(addedAllow("Luxvps logo", o).domains).toEqual(["a.com"]);
+    expect(addedAllow("Momentum Minds poster", o).domains).toEqual(["a.com"]);
+  });
+  it("removes it from every task that shares it, and leaves the rest alone", () => {
+    const o = {
+      "luxvps logo": { apps: [], domains: ["a.com", "b.com"] },
+      "luxvps poster": { apps: [], domains: ["a.com"] },
+      "send dms": { apps: [], domains: ["a.com"] },
+    };
+    const next = removeAdded(o, "Luxvps poster", { domain: "a.com" });
+    expect(next).toEqual({ "luxvps logo": { apps: [], domains: ["b.com"] }, "send dms": { apps: [], domains: ["a.com"] } });
+    expect(removeAdded(o, "Luxvps poster", { domain: "zzz.com" })).toBe(o);
+  });
+  it("sends the shared list to the watcher", () => {
+    const c = buildGuardConfig(
+      { ...DEFAULT_GUARD_PREFS, enabled: true },
+      { text: "Luxvps poster", done: false },
+      "running",
+      { "luxvps logo": { apps: ["com.example.sketch"], domains: [] } },
+    );
+    expect(c.taskKey).toBe("luxvps poster");
+    expect(c.allowApps).toEqual([CLAUDE_APP, "com.example.sketch"]);
   });
 });
 

@@ -48,6 +48,16 @@ const CODE: AllowList = {
   domains: ["github.com", "claude.ai"],
 };
 
+/** Claude, in the app or on the web. */
+const CLAUDE: AllowList = { apps: ["com.anthropic.claudefordesktop"], domains: ["claude.ai"] };
+
+// A business is worked on in many tasks. All tasks that name it share one list, so a "Yes"
+// given during one of them isn't asked again during the next.
+const BUSINESSES: { name: string; words: string[] }[] = [
+  { name: "Luxvps", words: ["luxvps"] },
+  { name: "Momentum", words: ["momentum", "momentumminds"] },
+];
+
 // Keyword (a whole word of the task text, case-insensitive) → what that task needs.
 const KEYWORDS: [string[], AllowList][] = [
   [["dm", "dms", "leads", "lead", "outreach", "instagram"], { apps: [], domains: ["instagram.com"] }],
@@ -63,7 +73,9 @@ const KEYWORDS: [string[], AllowList][] = [
     CODE,
   ],
   [["email", "emails", "gmail", "inbox"], { apps: [], domains: ["mail.google.com"] }],
-  [["momentum", "website"], { apps: [], domains: ["momentumminds.net"] }],
+  [["momentum", "momentumminds", "website"], { apps: [], domains: ["momentumminds.net"] }],
+  // Work for a business happens in Claude, whatever the rest of the name says.
+  [BUSINESSES.flatMap((b) => b.words), CLAUDE],
   [["notion"], { apps: ["notion.id"], domains: ["notion.so"] }],
   [["todoist"], { apps: ["com.todoist.mac.Todoist"], domains: ["todoist.com"] }],
 ];
@@ -98,9 +110,27 @@ export function overrideFor(overrides: AllowOverrides, taskKey: string): AllowLi
   return Object.prototype.hasOwnProperty.call(overrides, taskKey) ? overrides[taskKey] : undefined;
 }
 
+/** The businesses a task names, e.g. ["Luxvps"]. */
+export function businessesIn(taskText: string): string[] {
+  const w = words(taskText);
+  return BUSINESSES.filter((b) => b.words.some((x) => w.has(x))).map((b) => b.name);
+}
+
+/** The stored tasks whose additions count for this one: itself, and every task that names
+ * the same business. Worked out when read, so what was saved earlier counts too. */
+function sharedKeys(overrides: AllowOverrides, taskText: string): string[] {
+  const own = normalizeTaskKey(taskText);
+  const mine = businessesIn(taskText);
+  return Object.keys(overrides).filter((k) => k === own || businessesIn(k).some((b) => mine.includes(b)));
+}
+
+/** Everything added for a task, by itself or through its business. */
+export function addedAllow(taskText: string, overrides: AllowOverrides): AllowList {
+  return union(...sharedKeys(overrides, taskText).map((k) => overrides[k]));
+}
+
 export function effectiveAllow(taskText: string, overrides: AllowOverrides): AllowList {
-  const extra = overrideFor(overrides, normalizeTaskKey(taskText));
-  return extra ? union(defaultAllow(taskText), extra) : defaultAllow(taskText);
+  return union(defaultAllow(taskText), addedAllow(taskText, overrides));
 }
 
 /** Add one app and/or domain to a task's overrides. Returns the same object when nothing
@@ -134,6 +164,16 @@ export function removeOverride(
   if (apps.length === 0 && domains.length === 0) delete next[taskKey];
   else next[taskKey] = { apps, domains };
   return next;
+}
+
+/** Take one app and/or domain away from a task, and from every task that shares it: left on
+ * one of those, it would still count here. Same object back when nothing changed. */
+export function removeAdded(
+  overrides: AllowOverrides,
+  taskText: string,
+  remove: { app?: string; domain?: string },
+): AllowOverrides {
+  return sharedKeys(overrides, taskText).reduce((o, k) => removeOverride(o, k, remove), overrides);
 }
 
 /** Readable names for bundle ids the app knows about (chips in Settings). */

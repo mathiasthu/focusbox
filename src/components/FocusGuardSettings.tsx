@@ -6,16 +6,16 @@ import { AutomationPermissions } from "./AutomationPermissions";
 import {
   addAlwaysApp,
   addAlwaysDomain,
+  addedAllow,
   appDisplayName,
+  businessesIn,
   defaultAllow,
   formatClock,
   guardRunningApps,
-  normalizeTaskKey,
-  overrideFor,
   PAUSE_OPTIONS,
+  removeAdded,
   removeAlwaysApp,
   removeAlwaysDomain,
-  removeOverride,
   type AllowedApp,
   type AllowOverrides,
   type AlwaysAllow,
@@ -167,12 +167,17 @@ function AlwaysAllowed({ extras }: { extras: GuardExtras }) {
 
 /** What counts as on task for the current Focus task: name-derived (fixed) and added. */
 function TaskAllowed({ task, extras }: { task: string; extras: GuardExtras }) {
-  const key = normalizeTaskKey(task);
   const fromName = defaultAllow(task);
-  const added = overrideFor(extras.overrides, key) ?? { apps: [], domains: [] };
+  const all = addedAllow(task, extras.overrides);
+  // What the name already allows is shown once, as the faded one: removing it does nothing.
+  const added = {
+    apps: all.apps.filter((b) => !fromName.apps.includes(b)),
+    domains: all.domains.filter((d) => !fromName.domains.includes(d)),
+  };
+  const business = businessesIn(task).join(" and ");
   const known = extras.alwaysAllow.apps;
   const nothing = !fromName.apps.length && !fromName.domains.length && !added.apps.length && !added.domains.length;
-  const remove = (r: { app?: string; domain?: string }) => extras.onOverridesChange(removeOverride(extras.overrides, key, r));
+  const remove = (r: { app?: string; domain?: string }) => extras.onOverridesChange(removeAdded(extras.overrides, task, r));
   return (
     <div className="guard-settings__allow">
       <span className="guard-settings__label">Allowed for "{task}"</span>
@@ -193,6 +198,9 @@ function TaskAllowed({ task, extras }: { task: string; extras: GuardExtras }) {
       </div>
       {(fromName.apps.length > 0 || fromName.domains.length > 0) && (
         <span className="setting__hint">Faded ones come from the task name.</span>
+      )}
+      {business && added.apps.length + added.domains.length > 0 && (
+        <span className="setting__hint">The others count for all your {business} tasks.</span>
       )}
     </div>
   );
