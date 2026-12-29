@@ -97,7 +97,13 @@ function union(...lists: AllowList[]): AllowList {
 /** The allow-list guessed from a task's wording. */
 export function defaultAllow(taskText: string): AllowList {
   const w = words(taskText);
-  return union(...KEYWORDS.filter(([keys]) => keys.some((k) => w.has(k))).map(([, l]) => l));
+  const matches = KEYWORDS.filter(([keys]) => keys.some((k) => w.has(k))).map(([, list]) => list);
+  // Customer replies need the help desk, without inheriting a whole business's saved choices.
+  const customerReply = /\b(?:(?:reply|respond)(?:ing)?\s+to|answer(?:ing)?)\s+(?:(?:a|the|our|all)\s+)?customers?\b/i;
+  if (customerReply.test(taskText) && businessesIn(taskText).length === 0) {
+    matches.push({ apps: [], domains: ["billing.luxvps.net"] });
+  }
+  return union(...matches);
 }
 
 /** Per-task additions, keyed by normalizeTaskKey(text). Stored under "focusGuardAllow". */

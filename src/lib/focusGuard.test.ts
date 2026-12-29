@@ -91,6 +91,25 @@ describe("defaultAllow (keyword map)", () => {
       domains: ["todoist.com"],
     });
   });
+  it("includes only the support host for customer replies without a named business", () => {
+    const prefs = { ...DEFAULT_GUARD_PREFS, enabled: true };
+    for (const title of ["REPLY to a customer about shipping", "Respond to customers after lunch", "Answer customer questions"]) {
+      const line = { text: title, done: false };
+      for (const task of [guardTask(line, null), guardTask(null, title)]) {
+        const config = buildGuardConfig(prefs, task, "running", {});
+        expect(config.allowDomains).toEqual(["billing.luxvps.net"]);
+        expect(config.allowApps).toEqual([]);
+        expect(config.taskText).toBe(title);
+      }
+    }
+  });
+  it("keeps other work and saved business choices separate from customer replies", () => {
+    for (const title of ["Review customer feedback", "Reply to the team", "Reply to Momentum customers", "Customer research", "Reply to customerCare"]) {
+      expect(defaultAllow(title).domains).not.toContain("billing.luxvps.net");
+    }
+    const saved = { "luxvps poster": { apps: [], domains: ["example.org"] } };
+    expect(effectiveAllow("Reply to a customer about shipping", saved).domains).toEqual(["billing.luxvps.net"]);
+  });
   it("unions several keyword groups without duplicates", () => {
     const a = defaultAllow("deploy luxvps website build");
     expect(a.domains).toEqual(["luxvps.net", "billing.luxvps.net", "github.com", "claude.ai", "momentumminds.net"]);

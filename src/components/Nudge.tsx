@@ -349,8 +349,7 @@ export default function Nudge() {
     <div className="nudge">
       <div className="nudge__panel">
         <p className="nudge__eyebrow">
-          You opened <strong>{label}</strong>
-          {state.driftCount > 1 && `, for the ${ordinal(state.driftCount)} time during this task`}.
+          You’re using <strong>{label}</strong>.
         </p>
         <h1 className="nudge__task">{state.task || "Your task"}</h1>
         {mode === "main" && !needsReason && <p className="nudge__sub">Is this part of the task?</p>}
@@ -445,10 +444,4 @@ export default function Nudge() {
       </div>
     </div>
   );
-}
-
-/** "second", "third", ... for the drift line; digits past ten. */
-function ordinal(n: number): string {
-  const words = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
-  return words[n] ?? `${n}th`;
 }
