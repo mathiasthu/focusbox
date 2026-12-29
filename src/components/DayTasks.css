@@ -178,10 +178,82 @@
   background: transparent;
 }
 .dt-page__tasks .tasks-footer:empty { display: none; }
-.dt-page__tasks .tasks-footer .tasks-add__input:focus-visible { outline-offset: 0; }
-.dt-page__tasks .tasks-footer .tasks-add__pills { margin-top: 4px; }
-.dt-page__tasks .tasks-add__btn { min-height: 30px; }
-.dt-page__tasks .tasks-undo + .tasks-add { margin-top: 6px; }
+
+.dt-page__tasks .tasks-add {
+  flex: none;
+  margin: 0 var(--day-pad) 14px;
+  padding: 12px;
+  gap: 4px 12px;
+  background: var(--paper);
+  border: 1px solid var(--day-line);
+  border-radius: var(--radius-xl);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dt-page__tasks .tasks-add { animation: task-arrive 200ms var(--ease-out); }
+}
+.dt-page__tasks .tasks-add fieldset { display: contents; }
+.dt-page__tasks .tasks-add .tasks-add__input {
+  flex: 0 0 100%;
+  padding: 4px 9px;
+  font-size: var(--text-xl);
+  line-height: 1.4;
+}
+.dt-page__tasks .tasks-add .tasks-description {
+  font-size: var(--text-md);
+}
+.dt-page__tasks .tasks-add__input:focus {
+  outline: 2px solid transparent;
+  box-shadow: inset 2px 0 var(--day-accent);
+}
+.dt-page__tasks .tasks-add__pills {
+  flex: 1 1 275px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 0;
+}
+.dt-page__tasks .tasks-chip-menu__panel {
+  background: var(--paper);
+  max-height: min(200px, 32vh);
+  width: max-content;
+  max-width: 220px;
+}
+.dt-page__tasks .tasks-chip-menu__panel .tasks-chip-menu__item {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@container dt (max-height: 660px) {
+  .dt-page__tasks .tasks-add + .tasks-views .tasks-views__menu {
+    top: auto;
+    bottom: calc(100% + 6px);
+    max-height: 180px;
+    transform-origin: bottom;
+    animation-name: menu-in-up;
+  }
+}
+.dt-page__tasks .tasks-add__actions {
+  width: auto;
+  margin: 8px 0 0 auto;
+  border: none;
+  padding: 0;
+}
+.dt-page__tasks .tasks-add__actions button {
+  border-radius: var(--radius-pill);
+  min-height: 32px;
+  padding: 5px 14px;
+  font: 600 var(--text-sm) var(--font-ui);
+}
+.dt-page__tasks .tasks-add__btn {
+  background: var(--day-accent);
+  color: var(--on-accent);
+}
+.dt-page__tasks .tasks-add__btn:hover:not(:disabled) { background: var(--accent); }
+.dt-page__tasks .tasks-add__btn:disabled { opacity: .55; }
+.dt-page__tasks .tasks-add .tasks-tab__error {
+  flex-basis: 100%;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
 
 /* The detail view takes the place of the list. Only its contents scroll. */
 .dt-page__tasks .detail {

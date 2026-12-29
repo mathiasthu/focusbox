@@ -534,6 +534,56 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
       Add task
     </button>
   );
+  const addForm = composing && (
+    <form
+      data-day-compose={wholeDay || undefined}
+      className="tasks-add tasks-add--active"
+      onSubmit={(e) => { e.preventDefault(); void add(); }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        if (wholeDay) e.preventDefault();
+        e.stopPropagation();
+        if (adding) return;
+        cancelAdd();
+        if (partial) void load();
+      }}
+    >
+      <fieldset disabled={adding || !!partial}>
+        <input
+          autoFocus
+          className="tasks-add__input"
+          value={addText}
+          maxLength={500}
+          placeholder="Task name"
+          aria-label="Add a task"
+          title="Type a day (monday, tmr) or p1 to p4 right in the name, or use the buttons below"
+          onChange={(e) => {
+            setAddText(e.target.value);
+            requestId.current = null;
+          }}
+        />
+        <input
+          className="tasks-add__input tasks-description"
+          value={description}
+          maxLength={1000}
+          placeholder="Description"
+          aria-label="Description"
+          onChange={(e) => setDescription(e.target.value)}
+        />
+        <AddPills text={addText} picks={picks} onPicks={setPicks} projects={data?.projects ?? []} fallback={fallback} />
+      </fieldset>
+      {addError && <p role="alert" className="tasks-tab__error">{addError}</p>}
+      <div className="tasks-add__actions">
+        <button type="button" className="tasks-edit__btn" disabled={adding} onClick={() => {
+          cancelAdd();
+          if (partial) void load();
+        }}>{partial ? "Dismiss" : "Cancel"}</button>
+        <button type="submit" className="tasks-add__btn" disabled={!canAdd}>
+          {adding ? "Saving…" : addError ? "Retry" : "Add task"}
+        </button>
+      </div>
+    </form>
+  );
   const list = (
     <>
       {loadError && (
@@ -593,6 +643,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
     <div className="tasks-tab" ref={tab}>
       {detail}
       {wholeDay && (dayHeader ? dayHeader(addControl) : addControl)}
+      {wholeDay && addForm}
       <ViewTabs view={shownView} onView={v => {
         if (scroller.current) scroller.current.scrollTop = 0;
         setView(v);
@@ -608,56 +659,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
             {undoError && <button type="button" className="undo-toast__btn" onClick={() => setUndo(null)}>Dismiss</button>}
           </div>
         )}
-        {!composing ? (!wholeDay && addControl) : (
-          <form
-            data-day-compose={wholeDay || undefined}
-            className="tasks-add tasks-add--active"
-            onSubmit={(e) => { e.preventDefault(); void add(); }}
-            onKeyDown={(e) => {
-              if (e.key !== "Escape") return;
-              if (wholeDay) e.preventDefault();
-              e.stopPropagation();
-              if (adding) return;
-              cancelAdd();
-              if (partial) void load();
-            }}
-          >
-            <fieldset disabled={adding || !!partial}>
-              <input
-                autoFocus
-                className="tasks-add__input"
-                value={addText}
-                maxLength={500}
-                placeholder="Task name"
-                aria-label="Add a task"
-                title="Type a day (monday, tmr) or p1 to p4 right in the name, or use the buttons below"
-                onChange={(e) => {
-                  setAddText(e.target.value);
-                  requestId.current = null;
-                }}
-              />
-              <input
-                className="tasks-add__input tasks-description"
-                value={description}
-                maxLength={1000}
-                placeholder="Description"
-                aria-label="Description"
-                onChange={(e) => setDescription(e.target.value)}
-              />
-              <AddPills text={addText} picks={picks} onPicks={setPicks} projects={data?.projects ?? []} fallback={fallback} />
-            </fieldset>
-            {addError && <p role="alert" className="tasks-tab__error">{addError}</p>}
-            <div className="tasks-add__actions">
-              <button type="button" className="tasks-edit__btn" disabled={adding} onClick={() => {
-                cancelAdd();
-                if (partial) void load();
-              }}>{partial ? "Dismiss" : "Cancel"}</button>
-              <button type="submit" className="tasks-add__btn" disabled={!canAdd}>
-                {adding ? "Saving…" : addError ? "Retry" : "Add task"}
-              </button>
-            </div>
-          </form>
-        )}
+        {!wholeDay && (composing ? addForm : addControl)}
       </div>
     </div>
   );
