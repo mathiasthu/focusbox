@@ -1,79 +1,275 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect, useLayoutEffect, useMemo, useRef, useState,
+  type FormEvent, type KeyboardEvent, type ReactNode,
+} from "react";
+import { appendNoteItem, noteChecklistItems, noteForUndo, setNoteItemDone } from "../lib/mobileNotes";
 import type { NotesDoc } from "../lib/store";
-import { appendNoteItem, noteChecklistItems, setNoteItemDone } from "../lib/mobileNotes";
+import { ArrowUpIcon, PlusIcon, SearchIcon, SettingsIcon, UndoIcon, XIcon } from "./icons";
+import MobileNoteRow from "./MobileNoteRow";
+import "./MobileNotesChecklist.css";
 
 interface Props {
   doc: NotesDoc;
-  onChange: (doc: NotesDoc) => void;
+  /** Only apply an edit if the document it was made against is still current. */
+  onChange: (expected: NotesDoc, next: NotesDoc) => boolean;
   onOpenSettings: () => void;
-  /** Above the list: "Sync has stopped". */
+  draftCache: { text: string };
+  settingsOpen: boolean;
   notice?: ReactNode;
+  saveNotice?: ReactNode;
 }
 
-export default function MobileNotesChecklist({ doc, onChange, onOpenSettings, notice }: Props) {
-  const [draft, setDraft] = useState("");
-  const items = noteChecklistItems(doc);
-  const remaining = items.filter((item) => !item.done).length;
+interface Edit {
+  before: NotesDoc;
+  after: NotesDoc;
+  added?: string;
+}
 
-  function addItem(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft.trim()) return;
-    onChange(appendNoteItem(doc, draft));
-    setDraft("");
+const filters = ["All", "Open", "Done"] as const;
+type Filter = (typeof filters)[number];
+
+export default function MobileNotesChecklist({
+  doc, onChange, onOpenSettings, settingsOpen, draftCache, notice, saveNotice,
+}: Props) {
+  const [draft, setDraft] = useState(draftCache.text);
+  const [adding, setAdding] = useState(Boolean(draftCache.text));
+  const [query, setQuery] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("All");
+  const [last, setLast] = useState<Edit | null>(null);
+  const [changed, setChanged] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const findButton = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const revealEnd = useRef(false);
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(settingsOpen);
+  const focusIndex = useRef<number | null>(null);
+  const searching = query !== null;
+  const items = useMemo(() => noteChecklistItems(doc), [doc]);
+  const remaining = items.filter((item) => !item.done).length;
+  const needle = query?.trim().toLowerCase();
+  const active = searching ? "All" : filter;
+  const visible = items.filter((item) => needle
+    ? item.text.toLowerCase().includes(needle)
+    : active === "All" || item.done === (active === "Done"));
+
+  useLayoutEffect(() => {
+    draftCache.text = draft;
+  }, [draft, draftCache]);
+
+  useLayoutEffect(() => {
+    if (wasOpen.current && !settingsOpen) settingsButton.current?.focus({ preventScroll: true });
+    wasOpen.current = settingsOpen;
+  }, [settingsOpen]);
+
+  // iOS can pan the visual viewport without resizing the page when the keyboard opens.
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const page = root.current;
+    if (!viewport || !page) return;
+    const fit = () => {
+      if (viewport.scale !== 1) return;
+      page.style.height = viewport.height + "px";
+      page.style.top = viewport.offsetTop + "px";
+    };
+    fit();
+    viewport.addEventListener("resize", fit);
+    viewport.addEventListener("scroll", fit);
+    return () => {
+      viewport.removeEventListener("resize", fit);
+      viewport.removeEventListener("scroll", fit);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (adding) input.current?.focus({ preventScroll: true });
+    if (searching) search.current?.focus({ preventScroll: true });
+  }, [adding, searching]);
+
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = 0;
+  }, [query, filter]);
+
+  const saveFailed = Boolean(saveNotice);
+  useLayoutEffect(() => {
+    if (focusIndex.current !== null && body.current) {
+      const rows = body.current.querySelectorAll<HTMLButtonElement>('[role="checkbox"]');
+      (rows[Math.min(focusIndex.current, rows.length - 1)] ?? addButton.current)?.focus();
+      focusIndex.current = null;
+    }
+    // A failed write makes the list shorter when the retry message appears.
+    if (body.current && (revealEnd.current || (saveFailed && last?.added))) {
+      body.current.scrollTop = body.current.scrollHeight;
+      revealEnd.current = false;
+    }
+  }, [doc, last, saveFailed]);
+
+  useEffect(() => {
+    if (last && last.after !== doc) setLast(null);
+  }, [last, doc]);
+
+  function commit(next: NotesDoc, added?: string) {
+    if (doc === next) return false;
+    const accepted = onChange(doc, next);
+    setChanged(!accepted);
+    if (accepted) setLast({ before: doc, after: next, added });
+    return accepted;
   }
 
+  function undo() {
+    const before = noteForUndo(doc, last);
+    if (!last || before === undefined) return;
+    if (!onChange(doc, before)) {
+      setChanged(true);
+      return;
+    }
+    setChanged(false);
+    setLast(null);
+    if (last.added && !draft.trim()) {
+      setDraft(last.added);
+      setQuery(null);
+      setAdding(true);
+      input.current?.focus({ preventScroll: true });
+    }
+  }
+
+  function closeInput() {
+    setAdding(false);
+    requestAnimationFrame(() => addButton.current?.focus({ preventScroll: true }));
+  }
+
+  function add() {
+    if (!draft.trim()) return closeInput();
+    if (!commit(appendNoteItem(doc, draft), draft)) return;
+    revealEnd.current = true;
+    if (filter === "Done") setFilter("Open");
+    setDraft("");
+    input.current?.focus({ preventScroll: true });
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    add();
+  }
+
+  function onDraftKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") closeInput();
+    else if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      add();
+    }
+  }
+
+  function toggleSearch() {
+    setAdding(false);
+    setQuery(searching ? null : "");
+    if (searching) findButton.current?.focus({ preventScroll: true });
+  }
+
+  const count = remaining ? remaining + " left" : items.length ? "All done" : "0 left";
+  const empty = !items.length ? "No list items in Notes yet."
+    : searching ? "No matching items."
+    : filter === "Done" ? "Nothing checked off yet." : "All caught up.";
+
   return (
-    <div className="mobile-notes">
+    <div className="mobile-notes" ref={root} inert={settingsOpen}>
       <header className="mobile-notes__header">
-        <div>
-          <span className="mobile-notes__brand">focusbox</span>
-          <h1>Checklist</h1>
+        <span className="mobile-notes__brand">
+          <span aria-hidden="true" className="mobile-notes__mark" />focusbox
+        </span>
+        <div className="mobile-notes__actions">
+          {last?.after === doc && (
+            <button type="button" className="mobile-notes__glass" aria-label="Undo" onClick={undo}>
+              <UndoIcon size={20} />
+            </button>
+          )}
+          <button type="button" className="iconbtn" ref={settingsButton} aria-label="Settings" onClick={onOpenSettings}>
+            <SettingsIcon size={20} />
+          </button>
+          <button type="button" className="mobile-notes__glass" ref={findButton}
+            aria-label={searching ? "Close search" : "Find an item"} onClick={toggleSearch}>
+            {searching ? <XIcon size={21} /> : <SearchIcon size={20} strokeWidth={2.2} />}
+          </button>
         </div>
-        <button type="button" className="mobile-notes__settings" onClick={onOpenSettings}>
-          Settings
-        </button>
       </header>
 
-      <div className="mobile-notes__body">
-        {notice}
-        <p className="mobile-notes__count" aria-live="polite">
-          {items.length === 0 ? "Your notes list" : `${remaining} remaining`}
-        </p>
-        {items.length === 0 ? (
-          <p className="mobile-notes__empty">No list items in Notes yet.</p>
+      <div className="mobile-notes__heading">
+        {searching ? (
+          <input ref={search} type="search" aria-label="Search Notes" placeholder="Search Notes"
+            value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) toggleSearch(); }} />
         ) : (
+          <>
+            <h1>Notes</h1>
+            <span>{count}</span>
+          </>
+        )}
+      </div>
+      <span className="visually-hidden" role="status">
+        {searching ? visible.length + (visible.length === 1 ? " matching item" : " matching items") : count}
+      </span>
+
+      {saveNotice}
+      <div className="mobile-notes__body" ref={body}>
+        {notice}
+        {changed && <p role="alert">Notes changed on another screen. Try again.</p>}
+        {!visible.length ? <p className="mobile-notes__empty">{empty}</p> : (
           <ul className="mobile-notes__list">
-            {items.map((item) => (
-              <li key={item.path.join("-")} className="mobile-notes__item">
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={item.done}
-                  className={`mobile-notes__toggle${item.done ? " mobile-notes__toggle--done" : ""}`}
-                  onClick={() => onChange(setNoteItemDone(doc, item.path, !item.done))}
-                  style={{ paddingLeft: `${16 + Math.min(item.depth, 3) * 16}px` }}
-                >
-                  <span className="mobile-notes__box" aria-hidden="true" />
-                  <span className="mobile-notes__text">{item.text}</span>
-                </button>
+            {visible.map((item, index) => (
+              <li key={item.path.join("-")}>
+                <MobileNoteRow
+                  doc={doc}
+                  item={item}
+                  onToggle={() => {
+                    if (!commit(setNoteItemDone(doc, item.path, !item.done))) return;
+                    if (active !== "All" && document.activeElement?.matches(".mobile-notes__row:focus-visible")) {
+                      focusIndex.current = index;
+                    }
+                  }}
+                />
               </li>
             ))}
           </ul>
         )}
       </div>
 
-      <form className="mobile-notes__composer" onSubmit={addItem}>
-        <label className="mobile-notes__label" htmlFor="mobile-note-input">New note item</label>
-        <input
-          id="mobile-note-input"
-          type="text"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder="Add to Notes"
-          enterKeyHint="done"
-        />
-        <button type="submit" disabled={!draft.trim()}>Add</button>
-      </form>
+      {adding ? (
+        <form className="mobile-notes__dock" onSubmit={submit}>
+          <div className="mobile-notes__glass mobile-notes__entry">
+            <textarea ref={input} rows={1} value={draft} onChange={(e) => setDraft(e.target.value)}
+              autoComplete="off" enterKeyHint="done" aria-label="Add to Notes"
+              placeholder="Add to Notes" onKeyDown={onDraftKey} />
+          </div>
+          {draft.trim() ? (
+            <button type="submit" className="mobile-notes__glass mobile-notes__primary" aria-label="Add item"
+              onPointerDown={(e) => e.preventDefault()}>
+              <ArrowUpIcon size={26} strokeWidth={2.2} />
+            </button>
+          ) : (
+            <button type="button" className="mobile-notes__glass" aria-label="Close input" onClick={closeInput}>
+              <XIcon size={25} />
+            </button>
+          )}
+        </form>
+      ) : (
+        <div className="mobile-notes__dock">
+          <div className="mobile-notes__glass mobile-notes__filters" role="group" aria-label="Show items">
+            <span aria-hidden="true" style={{ transform: "translateX(" + filters.indexOf(active) * 100 + "%)" }} />
+            {filters.map((name) => (
+              <button key={name} type="button" aria-pressed={active === name}
+                onClick={() => { setQuery(null); setFilter(name); }}>{name}</button>
+            ))}
+          </div>
+          <button type="button" ref={addButton} className="mobile-notes__glass mobile-notes__primary"
+            aria-label="New item" onClick={() => { setQuery(null); setAdding(true); }}>
+            <PlusIcon size={29} strokeWidth={2.1} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

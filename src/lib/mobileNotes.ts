@@ -98,14 +98,29 @@ export function setNoteItemDone(doc: NotesDoc, path: number[], done: boolean): N
   return replace(root, 0) as NotesDoc;
 }
 
-/** Add a bullet to Notes, reusing the trailing bullet list when possible. */
+/** An external edit or account change invalidates the one-step undo. */
+export function noteForUndo(
+  current: NotesDoc,
+  edit: { before: NotesDoc; after: NotesDoc } | null,
+): NonNullable<NotesDoc> | undefined {
+  if (!edit || edit.after !== current) return undefined;
+  // null means this device has never seen a note. Sync would restore the first
+  // item from the server, so represent its removal as an explicit empty note.
+  return edit.before ?? { type: "doc", content: [{ type: "paragraph" }] };
+}
+
+/** One bullet per non-blank line, in a single edit even for a long paste. */
 export function appendNoteItem(doc: NotesDoc, value: string): NotesDoc {
-  const text = value.trim();
-  if (!text) return doc;
-  const item: NoteNode = {
-    type: "listItem",
-    content: [{ type: "paragraph", content: [{ type: "text", text }] }],
-  };
+  const additions: NoteNode[] = [];
+  for (const line of value.split(/\r\n?|\n/)) {
+    const text = line.trim();
+    if (!text) continue;
+    additions.push({
+      type: "listItem",
+      content: [{ type: "paragraph", content: [{ type: "text", text }] }],
+    });
+  }
+  if (!additions.length) return doc;
   const root = doc?.type === "doc" && Array.isArray(doc.content)
     ? doc as NoteNode
     : { type: "doc", content: [] as NoteNode[] };
@@ -114,9 +129,9 @@ export function appendNoteItem(doc: NotesDoc, value: string): NotesDoc {
     && !content[content.length - 1].content?.length) content.pop();
   const last = content[content.length - 1];
   if (last?.type === "bulletList") {
-    content[content.length - 1] = { ...last, content: [...(last.content ?? []), item] };
+    content[content.length - 1] = { ...last, content: [...(last.content ?? []), ...additions] };
   } else {
-    content.push({ type: "bulletList", content: [item] });
+    content.push({ type: "bulletList", content: additions });
   }
   return { ...root, content } as NotesDoc;
 }

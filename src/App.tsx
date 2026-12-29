@@ -380,6 +380,9 @@ export default function App() {
     });
   }
 
+  // Keep a draft through rotation past the phone breakpoint, only for this account.
+  const phoneDraft = useMemo(() => ({ text: "" }), [sync.email]);
+
   // Two tabs of the web app without sync, or offline: what one saves, the other shows, or its next
   // key press would save its own old text over it. While sync works, that keeps the tabs in step.
   const syncFailed = useRef(false);
@@ -1415,6 +1418,15 @@ export default function App() {
     />
   );
   const syncNotice = <SyncNotice expired={sync.signInExpired} onLogIn={() => openSettings("account")} />;
+  const saveNotice = saveFailing && (
+    <UndoToast
+      message="Your last changes aren't saved on this device"
+      actionLabel="Try again"
+      onAction={() => void flushState()}
+      stays
+      lifted={updatePopup}
+    />
+  );
   const notesPane = (
     <Notes
       doc={notesDoc}
@@ -1548,8 +1560,17 @@ export default function App() {
         ))}
       {dot ? null : mobileWeb ? (
         <MobileNotesChecklist
+          key={sync.email}
+          draftCache={phoneDraft}
+          settingsOpen={settingsOpen}
+          saveNotice={saveNotice}
           doc={notesDoc}
-          onChange={updateNotes}
+          onChange={(expected, next) => {
+            // Sync or another tab can replace the document before React paints the new rows.
+            if (settingsOpen || expected !== notesNow.current) return false;
+            updateNotes(next);
+            return true;
+          }}
           onOpenSettings={() => openSettings()}
           notice={syncNotice}
         />
@@ -1778,15 +1799,7 @@ export default function App() {
         />
       )}
 
-      {saveFailing && (
-        <UndoToast
-          message="Your last changes aren't saved on this device"
-          actionLabel="Try again"
-          onAction={() => void flushState()}
-          stays
-          lifted={updatePopup}
-        />
-      )}
+      {!mobileWeb && saveNotice}
 
       {habitDelete.pending ? (
         <UndoToast

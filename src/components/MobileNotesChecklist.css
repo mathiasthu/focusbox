@@ -1,0 +1,368 @@
+/* Phone browser only. The viewport can be shorter than the page while typing. */
+.mobile-notes-app {
+  height: 100%;
+}
+body:has(.mobile-notes-app)::after {
+  content: none;
+}
+.mobile-notes {
+  --phone-font: -apple-system, BlinkMacSystemFont, var(--font-ui);
+  --phone-pad: clamp(21px, 7vw, 32px);
+  --phone-ring: color-mix(in srgb, var(--ink) 84%, transparent);
+  --phone-line: color-mix(in srgb, var(--ink) 15%, transparent);
+  --phone-bottom: max(12px, env(safe-area-inset-bottom));
+  --phone-button: 62px;
+  position: fixed;
+  inset: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  container: phone / size;
+  color: var(--ink);
+  background: var(--bg);
+  font-family: var(--phone-font);
+  -webkit-tap-highlight-color: transparent;
+}
+.mobile-notes :where(button, input, textarea) {
+  appearance: none;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.mobile-notes :where(button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.mobile-notes :where(button):focus-visible {
+  outline-offset: -2px;
+}
+.mobile-notes__header, .mobile-notes__heading, .mobile-notes__dock {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+}
+.mobile-notes__header {
+  padding: 12px calc(var(--phone-pad) - 6px) 0 var(--phone-pad);
+}
+.mobile-notes__brand {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font: 700 19.5px/1 var(--font-ui);
+  letter-spacing: -.66px;
+}
+.mobile-notes__mark,
+.mobile-notes__mark::before,
+.mobile-notes__mark::after {
+  display: block;
+  height: 3.35px;
+  border-radius: var(--radius-pill);
+}
+.mobile-notes__mark {
+  position: relative;
+  width: 20px;
+  margin-top: -10px;
+  background: var(--accent);
+}
+.mobile-notes__mark::before, .mobile-notes__mark::after {
+  content: "";
+  position: absolute;
+  top: 6.35px;
+  width: 81%;
+  background: currentColor;
+}
+.mobile-notes__mark::after {
+  top: 12.7px;
+  width: 58%;
+}
+.mobile-notes__actions {
+  display: flex;
+  gap: 8px;
+}
+.mobile-notes__actions button {
+  width: 45px;
+  height: 45px;
+  border-radius: 50%;
+}
+.mobile-notes__actions .iconbtn {
+  color: var(--ink-soft);
+}
+.mobile-notes__heading {
+  padding: 0 var(--phone-pad);
+  margin: clamp(16px, 4.6cqh, 62px) 0 clamp(14px, 3.2cqh, 30px);
+}
+.mobile-notes__heading h1 {
+  margin: 0;
+  font: 740 clamp(35px, 11.1vw, 52px)/1.12 var(--phone-font);
+  letter-spacing: -.047em;
+}
+.mobile-notes__heading span {
+  padding: 8px 17px 0 0;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -.38px;
+}
+.mobile-notes__heading input {
+  width: 100%;
+  height: 48px;
+  border-bottom: 1px solid var(--phone-ring);
+  font: 600 23px var(--phone-font);
+  letter-spacing: -.6px;
+  caret-color: var(--accent);
+}
+.mobile-notes__heading input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.mobile-notes__heading input::placeholder, .mobile-notes__empty {
+  color: var(--ink-soft);
+}
+.mobile-notes__empty {
+  margin: 50px 0;
+  font: 400 var(--text-2xl) var(--font-ui);
+  text-align: center;
+}
+
+/* The row keeps vertical scrolling and pinch zoom. A swipe draws across each wrapped line. */
+.mobile-notes__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--phone-pad) 16px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent, black 9px, black calc(100% - 8px), transparent);
+}
+.mobile-notes__body::-webkit-scrollbar {
+  display: none;
+}
+.mobile-notes__body .start-prompt {
+  margin: 9px 0 16px;
+}
+.mobile-notes__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mobile-notes__row {
+  --gap: 15px;
+  --from: left;
+  --cross: 0%;
+  position: relative;
+  justify-content: flex-start;
+  gap: var(--gap);
+  width: 100%;
+  min-height: clamp(51px, 8.05cqh, 73px);
+  padding: 12px 15px 12px calc(var(--indent) * 16px);
+  text-align: left;
+  font: 500 19px/1.36 var(--phone-font);
+  letter-spacing: -.4px;
+  touch-action: pan-y pinch-zoom;
+  border-radius: var(--radius-md);
+}
+.mobile-notes__list li + li .mobile-notes__row::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto calc(27px + var(--gap));
+  border-top: 1px solid var(--phone-line);
+}
+.mobile-notes__tick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1.7px solid var(--phone-ring);
+  border-radius: 50%;
+  color: transparent;
+  transition: background-color .15s, color .15s, border-color .15s;
+}
+.mobile-notes__row[aria-checked="true"] {
+  --cross: 100%;
+  color: var(--ink-soft);
+}
+.mobile-notes__row[aria-checked="true"]:not([data-swipe="ready"]) .mobile-notes__tick,
+.mobile-notes__row[aria-checked="false"][data-swipe="ready"] .mobile-notes__tick {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.mobile-notes__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.mobile-notes__text span {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding: 0 3px;
+  margin: 0 -3px;
+  background: linear-gradient(179.5deg, transparent 30%, var(--accent) 39% 60%, transparent 69%)
+    var(--from) center / var(--cross) 6px no-repeat;
+}
+
+/* Glass rims pick up the selected appearance and accent, including changes in Settings. */
+.mobile-notes__glass {
+  --rim: #fffc;
+  --surface: color-mix(in srgb, var(--bg) 87%, white);
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(180deg, #ffffff16, transparent 45%), var(--surface);
+  box-shadow: 0 3px 8px #190e0712, 0 8px 15px -10px #170f0529,
+    inset 0 0 0 1px var(--rim), inset 0 2px 4px -2px var(--ink-decor);
+}
+:root[data-theme="dark"] .mobile-notes__glass {
+  --surface: color-mix(in srgb, var(--bg) 94%, white);
+  --rim: #ffffff32;
+}
+.mobile-notes__glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(118deg, #ffffff0d, transparent 57%, #ffffff08);
+  box-shadow: inset .6px .6px .8px var(--rim), inset -.6px -.6px 1px var(--rim),
+    inset 0 -4px 9px -8px #fff5;
+  pointer-events: none;
+}
+.mobile-notes__dock {
+  gap: 15px;
+  padding: 12px calc(var(--phone-pad) - 4px) max(4.1cqh, var(--phone-bottom));
+}
+.mobile-notes__dock > .mobile-notes__glass {
+  height: var(--phone-button);
+}
+.mobile-notes__dock > button {
+  flex: none;
+  width: var(--phone-button);
+}
+.mobile-notes button.mobile-notes__primary {
+  background-color: var(--accent);
+  background-image: linear-gradient(160deg, #fff2, transparent 64%);
+  color: var(--on-accent);
+}
+.mobile-notes__filters, .mobile-notes__entry {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  padding: 6px;
+}
+.mobile-notes__filters > span {
+  position: absolute;
+  z-index: -1;
+  inset: 6px auto 6px 6px;
+  width: calc((100% - 12px) / 3);
+  border-radius: inherit;
+  background: #fffffff2;
+  box-shadow: inset .6px .7px 1px #fff5, inset -.6px -.6px .6px #fff3, 0 2px 5px #170a0512;
+}
+:root[data-theme="dark"] .mobile-notes__filters > span {
+  background: linear-gradient(#ffffff3d, #ffffff24);
+}
+.mobile-notes__filters button {
+  flex: 1;
+  align-self: stretch;
+  border-radius: inherit;
+  font-size: var(--text-lg);
+  font-weight: 590;
+  letter-spacing: -.25px;
+}
+.mobile-notes__filters button[aria-pressed="true"] {
+  font-weight: 680;
+}
+.mobile-notes__entry:focus-within {
+  outline: 1.5px solid var(--accent);
+}
+.mobile-notes__entry textarea {
+  width: 100%;
+  padding: 11px 14px;
+  min-height: 44px;
+  outline: none;
+  resize: none;
+  font-size: 17px;
+  line-height: 22px;
+  letter-spacing: -.3px;
+  caret-color: var(--accent);
+}
+.mobile-notes__entry textarea::placeholder {
+  color: var(--ink);
+  opacity: .83;
+}
+
+/* The retry reserves its own space in the visible part of the screen. */
+.mobile-notes .undo-toast--stays {
+  position: static;
+  flex: none;
+  margin: 0 12px 6px;
+  border-radius: var(--radius-xl);
+  justify-content: space-between;
+  transform: none;
+  animation: none;
+}
+.mobile-notes .undo-toast__btn {
+  min-height: 44px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-notes__row:not([data-swipe]) .mobile-notes__text span {
+    transition: background-size 180ms var(--ease-out);
+  }
+  .mobile-notes__row[data-swipe="ready"] .mobile-notes__tick {
+    transform: scale(1.08);
+  }
+  .mobile-notes__filters > span {
+    transition: transform .24s var(--ease-out);
+  }
+  .mobile-notes button.mobile-notes__glass {
+    transition: transform .14s var(--ease-out);
+  }
+  .mobile-notes button.mobile-notes__glass:active {
+    transform: scale(1.04);
+  }
+}
+@container phone (max-height: 690px) {
+  .mobile-notes__header { padding-top: 5px; }
+  .mobile-notes__heading { margin: 18px 0 12px; }
+  .mobile-notes__dock { --phone-button: 56px; padding-bottom: max(24px, var(--phone-bottom)); }
+}
+@container phone (max-width: 350px) {
+  .mobile-notes__actions { gap: 3px; }
+  .mobile-notes__row { --gap: 12px; font-size: 17px; }
+  .mobile-notes__dock { --phone-button: 56px; gap: 10px; }
+  .mobile-notes__filters button { font-size: var(--text-md); }
+}
+@container phone (max-height: 495px) {
+  .mobile-notes__header { padding-top: 2px; }
+  .mobile-notes__heading { margin: 4px 0 6px; }
+  .mobile-notes__heading h1 { font-size: 30px; }
+  .mobile-notes__row { min-height: 48px; }
+  .mobile-notes__dock { --phone-button: 56px; padding-block: 8px var(--phone-bottom); }
+}
+@container phone (max-height: 405px) {
+  .mobile-notes__header {
+    position: absolute;
+    right: var(--phone-pad);
+    top: env(safe-area-inset-top);
+    padding: 2px 0;
+  }
+  .mobile-notes__brand, .mobile-notes__heading span { display: none; }
+  .mobile-notes__heading {
+    min-height: 46px;
+    padding-right: calc(var(--phone-pad) + 155px);
+  }
+  .mobile-notes__heading h1 { font-size: 26px; }
+  .mobile-notes__heading input { font-size: 17px; }
+}
