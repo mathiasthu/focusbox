@@ -9,11 +9,19 @@ import { mendText } from "./cutText";
 // TipTap document JSON (shape varies); null until the user has typed anything.
 export type NotesDoc = Record<string, unknown> | null;
 
+/** A browser edit and the last synced note the user saw when making it. */
+export interface NoteEdit {
+  base: string;
+  at: number;
+}
+
 export interface AppState {
   // Canonical task model carries sync metadata (order/updated_at/tombstone); the UI
   // projects a slim {id,text,done} view via taskMap.visibleTasks().
   tasks: SyncedTask[];
   notesDoc: NotesDoc;
+  /** Browser only. Saved in the same write as a local edit, cleared when the note is replaced. */
+  noteEdit?: NoteEdit;
 }
 
 export interface LoadedState extends AppState {
@@ -116,7 +124,13 @@ export function readBrowserState(): LoadedState | null {
   const raw = localStorage.getItem(LS_KEY);
   if (!raw) return null;
   const parsed = parseRecord(raw);
-  return parsed ? checked(parsed.tasks, parsed.notesDoc) : { tasks: [], notesDoc: null, notesDamaged: true };
+  if (!parsed) return { tasks: [], notesDoc: null, notesDamaged: true };
+  const state = checked(parsed.tasks, parsed.notesDoc);
+  const edit = parsed.noteEdit as Partial<NoteEdit> | null;
+  if (state.notesDoc && typeof edit?.base === "string" && typeof edit.at === "number" && Number.isSafeInteger(edit.at)) {
+    state.noteEdit = { base: edit.base, at: edit.at };
+  }
+  return state;
 }
 
 /** The browser's record, or null when it isn't one: every save would fail on it, so that is
@@ -242,7 +256,7 @@ export async function setNotesAside(): Promise<void> {
   if (notes == null) return;
   // Two writes: the copy first, so a full storage can never cost the notes.
   await saveAside(withAside(list, notes, owner));
-  localStorage.setItem(LS_KEY, JSON.stringify({ ...current, notesDoc: null }));
+  localStorage.setItem(LS_KEY, JSON.stringify({ ...current, notesDoc: null, noteEdit: undefined }));
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -275,6 +289,8 @@ export function stopSaving(): void {
 /** Debounced, partial save. Call freely on every change. */
 export function saveState(partial: Partial<AppState>): void {
   if (isDemo() || stopped) return; // ephemeral demo: never persist
+  // A received note supersedes any local edit, including one still waiting to be written.
+  if ("notesDoc" in partial) partial = { noteEdit: undefined, ...partial };
   pending = { ...pending, ...partial };
   Object.assign(newest, partial);
   if (saveTimer) clearTimeout(saveTimer);
@@ -329,7 +345,10 @@ async function write(): Promise<boolean> {
     // Keep it for the next try, unless something newer is already waiting or was written.
     const again: Partial<AppState> = {};
     if ("tasks" in toWrite) again.tasks = newest.tasks;
-    if ("notesDoc" in toWrite) again.notesDoc = newest.notesDoc;
+    if ("notesDoc" in toWrite) {
+      again.notesDoc = newest.notesDoc;
+      again.noteEdit = newest.noteEdit;
+    }
     pending = { ...again, ...pending };
     onFailing?.(true);
     return false;

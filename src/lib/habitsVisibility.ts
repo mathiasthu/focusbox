@@ -23,3 +23,15 @@ export function storeHabitsEnabled(on: boolean): void {
   if (isDemo()) return;
   localStorage.setItem(KEY, on ? "1" : "0");
 }
+
+// Older web builds wrote the desktop column's default even on a phone, where it
+// had no effect. Keep a separate choice so rotating cannot change either one.
+const PHONE_KEY = "focusbox-phone-habits-enabled";
+
+export function getPhoneHabitsEnabled(): boolean {
+  return !isDemo() && localStorage.getItem(PHONE_KEY) !== "0";
+}
+
+export function storePhoneHabitsEnabled(on: boolean): void {
+  if (!isDemo()) localStorage.setItem(PHONE_KEY, on ? "1" : "0");
+}

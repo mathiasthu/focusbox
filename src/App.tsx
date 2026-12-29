@@ -83,6 +83,7 @@ import {
   watchOverwrites,
   watchSaving,
   type NotesDoc,
+  type NoteEdit,
 } from "./lib/store";
 import ErrorScreen from "./components/ErrorScreen";
 import { getFocusedTask, clearFocused, markFocusedDone, clearDone } from "./lib/focusedLine";
@@ -114,9 +115,9 @@ import {
 } from "./lib/accent";
 import { getPlayerVisible, storePlayerVisible } from "./lib/spotify";
 import { getShowTasks, storeShowTasks } from "./lib/tasksVisibility";
-import { getHabitsEnabled, storeHabitsEnabled } from "./lib/habitsVisibility";
-import { flushHabits, loadHabits, saveHabits } from "./lib/habitsStore";
-import { dayKey, type Habit } from "./lib/habits";
+import { getHabitsEnabled, getPhoneHabitsEnabled, storeHabitsEnabled, storePhoneHabitsEnabled } from "./lib/habitsVisibility";
+import { flushHabits, loadHabits, saveHabits, watchHabitSaving, type HabitSaveIssue } from "./lib/habitsStore";
+import { dayKey, isDone, toggleDay, type Habit } from "./lib/habits";
 import { getMenubarTimer, storeMenubarTimer } from "./lib/trayVisibility";
 import {
   getChime,
@@ -194,9 +195,10 @@ export default function App() {
   // The stored notes can't be opened: the recovery screen shows instead, and nothing is saved.
   const [notesDamaged, setNotesDamaged] = useState(false);
   const [saveFailing, setSaveFailing] = useState(false);
-  const [mobileWeb, setMobileWeb] = useState(
-    () => !isTauri && window.matchMedia("(max-width: 700px)").matches,
-  );
+  const [habitSaveIssue, setHabitSaveIssue] = useState<HabitSaveIssue>(null);
+  // A phone turned sideways can be wider than the compact layout's breakpoint.
+  const phoneSize = useMedia("(max-width: 700px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)");
+  const mobileWeb = !isTauri && phoneSize;
   // The new look (Settings > General, after a restart). Same data and same plumbing; only what is
   // drawn differs. The phone page and the demo keep the classic one.
   const dot = runningDesign === "dot" && !mobileWeb && !demo;
@@ -220,8 +222,15 @@ export default function App() {
   // device-local (habitsVisibility.ts), and it is NOT in the settings blob. `habits` is
   // the full list including tombstones. `today` is the local day key, refreshed below so
   // the column rolls over at midnight while the app stays open.
-  const [habitsEnabled, setHabitsEnabled] = useState<boolean>(getHabitsEnabled);
+  const [desktopHabits, setDesktopHabits] = useState(getHabitsEnabled);
+  const [phoneHabits, setPhoneHabits] = useState(getPhoneHabitsEnabled);
+  const habitsEnabled = mobileWeb ? phoneHabits : desktopHabits;
   const [habits, setHabits] = useState<Habit[]>([]);
+  const habitsNow = useRef(habits);
+  function putHabits(next: Habit[]) {
+    habitsNow.current = next;
+    setHabits(next);
+  }
   const [today, setToday] = useState(() => dayKey(new Date()));
   // Today view (desktop only, default Off). Device-local like the habits switch, never
   // synced. Secrets stay in the Keychain behind today.rs; see lib/todaySettings.ts.
@@ -267,7 +276,9 @@ export default function App() {
   // came from. Set together with the state and nowhere else: a render that was already under way
   // must not put an older version back.
   const notesNow = useRef<NotesDoc>(notesDoc);
-  function putNotes(next: NotesDoc) {
+  const noteEdit = useRef<NoteEdit | undefined>(undefined);
+  function putNotes(next: NotesDoc, edit?: NoteEdit) {
+    noteEdit.current = edit;
     notesNow.current = next;
     setNotesDoc(next);
   }
@@ -303,14 +314,6 @@ export default function App() {
   const [newTaskPrompt, setNewTaskPrompt] = useState<{ pos: number; text: string } | null>(null);
   const guardOn = guardSupported && guardPrefs.enabled;
 
-  useEffect(() => {
-    if (isTauri) return;
-    const media = window.matchMedia("(max-width: 700px)");
-    const onChange = () => setMobileWeb(media.matches);
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, []);
-
   // Cloud sync (optional). getLocal reads current state; onMerged applies a merged
   // result back. The hook keeps both in refs, so passing fresh closures each render
   // is safe and avoids stale state.
@@ -319,8 +322,9 @@ export default function App() {
     getLocal: () => ({
       tasks: tasksNow.current,
       notesDoc: notesNow.current,
+      noteEdit: noteEdit.current,
       editingNotes: !!editorRef.current?.isFocused,
-      habits,
+      habits: habitsNow.current,
       settings: { theme: themeMode, accent, spotifyEnabled: playerVisible, showTasks, menubarTimer, chime, chimeSound },
     }),
     onMerged: (m) => {
@@ -344,8 +348,8 @@ export default function App() {
       // merge can't land before the local list was read and folded into getLocal. If that
       // load failed, saveHabits stays a no-op and the unreadable stored value is left as
       // it is; the merged list is shown for this session but not written.
-      if (JSON.stringify(m.habits) !== JSON.stringify(habits)) {
-        setHabits(m.habits);
+      if (JSON.stringify(m.habits) !== JSON.stringify(habitsNow.current)) {
+        putHabits(m.habits);
         saveHabits(m.habits);
       }
       // Apply merged settings via the RAW setters (no notify → no sync loop).
@@ -432,6 +436,7 @@ export default function App() {
   // that sync, but couldn't yet: what the other one typed becomes a backup copy.
   useEffect(() => {
     watchSaving(setSaveFailing);
+    watchHabitSaving(setHabitSaveIssue);
     watchOverwrites((doc) => {
       sync.keepOverwrittenNote(doc).catch((e: unknown) => {
         console.error("Focusbox: couldn't keep a copy of the note from another tab.", e);
@@ -439,6 +444,7 @@ export default function App() {
     });
     return () => {
       watchSaving(null);
+      watchHabitSaving(null);
       watchOverwrites(null);
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -452,9 +458,9 @@ export default function App() {
       if (!active) return;
       if (state.notesDamaged) return setNotesDamaged(true); // never `loaded`: no sync, no saves
       putTasks(state.tasks);
-      putNotes(state.notesDoc);
+      putNotes(state.notesDoc, state.noteEdit);
       notesThree.baseline(state.notesDoc);
-      setHabits(savedHabits);
+      putHabits(savedHabits);
       setLoaded(true);
     });
     return () => {
@@ -561,10 +567,15 @@ export default function App() {
     storeLeftTab(leftTab);
   }, [leftTab]);
 
-  // Persist the "habit tracker" preference.
-  useEffect(() => {
-    storeHabitsEnabled(habitsEnabled);
-  }, [habitsEnabled]);
+  function changeHabitsEnabled(on: boolean) {
+    if (mobileWeb) {
+      setPhoneHabits(on);
+      storePhoneHabitsEnabled(on);
+    } else {
+      setDesktopHabits(on);
+      storeHabitsEnabled(on);
+    }
+  }
 
   // Keep `today` right while the app stays open for days: re-check every minute and
   // whenever the window regains focus. Same-string updates are no-ops, so this is cheap.
@@ -574,9 +585,11 @@ export default function App() {
     const refresh = () => setToday(dayKey(new Date()));
     refresh();
     const timer = setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
     window.addEventListener("focus", refresh);
     return () => {
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("focus", refresh);
     };
   }, [habitsEnabled, demo, dot]);
@@ -755,8 +768,8 @@ export default function App() {
     // A step of Today's 3 ticked or unticked here goes on to Todoist (only while Today is on).
     notesThree.noteChanged(next);
     putNotes(next);
-    saveState({ notesDoc: next });
-    sync.notifyNotesChanged(Date.now());
+    noteEdit.current = sync.notifyNotesChanged(Date.now(), mobileWeb);
+    saveState({ notesDoc: next, noteEdit: noteEdit.current });
   }
 
   // End-of-session reset (fired only when the timer ran out): drop the marked
@@ -911,10 +924,22 @@ export default function App() {
   // Saved from here, not from an effect on `habits`: an effect would also write the
   // empty initial value. Notifies sync like updateTasks does.
   function updateHabits(next: Habit[]) {
-    setHabits(next);
+    putHabits(next);
     saveHabits(next);
     sync.notifyHabitsChanged();
   }
+  function togglePhoneHabit(expected: Habit) {
+    const current = habitsNow.current;
+    const now = Date.now();
+    const day = dayKey(new Date(now));
+    // A sync may have replaced the list between painting the button and the tap.
+    // Never put back an older list, undo that same tick or resurrect a deletion.
+    const habit = current.find((h) => h.id === expected.id);
+    if (!habit || habit.deleted || isDone(habit, day) !== isDone(expected, today)) return;
+    if (day !== today) setToday(day);
+    updateHabits(current.map((h) => h === habit ? toggleDay(h, day, now) : h));
+  }
+
   // Undoable habit delete: the tombstone is only written once the 5s Undo window passes
   // (or the page hides), because a tombstone is final in sync. See useHabitDelete.
   const habitDelete = useHabitDelete(habits, updateHabits, () => void flushHabits());
@@ -1360,7 +1385,7 @@ export default function App() {
   const columns = useColumnLayout((habitsEnabled && !mobileWeb && !demo) || todayOn, !mobileWeb);
 
   if (notesDamaged) return <ErrorScreen notes />;
-  if (!loaded) {
+  if (!loaded || (mobileWeb && !demo && !sync.ready)) {
     return <div className="loading">Loading…</div>;
   }
 
@@ -1418,15 +1443,19 @@ export default function App() {
     />
   );
   const syncNotice = <SyncNotice expired={sync.signInExpired} onLogIn={() => openSettings("account")} />;
-  const saveNotice = saveFailing && (
+  const saveNotice = saveFailing || habitSaveIssue === "retry" ? (
     <UndoToast
       message="Your last changes aren't saved on this device"
       actionLabel="Try again"
-      onAction={() => void flushState()}
+      onAction={() => void Promise.all([flushState(), flushHabits()])}
       stays
       lifted={updatePopup}
     />
-  );
+  ) : habitSaveIssue === "unreadable" ? (
+    <div className="undo-toast undo-toast--stays" role="alert">
+      Focusbox couldn’t read the habits on this device. Changes can’t be saved here.
+    </div>
+  ) : null;
   const notesPane = (
     <Notes
       doc={notesDoc}
@@ -1561,6 +1590,9 @@ export default function App() {
       {dot ? null : mobileWeb ? (
         <MobileNotesChecklist
           key={sync.email}
+          tracker={habitsEnabled && !demo
+            ? { habits, today, pendingIds: habitDelete.pendingIds, onToggle: togglePhoneHabit }
+            : undefined}
           draftCache={phoneDraft}
           settingsOpen={settingsOpen}
           saveNotice={saveNotice}
@@ -1684,6 +1716,7 @@ export default function App() {
       {settingsOpen && (
         <Settings
           open={settingsOpen}
+          mobileWeb={mobileWeb}
           onCheckUpdates={updatesSupported() && !demo ? checkUpdatesNow : undefined}
           onInstallUpdate={restartToUpdate}
           initialSection={settingsSection}
@@ -1698,7 +1731,7 @@ export default function App() {
           todayOn={todayOn}
           onShowTasksChange={changeShowTasks}
           habitsEnabled={habitsEnabled}
-          onHabitsEnabledChange={setHabitsEnabled}
+          onHabitsEnabledChange={changeHabitsEnabled}
           menubarTimer={menubarTimer}
           onMenubarTimerChange={changeMenubarTimer}
           chime={chime}

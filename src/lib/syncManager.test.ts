@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { createAccount, initCrypto } from "./crypto";
+import { appendNoteItem, setNoteItemDone } from "./mobileNotes";
 import {
   ApiError,
   ConflictError,
@@ -323,6 +324,7 @@ function makeDevice(
   install?: Install,
   /** browser tabs: the saved session they all share */
   sharedSession?: { value: SyncPersist | null },
+  debounceMs = 0,
 ): Device {
   const shared = install ?? makeInstall(local);
   const state: LocalSnapshot = shared.state;
@@ -332,7 +334,7 @@ function makeDevice(
   const mgr = new SyncManager({
     api,
     now,
-    debounceMs: 0,
+    debounceMs,
     persist: {
       load: async () => persist.value,
       save: async (p) => {
@@ -2401,6 +2403,134 @@ describe("SyncManager: closing the app before it could sync", () => {
     return { a, b, install };
   }
 
+  async function phonePull(kind: "bullet" | "checkbox") {
+    const api = new FakeBackend();
+    const { scheduler } = makeFakeScheduler();
+    const initial = kind === "bullet" ? appendNoteItem(null, "Sample") : {
+      type: "doc", content: [{ type: "taskList", content: [
+        { type: "taskItem", attrs: { checked: false }, content: doc("Sample").content },
+      ] }],
+    };
+    const install = makeInstall({ notesDoc: initial });
+    const session = { value: null as SyncPersist | null };
+    const openPhone = () => makeDevice(api, "phone", undefined, scheduler, install, session);
+    const phone = openPhone();
+    const desktop = makeDevice(api, "desktop", undefined, scheduler);
+    const email = "phone@example.com";
+    await phone.mgr.signup(email, "pw");
+    await desktop.mgr.login(email, "pw");
+    const checked = setNoteItemDone(desktop.local.notesDoc, [0, 0], true);
+    desktop.local.notesDoc = checked;
+    desktop.mgr.notifyNotesChanged(now());
+    await desktop.mgr.syncNow();
+    await phone.mgr.syncNow();
+    expect(phone.local.notesDoc).toEqual(checked);
+    return { api, email, phone, desktop, initial, checked, openPhone, session };
+  }
+
+  it.each(["bullet", "checkbox"] as const)("a phone untick of a synced %s survives closing before upload", async (kind) => {
+    const { api, email, phone, desktop, initial, openPhone } = await phonePull(kind);
+    phone.local.notesDoc = setNoteItemDone(phone.local.notesDoc, [0, 0], false);
+    phone.local.noteEdit = phone.mgr.notifyNotesChanged(now());
+    expect(phone.local.notesDoc).toEqual(initial);
+    // Page hide saves the local edit, but the upload timer never fires.
+    await openPhone().mgr.init();
+    await desktop.mgr.syncNow();
+    expect(desktop.local.notesDoc).toEqual(initial);
+    expect(api.conflictKeys(email)).toHaveLength(0);
+  });
+
+  it("keeps an untick when the preceding tick reached the server but its reply was lost", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const session = { value: null as SyncPersist | null };
+    const initial = appendNoteItem(null, "Tripod");
+    const install = makeInstall({ notesDoc: initial });
+    const phone = makeDevice(api, "phone", undefined, fk.scheduler, install, session);
+    const email = "late-reply@example.com";
+    await phone.mgr.signup(email, "pw");
+    const before = api.pushes;
+    const release = hold(api, "pushBlob");
+    phone.local.notesDoc = setNoteItemDone(initial, [0, 0], true);
+    phone.local.noteEdit = phone.mgr.notifyNotesChanged(now(), true);
+    const sending = phone.mgr.flushPending();
+    await flush();
+    expect(api.pushes).toBe(before + 1);
+    phone.local.notesDoc = setNoteItemDone(phone.local.notesDoc, [0, 0], false);
+    phone.local.noteEdit = phone.mgr.notifyNotesChanged(now(), true);
+    expect(phone.local.notesDoc).toEqual(initial);
+    // Only the saved state survives closing, including the old sync metadata.
+    const reopened = makeDevice(api, "phone", undefined, fk.scheduler,
+      makeInstall(JSON.parse(JSON.stringify(phone.local))), { value: JSON.parse(JSON.stringify(session.value)) });
+    await reopened.mgr.init();
+    release();
+    await sending;
+    expect(reopened.local.notesDoc).toEqual(initial);
+    expect((await notesOf(api, email)).note).toEqual(initial);
+  });
+
+  it("keeps an unseen remote note when saving a background pull fails and the user edits", async () => {
+    const api = new FakeBackend();
+    const email = "full-device@example.com";
+    const { a, b } = await twoDevices(api, email);
+    b.local.notesDoc = doc("from phone");
+    b.mgr.notifyNotesChanged(now());
+    await b.mgr.syncNow();
+    a.ctl.failSave = true;
+    await a.mgr.checkForUpdates();
+    expect(a.mgr.snapshot().status).toBe("error");
+    expect(a.local.notesDoc).toEqual(doc("one"));
+    a.ctl.failSave = false;
+    a.local.notesDoc = doc("on desk");
+    a.mgr.notifyNotesChanged(now());
+    await a.mgr.syncNow();
+    const result = await notesOf(api, email);
+    expect(result.note).toEqual(doc("on desk"));
+    expect(result.copies).toContainEqual(doc("from phone"));
+  });
+
+  it("never marks an edit as based on a note that is still arriving", async () => {
+    const { phone, desktop } = await phonePull("checkbox");
+    desktop.local.notesDoc = doc("another line");
+    desktop.mgr.notifyNotesChanged(now());
+    await desktop.mgr.syncNow();
+    let during: LocalSnapshot["noteEdit"];
+    phone.ctl.duringSave = () => {
+      phone.local.notesDoc = doc("typed while saving");
+      during = phone.mgr.notifyNotesChanged(now());
+    };
+    await phone.mgr.syncNow();
+    expect(during).toBeTruthy();
+    expect(during?.base).toBe(phone.mgr.notifyNotesChanged(now())?.base);
+  });
+
+  it.each(["missing", "older version", "other session", "other account"] as const)(
+    "an interrupted incoming save keeps the desktop tick with %s edit evidence", async (reason) => {
+      const start = clock;
+      const { phone, desktop, initial, checked, openPhone, session } = await phonePull("checkbox");
+      // The app closed before the pulled note reached disk. A stale edit record must not
+      // promote the previous note, even when its words exactly match a deliberate untick.
+      phone.local.notesDoc = initial;
+      if (reason !== "missing") {
+        phone.local.noteEdit = phone.mgr.notifyNotesChanged(now());
+        expect(phone.local.noteEdit).toBeTruthy();
+        if (reason === "older version") session.value!.state.versions.notes--;
+        if (reason === "other session") session.value!.deviceId = "different-session";
+        if (reason === "other account") {
+          // Another account with matching timestamps, device ID and note contents.
+          clock = start;
+          const other = await phonePull("checkbox");
+          expect(other.session.value!.state).toEqual(session.value!.state);
+          phone.local.noteEdit = other.phone.mgr.notifyNotesChanged(now());
+        }
+      }
+      await openPhone().mgr.init();
+      await desktop.mgr.syncNow();
+      expect(phone.local.notesDoc).toEqual(checked);
+      expect(desktop.local.notesDoc).toEqual(checked);
+    },
+  );
+
   it("text typed just before is still there, and is uploaded", async () => {
     const api = new FakeBackend();
     const { a, install } = await twoDevices(api, "quit@e.com");
@@ -2975,5 +3105,232 @@ describe("SyncManager: damaged notes set aside earlier (24)", () => {
     expect(install.state.tasks.map((t) => t.id)).toEqual(["ok"]);
     expect(install.state.notesDoc).toBeNull();
     expect(install.owner.value.stash.old.notesDoc).toEqual(bad);
+  });
+});
+
+describe("SyncManager: updates while both screens stay open", () => {
+  it("downloads just the edited list and any other list that changed remotely", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const a = makeDevice(api, "phone", { notesDoc: doc("one") }, fk.scheduler);
+    await a.mgr.signup("fast@example.com", "pw");
+    const b = makeDevice(api, "desk", undefined, fk.scheduler);
+    await b.mgr.login("fast@example.com", "pw");
+    const read = api.getBlob.bind(api);
+    const reads: string[] = [];
+    api.getBlob = (t, key) => { reads.push(key); return read(t, key); };
+
+    a.local.notesDoc = doc("two");
+    a.mgr.notifyNotesChanged(now(), true);
+    await a.mgr.flushPending();
+    expect(reads).toEqual(["notes"]);
+    b.local.tasks = [task("from desk")];
+    b.mgr.notifyTasksChanged();
+    await b.mgr.flushPending();
+    reads.length = 0;
+    a.local.habits = [{ id: "1", name: "Read", order: 0, created_at: 1, updated_at: 1, meta_at: 1, days: {} }];
+    a.mgr.notifyHabitsChanged();
+    await a.mgr.flushPending();
+    expect(reads.sort()).toEqual(["habits", "tasks"]);
+    expect(a.local.tasks[0].text).toBe("from desk");
+
+    reads.length = 0;
+    a.mgr.notifyNotesChanged(now(), true);
+    a.mgr.notifyHabitsChanged();
+    await a.mgr.flushPending();
+    expect(reads).toHaveLength(4); // multiple local changes need a full pass
+    reads.length = 0;
+    a.mgr.notifyNotesChanged(now(), true);
+    await a.mgr.syncNow();
+    expect(reads).toHaveLength(4); // explicit sync always verifies the full account
+  });
+
+  it("coalesces a run of quick taps but caps the wait and respects rate limiting", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const a = makeDevice(api, "phone", {}, fk.scheduler, undefined, undefined, 800);
+    await a.mgr.signup("burst@example.com", "pw");
+    a.mgr.notifyNotesChanged(now(), true);
+    expect(fk.lastMs()).toBeLessThan(200);
+    await fk.runNext();
+    clock += 210;
+    a.mgr.notifyNotesChanged(now(), true);
+    expect(fk.lastMs()).toBeGreaterThan(300);
+    for (let i = 0; i < 7; i++) {
+      clock += 200;
+      a.mgr.notifyNotesChanged(now(), true);
+    }
+    expect(fk.pending()).toBe(1);
+    expect(fk.lastMs()).toBeLessThan(180);
+    const read = api.getManifest.bind(api);
+    api.getManifest = async () => { throw new ApiError(429, "back off"); };
+    await fk.runNext();
+    expect(fk.lastMs()).toBe(2000);
+    a.local.notesDoc = doc("last tap");
+    a.mgr.notifyNotesChanged(now(), true);
+    expect(fk.lastMs()).toBe(2000);
+    expect(fk.pending()).toBe(1);
+    api.getManifest = read;
+    await fk.runNext();
+    expect(a.mgr.snapshot().notUploaded).toBe(false);
+    expect((await notesOf(api, "burst@example.com")).note).toEqual(doc("last tap"));
+  });
+
+  it("pulls the edited note without a focus event, then leaves an unchanged session alone", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const phone = makeDevice(api, "phone", { notesDoc: doc("first") }, fk.scheduler);
+    const desk = makeDevice(api, "desk");
+    await phone.mgr.signup("open@example.com", "pw");
+    await desk.mgr.login("open@example.com", "pw");
+    phone.local.notesDoc = doc("second");
+    phone.mgr.notifyNotesChanged(now(), true);
+    await fk.runNext();
+
+    const reads: string[] = [];
+    const read = api.getBlob.bind(api);
+    const list = api.getManifest.bind(api);
+    let checks = 0;
+    api.getBlob = (t, key) => { reads.push(key); return read(t, key); };
+    api.getManifest = (t) => { checks++; return list(t); };
+    await desk.mgr.checkForUpdates();
+    expect(desk.local.notesDoc).toEqual(doc("second"));
+    expect(checks).toBe(1);
+    expect(reads).toEqual(["notes"]);
+    const status = desk.mgr.snapshot();
+    const saved = desk.persist.value;
+    await desk.mgr.checkForUpdates();
+    expect(desk.mgr.snapshot()).toEqual(status);
+    expect(desk.persist.value).toBe(saved);
+    expect(checks).toBe(2);
+    expect(reads).toEqual(["notes"]);
+  });
+
+  it("a delayed check never blocks an edit, never overlaps another check, and cannot roll it back", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const a = makeDevice(api, "phone", { notesDoc: doc("one") }, fk.scheduler);
+    await a.mgr.signup("slow-check@example.com", "pw");
+    const end = hold(api, "getManifest");
+    const read = api.getManifest.bind(api);
+    let calls = 0;
+    api.getManifest = (t) => { calls++; return read(t); };
+    const checking = a.mgr.checkForUpdates();
+    await flush();
+    await a.mgr.checkForUpdates();
+    expect(calls).toBe(1);
+    a.local.notesDoc = doc("two");
+    a.mgr.notifyNotesChanged(now(), true);
+    await a.mgr.checkForUpdates();
+    expect(calls).toBe(1);
+    await fk.runNext();
+    expect(a.mgr.snapshot().notUploaded).toBe(false);
+    expect(calls).toBe(2);
+    end();
+    await checking;
+    expect(a.mgr.snapshot().status).toBe("idle");
+    expect(a.local.notesDoc).toEqual(doc("two"));
+    expect((await notesOf(api, "slow-check@example.com")).note).toEqual(doc("two"));
+  });
+
+  it("skips a busy, paused or signed-out device and drops a reply delivered after logout", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "desk");
+    const list = api.getManifest.bind(api);
+    let checks = 0;
+    api.getManifest = (t) => { checks++; return list(t); };
+    await a.mgr.checkForUpdates();
+    expect(checks).toBe(0);
+    await a.mgr.signup("paused-check@example.com", "pw");
+    api.billingEnabled = true;
+    api.syncAllowed = false;
+    await a.mgr.refreshAccount();
+    checks = 0;
+    await a.mgr.checkForUpdates();
+    expect(checks).toBe(0);
+    api.syncAllowed = true;
+    await a.mgr.refreshAccount();
+    const release = hold(api, "getManifest");
+    const sync = a.mgr.syncNow();
+    await flush();
+    await a.mgr.checkForUpdates();
+    expect(checks).toBe(1);
+    release();
+    await sync;
+    const releasePoll = hold(api, "getManifest");
+    const pending = a.mgr.checkForUpdates();
+    await flush();
+    expect(checks).toBe(2);
+    await a.mgr.logout();
+    releasePoll();
+    await pending;
+    expect(a.mgr.snapshot().status).toBe("signed-out");
+    expect(a.persist.value).toBeNull();
+  });
+
+  it("honors offline backoff and the normal sign-in refresh", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const a = makeDevice(api, "phone", {}, fk.scheduler);
+    await a.mgr.signup("retry-check@example.com", "pw");
+    api.transientFail = 1;
+    await a.mgr.checkForUpdates();
+    expect(a.mgr.snapshot().status).toBe("error");
+    expect(fk.lastMs()).toBe(2000);
+    await a.mgr.checkForUpdates();
+    expect(a.mgr.snapshot().status).toBe("error");
+    await fk.runNext();
+    expect(a.mgr.snapshot().status).toBe("idle");
+    const old = a.persist.value?.refreshToken;
+    // Keep the access token invalid until the normal authentication path has renewed it.
+    const read = api.getManifest.bind(api);
+    const access = a.persist.value?.accessToken;
+    api.getManifest = async (t) => {
+      if (t === access) throw new UnauthorizedError();
+      return read(t);
+    };
+    await a.mgr.checkForUpdates();
+    expect(a.persist.value?.refreshToken).not.toBe(old);
+    expect(a.mgr.snapshot().status).toBe("idle");
+  });
+
+  it("reports a missing key as a rollback even when no version increased", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "desk", { notesDoc: doc("safe") });
+    await a.mgr.signup("missing-check@example.com", "pw");
+    api.blobs.get("missing-check@example.com")!.delete("notes");
+    const before = api.pushes;
+    await a.mgr.checkForUpdates();
+    expect(a.mgr.snapshot().status).toBe("error");
+    expect(a.mgr.snapshot().lastError).toContain("didn't match");
+    expect(a.local.notesDoc).toEqual(doc("safe"));
+    expect(api.pushes).toBe(before);
+  });
+
+  it("coalesces taps, uploads pending edits on hide, and never flushes an idle window", async () => {
+    const api = new FakeBackend();
+    const fk = makeFakeScheduler();
+    const a = makeDevice(api, "phone", {}, fk.scheduler, undefined, undefined, 800);
+    await a.mgr.signup("quick-check@example.com", "pw");
+    a.mgr.notifyNotesChanged(now());
+    expect(fk.lastMs()).toBe(800);
+    a.mgr.notifyNotesChanged(now(), true);
+    expect(fk.pending()).toBe(1);
+    expect(fk.lastMs()).toBeLessThanOrEqual(180);
+    a.local.notesDoc = doc("off");
+    a.mgr.notifyNotesChanged(now(), true);
+    expect(fk.pending()).toBe(1);
+    await a.mgr.flushPending();
+    expect(fk.pending()).toBe(0);
+    expect(a.mgr.snapshot().notUploaded).toBe(false);
+    const saved = a.persist.value;
+    await a.mgr.flushPending();
+    expect(a.persist.value).toBe(saved);
+    a.mgr.notifyHabitsChanged();
+    expect(fk.lastMs()).toBe(420); // still part of the burst
+    await a.mgr.flushPending();
+    clock += 1000;
+    a.mgr.notifyHabitsChanged();
+    expect(fk.lastMs()).toBeLessThanOrEqual(180);
   });
 });

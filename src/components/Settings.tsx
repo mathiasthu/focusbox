@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
+import { useMedia } from "../hooks/useMedia";
 import type { ThemeMode } from "../lib/theme";
 import { ACCENTS, type AccentId } from "../lib/accent";
 import type { Circle } from "../lib/design";
@@ -62,6 +63,7 @@ const MODES: { value: ThemeMode; label: string }[] = [
 
 interface Props {
   open: boolean;
+  mobileWeb?: boolean;
   /** Section to show each time the dialog opens (default General). */
   initialSection?: SettingsSectionId;
   onClose: () => void;
@@ -162,6 +164,7 @@ function UpdateCheck({ onCheck, onInstall }: { onCheck: () => Promise<string | n
 
 function SettingsDialog({
   open,
+  mobileWeb = false,
   initialSection,
   onClose,
   onCheckUpdates,
@@ -202,6 +205,7 @@ function SettingsDialog({
   onCircleChange,
   design,
 }: Props) {
+  const horizontalTabs = useMedia("(max-width: 600px)");
   const [section, setSection] = useState<SettingsSectionId | undefined>(initialSection);
 
   useEffect(() => {
@@ -215,7 +219,7 @@ function SettingsDialog({
 
   if (!open) return null;
 
-  const visible = visibleSections({ todayAvailable: !!today, guardAvailable, demo });
+  const visible = visibleSections({ todayAvailable: !!today, guardAvailable, demo, mobileWeb });
   const current = resolveSection(section, visible);
   const labelOf = (id: SettingsSectionId) => SETTINGS_SECTIONS.find((x) => x.id === id)?.label ?? id;
 
@@ -247,7 +251,7 @@ function SettingsDialog({
 
         <div className="settings__layout">
           <nav className="settings__nav" aria-label="Settings sections" onKeyDown={onNavKey}>
-            <div role="tablist" aria-orientation="vertical" className="settings__tabs">
+            <div role="tablist" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} className="settings__tabs">
               {visible.map((id) => (
                 <button
                   key={id}
@@ -406,30 +410,32 @@ function SettingsDialog({
               </div>
             )}
 
-            <div className={`setting${todayOn ? " setting--col" : ""}`}>
-              <div className="setting__row">
-                <span className="setting__label">Tasks</span>
-                <div className="segmented" role="group" aria-label="Tasks">
-                  <button
-                    type="button"
-                    className={`segmented__opt${showTasks ? " segmented__opt--active" : ""}`}
-                    aria-pressed={showTasks}
-                    onClick={() => onShowTasksChange(true)}
-                  >
-                    On
-                  </button>
-                  <button
-                    type="button"
-                    className={`segmented__opt${!showTasks ? " segmented__opt--active" : ""}`}
-                    aria-pressed={!showTasks}
-                    onClick={() => onShowTasksChange(false)}
-                  >
-                    Off
-                  </button>
+            {!mobileWeb && (
+              <div className={`setting${todayOn ? " setting--col" : ""}`}>
+                <div className="setting__row">
+                  <span className="setting__label">Tasks</span>
+                  <div className="segmented" role="group" aria-label="Tasks">
+                    <button
+                      type="button"
+                      className={`segmented__opt${showTasks ? " segmented__opt--active" : ""}`}
+                      aria-pressed={showTasks}
+                      onClick={() => onShowTasksChange(true)}
+                    >
+                      On
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented__opt${!showTasks ? " segmented__opt--active" : ""}`}
+                      aria-pressed={!showTasks}
+                      onClick={() => onShowTasksChange(false)}
+                    >
+                      Off
+                    </button>
+                  </div>
                 </div>
+                {todayOn && <span className="setting__hint">Focusbox's own task list. With the Today view on, your Todoist tasks show instead.</span>}
               </div>
-              {todayOn && <span className="setting__hint">Focusbox's own task list. With the Today view on, your Todoist tasks show instead.</span>}
-            </div>
+            )}
 
             {/* Desktop only. Unlike most rows here, this one isn't synced — it registers
                 a login item on THIS machine (see autostart.ts), hence the hint. */}

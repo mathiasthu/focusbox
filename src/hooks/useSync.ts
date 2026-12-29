@@ -5,7 +5,7 @@ import { SYNC_API_URL } from "../lib/config";
 import { eraseDevice } from "../lib/eraseDevice";
 import { checkPassword } from "../lib/passwordPolicy";
 import { flushHabits, stopSavingHabits } from "../lib/habitsStore";
-import { flushState, isTauri, stopSaving } from "../lib/store";
+import { flushState, isTauri, stopSaving, type NoteEdit } from "../lib/store";
 import { clearSync, loadSync, newDeviceId, saveSync, SYNC_LS_KEY } from "../lib/syncStore";
 import { loadOwner, saveOwner } from "../lib/syncOwner";
 import {
@@ -50,7 +50,7 @@ export interface SyncController extends SyncSnapshot {
   dismissRecoveryKey: () => void;
   notifyTasksChanged: () => void;
   notifyHabitsChanged: () => void;
-  notifyNotesChanged: (at: number) => void;
+  notifyNotesChanged: (at: number, quick?: boolean) => NoteEdit | undefined;
   notifySettingsChanged: (at: number) => void;
   startCheckout: (plan: Plan) => Promise<string>;
   openPortal: () => Promise<string>;
@@ -144,15 +144,20 @@ export function useSync(args: {
             window.location.reload();
           },
           onChange: () => {
-            if (alive) setSnap(mgr.snapshot());
+            if (alive) {
+              // init emits after restoring local ownership and note metadata, before
+              // waiting for the network. A first tap can safely use that baseline.
+              setReady(true);
+              setSnap(mgr.snapshot());
+            }
           },
         });
         mgrRef.current = mgr;
-        setReady(true);
         await mgr.init(); // resume a persisted session + initial sync
       } catch (e) {
         // Crypto/transport unavailable (e.g. corrupt bundle): leave sync off rather
         // than starting it on an unsafe path. The rest of the app works offline.
+        if (alive) setReady(true); // Local editing still works without cloud sync.
         console.error("Focusbox: cloud sync unavailable.", e);
       }
     })();
@@ -182,6 +187,26 @@ export function useSync(args: {
     };
   }, [args.enabled]);
 
+  // Keep open windows up to date even when focus never changes. The version list
+  // is small. At two seconds, two devices share half the server's request budget.
+  useEffect(() => {
+    if (!args.enabled || !snap.email) return;
+    const poll = () => {
+      if (!document.hidden && navigator.onLine) void mgrRef.current?.checkForUpdates();
+    };
+    const flush = () => void mgrRef.current?.flushPending();
+    const visibility = () => document.hidden ? flush() : poll();
+    const timer = window.setInterval(poll, 2_000);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [args.enabled, snap.email]);
+
+
   return {
     ...snap,
     ready,
@@ -200,7 +225,7 @@ export function useSync(args: {
     dismissRecoveryKey: () => mgrRef.current?.dismissRecoveryKey(),
     notifyTasksChanged: () => mgrRef.current?.notifyTasksChanged(),
     notifyHabitsChanged: () => mgrRef.current?.notifyHabitsChanged(),
-    notifyNotesChanged: (at) => mgrRef.current?.notifyNotesChanged(at),
+    notifyNotesChanged: (at, quick) => mgrRef.current?.notifyNotesChanged(at, quick),
     notifySettingsChanged: (at) => mgrRef.current?.notifySettingsChanged(at),
     startCheckout: (plan) =>
       mgrRef.current?.startCheckout(plan) ?? Promise.reject(new Error("sync not ready")),

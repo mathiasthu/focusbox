@@ -10,6 +10,7 @@ import {
   regenerateRecoveryKey,
   encryptBlob,
   ownerTagFromAdk,
+  fingerprint,
   type RegeneratedRecovery,
 } from "./crypto";
 import {
@@ -30,6 +31,7 @@ import {
   UnauthorizedError,
   type AuthApi,
   type BillingApi,
+  type ManifestEntry,
   type Plan,
   type SyncApi,
   type Tokens,
@@ -37,6 +39,7 @@ import {
 import {
   docFingerprint,
   emptySyncState,
+  hasRemoteChanges,
   isRefusedCopy,
   nextNotesFrom,
   notesBaseline,
@@ -52,7 +55,8 @@ import {
 import { sameDoc } from "./merge";
 import { isNotesDoc } from "./notesDoc";
 import { checkedStripeUrl } from "./stripeUrl";
-import { KEY_NOTES, newNotesConflictKey, type NotesValue } from "./syncTypes";
+import type { NoteEdit } from "./store";
+import { clampStamp, KEY_HABITS, KEY_NOTES, newNotesConflictKey, type NotesValue } from "./syncTypes";
 import type { SyncPersist } from "./syncStore";
 import type { Habit } from "./habits";
 import {
@@ -88,6 +92,8 @@ export interface LocalSnapshot {
   };
   /** The cursor is in the notes. Text typed there that isn't synced yet then counts as the newest. */
   editingNotes?: boolean;
+  /** Saved alongside the browser's local note. See noteEditToken. */
+  noteEdit?: NoteEdit;
 }
 
 /** What the manager hands back after a merge for the app to apply. */
@@ -292,6 +298,8 @@ export class SyncManager {
   private notesUpdatedAt = 0;
   /** the notes were changed since the app started; until then their time can be a guess (init) */
   private notesTouched = false;
+  /** Keep the previous tag until onMerged. While persistIdentity waits, state can be ahead of the screen. */
+  private appliedNoteEdit?: string;
   // Tasks have no blob-level updated_at, so we track a per-session "last local task
   // change" clock and the value captured when the current cycle's snapshot was frozen,
   // to detect a task edit that lands mid-cycle (same staleness guard as settings/notes).
@@ -346,6 +354,11 @@ export class SyncManager {
   /** the sync that is running now */
   private active: Promise<void> | null = null;
   private queued = false;
+  private checking: number | null = null;
+  private singleEdit?: typeof KEY_NOTES | typeof KEY_HABITS;
+  private lastTapAt = -Infinity;
+  private tapDeadline: number | null = null;
+  private rateLimited = false;
   /** Backups written by a sync that didn't finish; its retry must not write them again. */
   private savedCopies: NotesValue[] = [];
   /** Local changes so far, and how many of them a finished sync has taken along. */
@@ -433,8 +446,14 @@ export class SyncManager {
       this.emit();
       return;
     }
-    if (typedUnsynced(this.state, (this.localOverride ?? this.d.getLocal()).notesDoc)) {
-      this.notesUpdatedAt = Math.max(this.notesUpdatedAt, (this.state.notesBaseUpdatedAt ?? 0) + 1);
+    const local = this.localOverride ?? this.d.getLocal();
+    this.appliedNoteEdit = this.noteEditToken();
+    // An untick can match the previous *or current* baseline. The preceding tick
+    // may already be on the server even though its reply never reached this phone.
+    const editedAt = local.noteEdit && local.noteEdit.base === this.appliedNoteEdit
+      ? clampStamp(local.noteEdit.at, 0, this.d.now()) : 0;
+    if (typedUnsynced(this.state, local.notesDoc, editedAt > (this.state.notesBaseUpdatedAt ?? 0))) {
+      this.notesUpdatedAt = Math.max(this.notesUpdatedAt, editedAt, (this.state.notesBaseUpdatedAt ?? 0) + 1);
       // Without a fingerprint it can also be the older one of the two. Then nothing is known
       // about what was synced last, and the first sync keeps a copy of the note that loses.
       if (this.state.notesSeen === undefined) this.state = unknownNotes(this.state);
@@ -650,7 +669,12 @@ export class SyncManager {
   /** End what belongs to the sign-in so far: timers, a running sync, answers still to come. */
   private newSession(): void {
     this.session++;
-    if (this.debounceTimer) this.d.scheduler.clear(this.debounceTimer);
+    this.appliedNoteEdit = undefined;
+    this.singleEdit = undefined;
+    this.lastTapAt = -Infinity;
+    this.tapDeadline = null;
+    this.rateLimited = false;
+    if (this.debounceTimer !== null) this.d.scheduler.clear(this.debounceTimer);
     this.debounceTimer = null;
     this.clearBackoff();
     this.backoffMs = 0;
@@ -794,25 +818,35 @@ export class SyncManager {
   }
 
   /** Debounced trigger; call on any local change. */
-  scheduleSync(): void {
+  scheduleSync(quick = false): void {
     if (this.status === "signed-out") return;
+    // Local changes still belong to the scheduled retry if the server asked us to slow down.
+    if (this.rateLimited && this.backoffHandle !== null) return;
     // A fresh local change resets any pending offline backoff cycle.
     this.clearBackoff();
     this.backoffMs = 0;
-    if (this.debounceTimer) this.d.scheduler.clear(this.debounceTimer);
-    this.debounceTimer = this.d.scheduler.set(() => {
-      this.debounceTimer = null;
-      void this.syncNow();
-    }, this.d.debounceMs);
+    if (this.debounceTimer !== null) this.d.scheduler.clear(this.debounceTimer);
+    let delay = this.d.debounceMs;
+    if (quick) {
+      // Send a single tap promptly. Group a run of taps, with a deadline so that
+      // checking off a long list still makes progress on the other screen.
+      const now = this.d.now();
+      this.tapDeadline ??= now + 1500;
+      delay = Math.min(delay, now - this.lastTapAt < 650 ? 420 : 120, Math.max(0, this.tapDeadline - now));
+      this.lastTapAt = now;
+    }
+    this.debounceTimer = this.d.scheduler.set(() => void this.flushPending(), delay);
   }
 
   /** Count a local change, and publish it when that makes something wait for an upload. */
-  private localChange(): void {
+  private localChange(quickKey?: typeof KEY_NOTES | typeof KEY_HABITS): void {
     const before = this.notUploaded;
+    if (this.status === "idle" && this.changes === this.uploadedChanges) this.singleEdit = quickKey;
+    else if (quickKey !== this.singleEdit) this.singleEdit = undefined;
     this.changes++;
     this.localOverride = null; // the app's state is live again: a user edit came from it
     if (this.notUploaded !== before) this.emit();
-    this.scheduleSync();
+    this.scheduleSync(!!quickKey);
   }
 
   // Each clock moves forward on every change, also when the device's own clock stands still or
@@ -825,20 +859,74 @@ export class SyncManager {
   /** A local habit change (add, tick, rename, delete). Mirrors notifyTasksChanged. */
   notifyHabitsChanged(): void {
     this.habitsUpdatedAt = Math.max(this.d.now(), this.habitsUpdatedAt + 1);
-    this.localChange();
+    this.localChange(KEY_HABITS);
   }
-  notifyNotesChanged(at: number): void {
+
+  /** An explicit edit of this synced note can look just like an interrupted download.
+   * Save a short tag with the edit. A newer pull or a different session invalidates it. */
+  private noteEditToken(): string | undefined {
+    const { versions, notesBaseUpdatedAt, notesSeen, notesBefore } = this.state;
+    if (!this.d.persist.shared || !this.adk || !this.deviceId || !notesSeen) return;
+    return fingerprint(JSON.stringify([
+      ownerTagFromAdk(this.adk), this.deviceId, versions[KEY_NOTES], notesBaseUpdatedAt, notesSeen, notesBefore,
+    ]));
+  }
+
+  notifyNotesChanged(at: number, quick = false): NoteEdit | undefined {
     this.notesUpdatedAt = Math.max(at, this.notesUpdatedAt + 1);
     this.notesTouched = true;
-    this.localChange();
+    this.localChange(quick ? KEY_NOTES : undefined);
+    if (this.appliedNoteEdit) return { base: this.appliedNoteEdit, at: this.notesUpdatedAt };
   }
   notifySettingsChanged(at: number): void {
     this.settingsUpdatedAt = Math.max(at, this.settingsUpdatedAt + 1);
     this.localChange();
   }
 
+  /** Send pending changes before a phone suspends this page. The durable local save
+   * is independent, since the browser can stop the network at any time. */
+  flushPending(): Promise<void> {
+    if (this.debounceTimer === null) return Promise.resolve();
+    this.d.scheduler.clear(this.debounceTimer);
+    this.debounceTimer = null;
+    this.tapDeadline = null;
+    return this.requestSync();
+  }
+
+  /** One read-only version check. A slow answer must never delay, overwrite or
+   * report an error against a newer local sync, sign-in or pending edit. */
+  async checkForUpdates(): Promise<void> {
+    const session = this.session;
+    const state = this.state;
+    const idle = () =>
+      this.session === session && this.state === state && this.status === "idle" && !!this.adk &&
+      this.syncEnabled && !this.active && this.debounceTimer === null && this.backoffHandle === null &&
+      this.uploadedChanges === this.changes;
+    if (!idle() || this.checking === session) return;
+    this.checking = session;
+    try {
+      if (!(await this.stillSignedIn(true)) || !idle()) return;
+      const manifest = await this.d.api.getManifest(this.accessToken, 8_000);
+      if (!idle() || !hasRemoteChanges(manifest, state)) return;
+      return this.startSync(manifest);
+    } catch (error) {
+      if (!idle()) return;
+      // Only the regular authenticated cycle renews a token and writes it to disk.
+      if (error instanceof UnauthorizedError) return this.syncNow();
+      this.syncFailed(error, session);
+      if (session === this.session) this.emit();
+    } finally {
+      if (this.checking === session) this.checking = null;
+    }
+  }
+
   /** Sync now. The promise ends when the sync has, also when one was already running. */
   syncNow(): Promise<void> {
+    this.singleEdit = undefined;
+    return this.requestSync();
+  }
+
+  private requestSync(): Promise<void> {
     if (this.status === "signed-out" || !this.adk) return Promise.resolve();
     // Subscription inactive: writes are gated server-side, so don't hammer it — just
     // reflect the paused state. A focus/refreshAccount that flips syncEnabled re-enables.
@@ -851,14 +939,18 @@ export class SyncManager {
       this.queued = true;
       return this.active;
     }
-    const run = this.runSync().finally(() => {
+    return this.startSync();
+  }
+
+  private startSync(manifest?: ManifestEntry[]): Promise<void> {
+    const run = this.runSync(manifest).finally(() => {
       if (this.active === run) this.active = null;
     });
     this.active = run;
     return run;
   }
 
-  private async runSync(): Promise<void> {
+  private async runSync(manifest?: ManifestEntry[]): Promise<void> {
     const session = this.session;
     // With an expired sign-in this is one more quiet try, not "Syncing…": the notice about it
     // and the log-in form would blink each time the window comes to the front.
@@ -868,7 +960,8 @@ export class SyncManager {
     try {
       do {
         this.queued = false;
-        await this.runCycle();
+        await this.runCycle(manifest);
+        manifest = undefined;
       } while (this.queued && session === this.session);
       // Signed out, or someone else signed in meanwhile: this run has no say any more.
       if (session !== this.session) return;
@@ -878,27 +971,37 @@ export class SyncManager {
       this.backoffMs = 0;
       this.clearBackoff();
     } catch (e) {
-      if (session !== this.session || e instanceof SessionEnded) {
-        // Same: never overwrite another session's status or schedule a retry for this one.
-      } else if (e instanceof PaymentRequiredError) {
-        // subscription lapsed mid-session: pause and re-confirm from /account/me
-        this.syncEnabled = false;
-        this.status = "paused";
-        void this.refreshAccount();
-      } else if (e instanceof UnauthorizedError) {
-        this.expireSignIn();
-      } else if (this.isTransient(e)) {
-        // Network/5xx: keep the local app working and auto-retry with backoff.
-        this.status = "error";
-        this.lastError =
-          e instanceof TypeError ? "Offline — retrying…" : "The sync server is busy. Retrying…";
-        this.scheduleBackoff();
-      } else {
-        this.status = "error";
-        this.lastError = messageFor(e, "Sync failed.");
-      }
+      this.syncFailed(e, session);
     } finally {
       if (session === this.session) this.emit();
+    }
+  }
+
+  private syncFailed(e: unknown, session: number): void {
+    if (session !== this.session || e instanceof SessionEnded) {
+      return;
+    } else if (e instanceof PaymentRequiredError) {
+      // subscription lapsed mid-session: pause and re-confirm from /account/me
+      this.syncEnabled = false;
+      this.status = "paused";
+      void this.refreshAccount();
+    } else if (e instanceof UnauthorizedError) {
+      this.expireSignIn();
+    } else if (this.isTransient(e)) {
+      // Network/5xx: keep the local app working and auto-retry with backoff.
+      this.status = "error";
+      this.lastError =
+        e instanceof TypeError ? "Offline — retrying…" : "The sync server is busy. Retrying…";
+      this.rateLimited = e instanceof ApiError && e.status === 429;
+      if (this.rateLimited && this.debounceTimer !== null) {
+        this.d.scheduler.clear(this.debounceTimer);
+        this.debounceTimer = null;
+        this.tapDeadline = null;
+      }
+      this.scheduleBackoff();
+    } else {
+      this.status = "error";
+      this.lastError = messageFor(e, "Sync failed.");
     }
   }
 
@@ -1157,6 +1260,7 @@ export class SyncManager {
     // setState in the app, so a getLocal() read before it flushes would still return the
     // data we just parked and push THAT instead.
     this.changes++;
+    this.singleEdit = undefined;
     this.localOverride = restored;
     // Stamp both clocks forward so the restore wins LWW against the server's current copy
     // rather than being silently overwritten by it. What protects the note being displaced
@@ -1574,7 +1678,7 @@ export class SyncManager {
     }
   }
 
-  private async runCycle(): Promise<void> {
+  private async runCycle(manifest?: ManifestEntry[]): Promise<void> {
     if (!(await this.stillSignedIn(true))) throw new SessionEnded();
     const adk = this.adkForUse();
     if (!adk) throw new SessionEnded();
@@ -1585,8 +1689,16 @@ export class SyncManager {
     const res = await this.authedCall((token) => {
       sent = this.buildLocalData();
       taken = this.changes;
+      // Only an idle pull can skip unchanged keys. Re-authentication or an edit
+      // while checking the saved session needs a fresh, complete cycle.
+      const poll = taken === this.uploadedChanges ? manifest : undefined;
+      manifest = undefined;
+      const editedKey = this.singleEdit;
+      this.singleEdit = undefined; // a retry must check everything
       return syncOnce({
         api: this.d.api,
+        manifest: poll,
+        editedKey,
         token,
         adk,
         local: sent,
@@ -1640,7 +1752,18 @@ export class SyncManager {
     // Persist the sync metadata (versions + baselines) durably BEFORE advancing the
     // UI/local data. If the write fails it propagates to syncNow() and surfaces as a
     // sync error, instead of the UI getting ahead of a baseline that never saved.
-    await this.persistIdentity();
+    try {
+      await this.persistIdentity();
+    } catch (error) {
+      // We have seen these server versions but the user is still editing the old
+      // screen. An unseen note must count as a competing edit on the next try.
+      if (session === this.session) {
+        if (otherNote) keepBaseline();
+        if (!notesStale && this.notesUpdatedAt === notesAt) this.notesUpdatedAt = sent.notes.updated_at;
+        if (!settingsStale && this.settingsUpdatedAt === settingsAt) this.settingsUpdatedAt = sent.settings.updated_at;
+      }
+      throw error;
+    }
     this.checkSession(session);
     // From here to onMerged() nothing waits, so no change can slip in between. These checks
     // used to come before the save above, and a change made during it was undone.
@@ -1694,6 +1817,7 @@ export class SyncManager {
     // still has an authoritative view instead of falling back to a possibly-unflushed read.
     if (this.localOverride !== null) this.localOverride = { ...merged };
     this.d.onMerged(merged);
+    if (!notesStale) this.appliedNoteEdit = this.noteEditToken();
     // This time the state first: the note on this device still is the old one, and what was typed
     // in it must not be stored next to a state that says it was based on the other note.
     if (saveAgain) await this.persistBestEffort(false);

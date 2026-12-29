@@ -171,6 +171,20 @@ describe("notes set aside on the recovery screen (web)", () => {
 });
 
 describe("saving when the page goes away (web)", () => {
+  it("writes the edit record with the note and drops it on replacement, including a pending edit", async () => {
+    saveState({ notesDoc: note("unticked"), noteEdit: { base: "local", at: 2 } });
+    saveState({ tasks: [] });
+    window.dispatchEvent(new Event("pagehide"));
+    expect((await loadState()).noteEdit).toEqual({ base: "local", at: 2 });
+    expect(stored().notesDoc).toEqual(note("unticked"));
+    for (const pending of [false, true]) {
+      if (pending) saveState({ notesDoc: note("typing"), noteEdit: { base: "typing", at: 3 } });
+      saveState({ notesDoc: note("incoming") });
+      await flushState();
+      expect(stored().noteEdit).toBeUndefined();
+    }
+  });
+
   it("the last half second is written on pagehide and when another window gets the focus", () => {
     for (const leave of ["pagehide", "blur"]) {
       saveState({ notesDoc: note(leave) });

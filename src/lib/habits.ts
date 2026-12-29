@@ -94,10 +94,13 @@ export function liveHabits(habits: Habit[]): Habit[] {
 
 /** Flip a day's done state. An untick keeps the entry with done:false (never deletes). */
 export function toggleDay(h: Habit, key: string, now: number): Habit {
+  // A deliberate toggle must be newer than the tick it replaces, even if this
+  // device's clock trails the one that wrote that tick.
+  const at = Math.max(now, (h.days[key]?.at ?? -1) + 1);
   return {
     ...h,
-    days: sortDays({ ...h.days, [key]: { done: !isDone(h, key), at: now } }),
-    updated_at: now,
+    days: sortDays({ ...h.days, [key]: { done: !isDone(h, key), at } }),
+    updated_at: Math.max(h.updated_at, at),
   };
 }
 

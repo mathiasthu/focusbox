@@ -24,7 +24,7 @@ import {
   type SyncedTask,
   type TasksBlob,
 } from "./syncTypes";
-import { ApiError, ConflictError, type SyncApi } from "./api";
+import { ApiError, ConflictError, type BlobData, type ManifestEntry, type SyncApi } from "./api";
 
 export interface LocalData {
   tasks: SyncedTask[];
@@ -69,8 +69,9 @@ export const docFingerprint = (doc: NotesValue["doc"]): string => fingerprint(ca
  * State saved by 0.2.66 can't tell the two apart (no `notesSeen`). It counts as typed, and the
  * caller must have the other note kept as a backup.
  */
-export function typedUnsynced(state: SyncState, doc: NotesValue["doc"]): boolean {
+export function typedUnsynced(state: SyncState, doc: NotesValue["doc"], editedHere = false): boolean {
   if (doc === null || state.notesBaseUpdatedAt === null) return false;
+  if (editedHere) return true;
   const print = docFingerprint(doc);
   return print !== state.notesSeen && print !== state.notesBefore;
 }
@@ -197,14 +198,13 @@ function normalizeStamp(raw: unknown, now: number, n: Normalization): number {
  * so it is stored again in the new one.
  */
 async function pull(
-  api: SyncApi,
-  token: string,
+  read: (key: string) => Promise<BlobData>,
   adk: Uint8Array,
   key: string,
   known: number,
   n: Normalization,
 ): Promise<{ value: unknown; version: number }> {
-  const blob = await api.getBlob(token, key);
+  const blob = await read(key);
   // The server does not get to decide which blob this is. A response labelled with a
   // different key than the one requested is a misroute — the precondition for serving
   // one blob's ciphertext as another's. (The AEAD binding in decryptBlob is the check
@@ -283,6 +283,18 @@ function serverVersionFor(
   return checkedVersion(key, manifest.has(key) ? manifest.get(key) : 0, persisted);
 }
 
+/** A periodic check looks only at the four live blobs. Check the whole list even if
+ * one already changed, so a missing or rolled-back key still stops the cycle. */
+export function hasRemoteChanges(manifest: readonly ManifestEntry[], state: SyncState): boolean {
+  const versions = new Map(manifest.map((m) => [m.key, m.version]));
+  let changed = false;
+  for (const key of VERSIONED_KEYS) {
+    const current = serverVersionFor(key, versions, state.versions);
+    if (current !== state.versions[key]) changed = true;
+  }
+  return changed;
+}
+
 /** Did the server say no to a backup copy (too many of them, too large)? Asking again won't
  * help then. A network or server failure is different: the whole run is tried again. So are
  * an expired sign-in (401) and a lapsed subscription (402), which have their own handling. */
@@ -308,6 +320,10 @@ export async function syncOnce(opts: {
   adk: Uint8Array;
   local: LocalData;
   state: SyncState;
+  /** Only for a clean, idle device. Its poll already checked these versions. */
+  manifest?: readonly ManifestEntry[];
+  /** A single kind of local edit on a previously synced device. */
+  editedKey?: typeof KEY_HABITS | typeof KEY_NOTES;
   /** this device's clock, for the remote-timestamp skew clamp */
   now: number;
   /** Keep a backup copy the server refused. Must have saved it when it resolves; if it can't,
@@ -338,14 +354,32 @@ export async function syncOnce(opts: {
     saved.push(copy);
   }
 
-  const manifest = await api.getManifest(token);
+  const manifest = opts.manifest ?? await api.getManifest(token);
   const mv = new Map(manifest.map((m) => [m.key, m.version]));
   // Check every versioned key up front, so a rollback aborts before any blob is merged
   // or pushed rather than after the first one has already been applied.
   for (const k of VERSIONED_KEYS) serverVersionFor(k, mv, opts.state.versions);
 
+  // Fetch the independent blobs together. Wait for every read, even on error, so a retry
+  // never overlaps this batch. Decrypt, merge and write in the usual order below.
+  // On a single-list edit, always reconcile that list as well as any changes from
+  // another device. Startup, manual sync, retries and mixed edits read everything.
+  const needsMerge = (key: string) =>
+    (!opts.manifest && !opts.editedKey) || key === opts.editedKey ||
+    !mv.has(key) || mv.get(key) !== opts.state.versions[key];
+  const keys = VERSIONED_KEYS.filter((k) => needsMerge(k) && (mv.get(k) ?? 0) > 0);
+  const replies = await Promise.allSettled(keys.map(async (key) => api.getBlob(token, key)));
+  const initial = new Map<string, PromiseSettledResult<BlobData>>(keys.map((key, i) => [key, replies[i]]));
+  async function read(key: string): Promise<BlobData> {
+    const reply = initial.get(key);
+    if (!reply) return api.getBlob(token, key);
+    initial.delete(key); // after a version conflict we need a fresh copy
+    if (reply.status === "rejected") throw reply.reason;
+    return reply.value;
+  }
+
   // ---- tasks: per-item LWW union ----
-  {
+  if (needsMerge(KEY_TASKS)) {
     let serverV = serverVersionFor(KEY_TASKS, mv, opts.state.versions);
     for (let attempt = 0; ; attempt++) {
       if (attempt === MAX_CONFLICT_RETRIES) throw new SyncBusyError(KEY_TASKS);
@@ -353,7 +387,7 @@ export async function syncOnce(opts: {
       let baseV = 0;
       const norm: Normalization = { rewrote: false };
       if (serverV > 0) {
-        const pr = await pull(api, token, adk, KEY_TASKS, serverV, norm);
+        const pr = await pull(read, adk, KEY_TASKS, serverV, norm);
         remote = normalizeTasks(pr.value, now, norm);
         baseV = pr.version;
       }
@@ -375,7 +409,7 @@ export async function syncOnce(opts: {
   }
 
   // ---- settings: LWW ----
-  {
+  if (needsMerge(KEY_SETTINGS)) {
     let serverV = serverVersionFor(KEY_SETTINGS, mv, opts.state.versions);
     for (let attempt = 0; ; attempt++) {
       if (attempt === MAX_CONFLICT_RETRIES) throw new SyncBusyError(KEY_SETTINGS);
@@ -384,7 +418,7 @@ export async function syncOnce(opts: {
       const norm: Normalization = { rewrote: false };
       let mine = local.settings;
       if (serverV > 0) {
-        const pr = await pull(api, token, adk, KEY_SETTINGS, serverV, norm);
+        const pr = await pull(read, adk, KEY_SETTINGS, serverV, norm);
         const stamp = normalizeStamp(isObj(pr.value) ? pr.value.updated_at : undefined, now, norm);
         if (isSettings(pr.value)) remote = { ...pr.value, updated_at: stamp };
         else mine = { ...mine, updated_at: Math.max(mine.updated_at, stamp + 1) }; // not settings at all: put ours there
@@ -408,7 +442,7 @@ export async function syncOnce(opts: {
   }
 
   // ---- notes: LWW with conflict-copy ----
-  {
+  if (needsMerge(KEY_NOTES)) {
     let serverV = serverVersionFor(KEY_NOTES, mv, opts.state.versions);
     for (let attempt = 0; ; attempt++) {
       if (attempt === MAX_CONFLICT_RETRIES) throw new SyncBusyError(KEY_NOTES);
@@ -418,7 +452,7 @@ export async function syncOnce(opts: {
       let mine = local.notes;
       let from = nextNotesFrom(state);
       if (serverV > 0) {
-        const pr = await pull(api, token, adk, KEY_NOTES, serverV, norm);
+        const pr = await pull(read, adk, KEY_NOTES, serverV, norm);
         baseV = pr.version;
         const raw = isObj(pr.value) ? pr.value : {};
         const stamp = normalizeStamp(raw.updated_at, now, norm);
@@ -477,7 +511,7 @@ export async function syncOnce(opts: {
   // ---- habits: per-habit metadata LWW + per-day LWW union, tombstones ----
   // Same shape as the tasks block. Last, so a server that doesn't know this key yet can't
   // hold up the tasks/settings/notes pushes above it in the same cycle.
-  {
+  if (needsMerge(KEY_HABITS)) {
     let serverV = serverVersionFor(KEY_HABITS, mv, opts.state.versions);
     for (let attempt = 0; ; attempt++) {
       if (attempt === MAX_CONFLICT_RETRIES) throw new SyncBusyError(KEY_HABITS);
@@ -485,7 +519,7 @@ export async function syncOnce(opts: {
       let baseV = 0;
       const norm: Normalization = { rewrote: false };
       if (serverV > 0) {
-        const pr = await pull(api, token, adk, KEY_HABITS, serverV, norm);
+        const pr = await pull(read, adk, KEY_HABITS, serverV, norm);
         remote = normalizeRemoteHabits(isObj(pr.value) ? pr.value.items : undefined, now, norm);
         baseV = pr.version;
       }

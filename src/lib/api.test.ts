@@ -77,6 +77,16 @@ describe("createHttpApi: a connection that fails", () => {
     await seen;
   });
 
+  it("bounds idle checks separately from full downloads", async () => {
+    vi.useFakeTimers();
+    const f = fakeFetch(() => new Promise(() => {}));
+    const pending = createHttpApi(BASE, f.impl).getManifest("t", 8000);
+    const seen = expect(pending).rejects.toBeInstanceOf(TypeError);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(f.calls[0].init.signal?.aborted).toBe(true);
+    await seen;
+  });
+
   it("gives up when the answer starts and its body never ends", async () => {
     vi.useFakeTimers();
     const f = fakeFetch(() => new Response(new ReadableStream({ start() {} }), { status: 200 }));

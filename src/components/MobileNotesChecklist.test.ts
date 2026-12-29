@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { deleteHabit, newHabit, toggleDay } from "../lib/habits";
 import MobileNotesChecklist from "./MobileNotesChecklist";
 import { appendNoteItem } from "../lib/mobileNotes";
 
@@ -25,6 +26,30 @@ describe("phone Notes", () => {
     expect(html).toContain('aria-pressed="false">Open</button>');
     expect(html).toContain('aria-pressed="false">Done</button>');
     expect(html).not.toContain("aria-haspopup");
+  });
+
+  it("shows today's live habits in desktop order, excluding pending and deleted ones", () => {
+    const today = "2026-12-29";
+    const first = toggleDay(newHabit("Walk", 0, 1), today, 2);
+    const second = newHabit("Stretch", 1, 1);
+    const pending = newHabit("Pending", 2, 1);
+    const gone = deleteHabit(newHabit("Deleted", 3, 1), 4);
+    const render = (habits: typeof first[]) => renderToStaticMarkup(createElement(MobileNotesChecklist, {
+      doc: appendNoteItem(null, "Print tickets"),
+      onChange: () => true,
+      onOpenSettings() {},
+      settingsOpen: false,
+      draftCache: { text: "" },
+      tracker: { today, habits, pendingIds: new Set([pending.id]), onToggle() {} },
+    }));
+    const html = render([second, gone, pending, first]);
+    expect(html).toContain("1 of 2 today");
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html.indexOf("Walk")).toBeLessThan(html.indexOf("Stretch"));
+    expect(html.indexOf("Stretch")).toBeLessThan(html.indexOf("Print tickets"));
+    expect(html).not.toMatch(/Pending|Deleted/);
+    expect(render([gone, pending])).not.toContain("Habits");
   });
 
   it("keeps an unsaved draft and the retry action visible when the phone view returns", () => {

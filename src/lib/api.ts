@@ -139,7 +139,7 @@ export interface BillingApi {
 
 /** The blob-sync surface the orchestrator depends on (injectable for tests). */
 export interface SyncApi {
-  getManifest(token: string): Promise<ManifestEntry[]>;
+  getManifest(token: string, timeoutMs?: number): Promise<ManifestEntry[]>;
   getBlob(token: string, key: string): Promise<BlobData>;
   pushBlob(token: string, body: PushBody): Promise<PushResult>;
   deleteBlob(token: string, key: string): Promise<void>;
@@ -185,7 +185,7 @@ async function request<T>(
   baseUrl: string,
   path: string,
   fetchImpl: FetchImpl,
-  opts: { method?: string; token?: string; body?: unknown; noReply?: boolean } = {},
+  opts: { method?: string; token?: string; body?: unknown; noReply?: boolean; timeoutMs?: number } = {},
 ): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
@@ -211,7 +211,7 @@ async function request<T>(
       timer = setTimeout(() => {
         abort.abort();
         reject(new TypeError("the request took too long"));
-      }, REQUEST_TIMEOUT_MS);
+      }, opts.timeoutMs ?? REQUEST_TIMEOUT_MS);
     });
     const answer = async () => {
       const resp = await fetchImpl(`${baseUrl}${path}`, init);
@@ -277,8 +277,8 @@ export function createHttpApi(
         body,
       });
     },
-    async getManifest(token) {
-      const r = await request<{ blobs?: ManifestEntry[] } | null>(baseUrl, "/v1/sync", fetchImpl, { token });
+    async getManifest(token, timeoutMs) {
+      const r = await request<{ blobs?: ManifestEntry[] } | null>(baseUrl, "/v1/sync", fetchImpl, { token, timeoutMs });
       if (!Array.isArray(r?.blobs)) throw new TypeError("the answer was not readable");
       return r.blobs;
     },

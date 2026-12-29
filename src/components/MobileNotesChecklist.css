@@ -134,6 +134,55 @@ body:has(.mobile-notes-app)::after {
   text-align: center;
 }
 
+.mobile-notes__flow .mobile-notes__heading {
+  padding: 0;
+  margin: 23px 0 12px;
+}
+.mobile-notes__flow { margin-top: 12px; }
+@container phone (max-height: 405px) {
+  .mobile-notes__flow { margin-top: 46px; }
+  .mobile-notes__flow .mobile-notes__heading span { display: inline; }
+}
+.phone-habits { margin-top: 7px; }
+.phone-habits__title {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 6px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -.95px;
+}
+.phone-habits__title svg { color: var(--ink-soft); margin-top: 3px; }
+.phone-habits__title[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.phone-habits__title small, .phone-habits__item small {
+  margin-left: auto;
+  padding-right: 15px;
+  color: var(--ink-soft);
+  font-size: 15px;
+  letter-spacing: -.25px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.phone-habits__item {
+  justify-content: flex-start;
+  gap: 15px;
+  width: 100%;
+  min-height: 49px;
+  padding: 9px 0;
+  text-align: left;
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -.35px;
+  border-radius: var(--radius-md);
+}
+.phone-habits__item > span + span { overflow-wrap: anywhere; }
+.phone-habits__item[aria-pressed="true"] .mobile-notes__tick {
+  border-color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.phone-habits__item[aria-pressed="true"] { color: var(--ink-soft); }
+
 /* The row keeps vertical scrolling and pinch zoom. A swipe draws across each wrapped line. */
 .mobile-notes__body {
   flex: 1;
@@ -365,4 +414,43 @@ body:has(.mobile-notes-app)::after {
   }
   .mobile-notes__heading h1 { font-size: 26px; }
   .mobile-notes__heading input { font-size: 17px; }
+}
+
+/* A single overflowing accent row used to add a second scrollbar. Its corner
+   showed through the pane's bottom fade. Keep room for the selected ring. */
+.mobile-notes-app .settings__pane {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+}
+.mobile-notes-app .settings__pane::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.mobile-notes-app .setting:not(.setting--col) {
+  flex-wrap: wrap;
+}
+.mobile-notes-app .swatches {
+  display: grid;
+  grid-template-columns: repeat(6, 24px);
+  gap: 17px;
+  margin: 5px;
+}
+.mobile-notes-app .swatch {
+  position: relative;
+}
+.mobile-notes-app .swatch::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.mobile-notes-app .settings__tab:focus-visible {
+  outline-offset: -2px;
+}
+.mobile-notes-app .account__input {
+  font-size: 16px;
+}
+@media (max-width: 319px) {
+  .mobile-notes-app .swatches {
+    grid-template-columns: repeat(4, 24px);
+  }
 }

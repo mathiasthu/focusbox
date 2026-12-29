@@ -107,6 +107,14 @@ describe("toggleDay / isDone", () => {
     expect(Object.keys(unticked.days)).toEqual([TODAY]);
   });
 
+  it("unticks a day received from a device with a faster clock", () => {
+    const ticked = toggleDay(habit("a"), TODAY, NOW + 5000);
+    const unticked = toggleDay(ticked, TODAY, NOW);
+    expect(unticked.days[TODAY].done).toBe(false);
+    expect(unticked.days[TODAY].at).toBeGreaterThan(ticked.days[TODAY].at);
+    expect(unticked.updated_at).toBe(unticked.days[TODAY].at);
+  });
+
   it("keeps day keys sorted however they are written", () => {
     let h = habit("a");
     h = toggleDay(h, "2026-12-08", 1);

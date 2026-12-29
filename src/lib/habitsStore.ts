@@ -25,6 +25,7 @@ let backupRaw: unknown = null;
 /** Never rejects: unreadable or malformed data loads as no habits and turns saving off,
  * so the stored value is never overwritten. */
 export async function loadHabits(): Promise<Habit[]> {
+  loadOk = false;
   if (isDemo()) {
     loadOk = true;
     return [];
@@ -65,6 +66,12 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let pending: Habit[] | null = null;
 
 let stopped = false;
+export type HabitSaveIssue = "unreadable" | "retry" | null;
+let onFailing: ((issue: HabitSaveIssue) => void) | null = null;
+
+export function watchHabitSaving(fn: typeof onFailing): void {
+  onFailing = fn;
+}
 
 /** See stopSaving in store.ts. */
 export function stopSavingHabits(): void {
@@ -78,6 +85,7 @@ export function stopSavingHabits(): void {
 export function saveHabits(habits: Habit[]): void {
   if (isDemo() || stopped) return;
   if (!loadOk) {
+    onFailing?.("unreadable");
     if (!warnedNoSave) {
       warnedNoSave = true;
       console.warn("Focusbox: habits did not load, so changes are not being saved.");
@@ -93,7 +101,7 @@ export function saveHabits(habits: Habit[]): void {
 export async function flushHabits(): Promise<boolean> {
   if (saveTimer) clearTimeout(saveTimer);
   await flush();
-  return pending === null;
+  return pending === null && (loadOk || !warnedNoSave);
 }
 
 async function flush(): Promise<void> {
@@ -114,8 +122,12 @@ async function flush(): Promise<void> {
       }
       localStorage.setItem(LS_KEY, JSON.stringify(toWrite));
     }
-    if (pending === toWrite) pending = null;
+    if (pending === toWrite) {
+      pending = null;
+      onFailing?.(null);
+    }
   } catch (err) {
+    if (pending === toWrite) onFailing?.("retry");
     console.error("Focusbox: failed to save habits, will retry.", err);
   }
 }

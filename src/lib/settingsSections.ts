@@ -19,13 +19,16 @@ export interface SectionFlags {
   /** The Rust side reports it can watch other apps (macOS desktop). */
   guardAvailable: boolean;
   demo: boolean;
+  /** The compact phone view has no timer. */
+  mobileWeb?: boolean;
 }
 
 /** Sections to show, in order. Today and Connections need the Today view; Account is hidden in the demo. */
-export function visibleSections({ todayAvailable, guardAvailable, demo }: SectionFlags): SettingsSectionId[] {
+export function visibleSections({ todayAvailable, guardAvailable, demo, mobileWeb }: SectionFlags): SettingsSectionId[] {
   const today = todayAvailable && !demo;
   return SETTINGS_SECTIONS.map((s) => s.id).filter((id) => {
     if (id === "today" || id === "connections") return today;
+    if (id === "timer") return !mobileWeb;
     if (id === "guard") return guardAvailable;
     if (id === "account") return !demo;
     return true;

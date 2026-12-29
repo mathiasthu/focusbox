@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { initCrypto, createAccount, encryptBlob } from "./crypto";
 import {
   ApiError,
@@ -93,6 +93,117 @@ const NOW = 1_800_000_000_000; // fixed clock, so the skew clamp is deterministi
 // It no longer reaches the wire (see PushBody) — kept here purely for readability.
 const run = (api: SyncApi, local: LocalData, state: SyncState, _device: string, now = NOW) =>
   syncOnce({ api, token: "t", adk, local, state, now });
+
+describe("sync transport", () => {
+  it("takes one round trip for all four reads and one per write, after the manifest", async () => {
+    const server = new FakeServer();
+    const a = await run(server, device(), emptySyncState(), "A");
+    a.local.notes = { doc: doc("phone"), updated_at: 2 };
+    a.local.habits = [{ id: "h", name: "Walk", order: 0, created_at: 2, meta_at: 2, updated_at: 2, days: {} }];
+    const manifest = server.getManifest.bind(server);
+    const get = server.getBlob.bind(server);
+    const push = server.pushBlob.bind(server);
+    const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 180));
+    const writes: [string, number][] = [];
+    const reads: string[] = [];
+    vi.useFakeTimers();
+    try {
+      const start = Date.now();
+      server.getManifest = async () => {
+        await delay();
+        return manifest();
+      };
+      server.getBlob = async (token, key) => {
+        reads.push(key);
+        await delay();
+        return get(token, key);
+      };
+      server.pushBlob = async (token, body) => {
+        await delay();
+        writes.push([body.key, Date.now() - start]);
+        return push(token, body);
+      };
+      const send = run(server, a.local, a.state, "A");
+      await vi.runAllTimersAsync();
+      await send;
+      expect(writes).toEqual([["notes", 540], ["habits", 720]]);
+      expect(reads.sort()).toEqual(["habits", "notes", "settings", "tasks"]);
+
+      const receive = run(server, device(), emptySyncState(), "B");
+      await vi.runAllTimersAsync();
+      const b = await receive;
+      expect(Date.now() - start).toBe(720 + 360);
+      expect(b.local.notes.doc).toEqual(doc("phone"));
+      expect(b.local.habits).toEqual(a.local.habits);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reuses a poll's manifest but checks all versions before reading or writing", async () => {
+    const server = new FakeServer();
+    const a = await run(server, device(), emptySyncState(), "A");
+    const manifest = await server.getManifest();
+    const list = vi.spyOn(server, "getManifest");
+    const read = vi.spyOn(server, "getBlob");
+    const write = vi.spyOn(server, "pushBlob");
+    const opts = { api: server, token: "t", adk, local: a.local, state: a.state, now: NOW };
+    await expect(syncOnce({ ...opts, manifest: manifest.filter((m) => m.key !== "habits") }))
+      .rejects.toBeInstanceOf(SyncIntegrityError);
+    expect(read).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    const b = await syncOnce({ ...opts, manifest });
+    expect(list).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(b.local).toEqual(a.local);
+  });
+
+  it("reads the note again after a competing upload and keeps both edits", async () => {
+    const server = new FakeServer();
+    const a = await run(server, device({ notes: { doc: doc("base"), updated_at: 1 } }), emptySyncState(), "A");
+    a.local.notes = { doc: doc("mine"), updated_at: 3 };
+    const get = vi.spyOn(server, "getBlob");
+    const push = server.pushBlob.bind(server);
+    server.pushBlob = async (token, body) => {
+      if (body.key === "notes" && body.base_version === 1) {
+        const other = encryptBlob(JSON.stringify({ doc: doc("other"), updated_at: 2 }), adk, "notes");
+        await push(token, { key: "notes", ...other, base_version: 1 });
+      }
+      return push(token, body);
+    };
+    const result = await run(server, a.local, a.state, "A");
+    expect(get.mock.calls.filter(([, key]) => key === "notes")).toHaveLength(2);
+    expect(result.state.versions.notes).toBe(3);
+    expect(result.local.notes.doc).toEqual(doc("mine"));
+    expect(result.conflicts).toHaveLength(1);
+  });
+
+  it("settles all reads before returning an error, even if more than one failed", async () => {
+    const server = new FakeServer();
+    const a = await run(server, device(), emptySyncState(), "A");
+    a.local.notes = { doc: doc("mine"), updated_at: 3 };
+    const get = server.getBlob.bind(server);
+    const write = vi.spyOn(server, "pushBlob");
+    const first = new TypeError("tasks offline");
+    let settled = 0;
+    server.getBlob = async (token, key) => {
+      try {
+        if (key === "tasks") throw first;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        if (key === "habits") throw new TypeError("habits offline");
+        return await get(token, key);
+      } finally {
+        settled++;
+      }
+    };
+    await expect(run(server, a.local, a.state, "A")).rejects.toBe(first);
+    expect(settled).toBe(4);
+    expect(write).not.toHaveBeenCalled();
+    server.getBlob = get;
+    const retry = await run(server, a.local, a.state, "A");
+    expect(retry.state.versions.notes).toBe(2);
+  });
+});
 
 describe("syncOnce orchestration", () => {
   it("propagates a task from device A to device B", async () => {

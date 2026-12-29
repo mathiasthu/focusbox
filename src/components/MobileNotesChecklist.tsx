@@ -3,12 +3,50 @@ import {
   type FormEvent, type KeyboardEvent, type ReactNode,
 } from "react";
 import { appendNoteItem, noteChecklistItems, noteForUndo, setNoteItemDone } from "../lib/mobileNotes";
+import { isDone, liveHabits, sortHabits, streak, type Habit } from "../lib/habits";
 import type { NotesDoc } from "../lib/store";
-import { ArrowUpIcon, PlusIcon, SearchIcon, SettingsIcon, UndoIcon, XIcon } from "./icons";
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, PlusIcon, SearchIcon, SettingsIcon, UndoIcon, XIcon } from "./icons";
 import MobileNoteRow from "./MobileNoteRow";
 import "./MobileNotesChecklist.css";
 
+interface PhoneTracker {
+  habits: Habit[];
+  today: string;
+  pendingIds: ReadonlySet<string>;
+  onToggle: (habit: Habit) => void;
+}
+
+function PhoneHabits({ habits, today, onToggle, open, onExpand }: {
+  habits: Habit[];
+  today: string;
+  onToggle: PhoneTracker["onToggle"];
+  open: boolean;
+  onExpand: () => void;
+}) {
+  const done = habits.filter((h) => isDone(h, today)).length;
+  return (
+    <section className="phone-habits" aria-label="Habits">
+      <button type="button" className="phone-habits__title" aria-expanded={open} onClick={onExpand}>
+        Habits <ChevronDownIcon size={18} strokeWidth={2.3} />
+        <small>{done} of {habits.length} today</small>
+      </button>
+      {open && habits.map((habit) => {
+        const days = streak(habit, today);
+        return (
+          <button key={habit.id} type="button" className="phone-habits__item"
+            aria-pressed={isDone(habit, today)} onClick={() => onToggle(habit)}>
+            <span className="mobile-notes__tick"><CheckIcon size={16} strokeWidth={2.9} /></span>
+            <span>{habit.name}</span>
+            {days > 1 && <small>{days} days</small>}
+          </button>
+        );
+      })}
+    </section>
+  );
+}
+
 interface Props {
+  tracker?: PhoneTracker;
   doc: NotesDoc;
   /** Only apply an edit if the document it was made against is still current. */
   onChange: (expected: NotesDoc, next: NotesDoc) => boolean;
@@ -29,9 +67,10 @@ const filters = ["All", "Open", "Done"] as const;
 type Filter = (typeof filters)[number];
 
 export default function MobileNotesChecklist({
-  doc, onChange, onOpenSettings, settingsOpen, draftCache, notice, saveNotice,
+  doc, onChange, onOpenSettings, settingsOpen, draftCache, notice, saveNotice, tracker,
 }: Props) {
   const [draft, setDraft] = useState(draftCache.text);
+  const [habitsOpen, setHabitsOpen] = useState(true);
   const [adding, setAdding] = useState(Boolean(draftCache.text));
   const [query, setQuery] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("All");
@@ -48,6 +87,10 @@ export default function MobileNotesChecklist({
   const wasOpen = useRef(settingsOpen);
   const focusIndex = useRef<number | null>(null);
   const searching = query !== null;
+  const habits = useMemo(() => tracker
+    ? sortHabits(liveHabits(tracker.habits)).filter((h) => !tracker.pendingIds.has(h.id))
+    : [], [tracker?.habits, tracker?.pendingIds]);
+  const showHabits = !searching && tracker && habits.length > 0;
   const items = useMemo(() => noteChecklistItems(doc), [doc]);
   const remaining = items.filter((item) => !item.done).length;
   const needle = query?.trim().toLowerCase();
@@ -175,6 +218,21 @@ export default function MobileNotesChecklist({
     : searching ? "No matching items."
     : filter === "Done" ? "Nothing checked off yet." : "All caught up.";
 
+  const heading = (
+    <div className="mobile-notes__heading">
+      {searching ? (
+        <input ref={search} type="search" aria-label="Search Notes" placeholder="Search Notes"
+          value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) toggleSearch(); }} />
+      ) : (
+        <>
+          <h1>Notes</h1>
+          <span>{count}</span>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div className="mobile-notes" ref={root} inert={settingsOpen}>
       <header className="mobile-notes__header">
@@ -197,26 +255,22 @@ export default function MobileNotesChecklist({
         </div>
       </header>
 
-      <div className="mobile-notes__heading">
-        {searching ? (
-          <input ref={search} type="search" aria-label="Search Notes" placeholder="Search Notes"
-            value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Escape" && !e.nativeEvent.isComposing) toggleSearch(); }} />
-        ) : (
-          <>
-            <h1>Notes</h1>
-            <span>{count}</span>
-          </>
-        )}
-      </div>
+      {!showHabits && heading}
       <span className="visually-hidden" role="status">
         {searching ? visible.length + (visible.length === 1 ? " matching item" : " matching items") : count}
       </span>
 
       {saveNotice}
-      <div className="mobile-notes__body" ref={body}>
+      <div className={showHabits ? "mobile-notes__body mobile-notes__flow" : "mobile-notes__body"} ref={body}>
         {notice}
         {changed && <p role="alert">Notes changed on another screen. Try again.</p>}
+        {showHabits && (
+          <>
+            <PhoneHabits habits={habits} today={tracker.today} onToggle={tracker.onToggle}
+              open={habitsOpen} onExpand={() => setHabitsOpen(!habitsOpen)} />
+            {heading}
+          </>
+        )}
         {!visible.length ? <p className="mobile-notes__empty">{empty}</p> : (
           <ul className="mobile-notes__list">
             {visible.map((item, index) => (

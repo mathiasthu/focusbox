@@ -21,6 +21,14 @@ describe("visibleSections", () => {
     ]);
   });
 
+  it("keeps the phone on General and Account, even when resized from Timer", () => {
+    const phone = visibleSections({ mobileWeb: true, todayAvailable: false, guardAvailable: false, demo: false });
+    expect(phone).toEqual(["general", "account"]);
+    expect(resolveSection("timer", phone)).toBe("general");
+    expect(visibleSections({ mobileWeb: true, todayAvailable: false, guardAvailable: false, demo: true }))
+      .toEqual(["general"]);
+  });
+
   it("hides Account and the Today sections in the demo", () => {
     expect(visibleSections({ todayAvailable: true, guardAvailable: true, demo: true })).toEqual([
       "general",
