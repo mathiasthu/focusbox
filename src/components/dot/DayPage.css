@@ -197,7 +197,13 @@
   pointer-events: auto;
 }
 .dt-page .today-cal__event--behind.today-cal__event--short { padding-block: 1px; }
-.dt-page .today-cal__event:has(:focus-visible) { outline: 2px solid var(--day-accent); outline-offset: 1px; }
+@supports selector(:has(*)) {
+  .dt-page .today-cal__event:has(.today-cal__event-btn:focus-visible) {
+    outline: 2px solid var(--day-accent);
+    outline-offset: 1px;
+  }
+  .dt-page .today-cal__event-btn:focus-visible { outline: none; }
+}
 .dt-page .today-cal__draft { z-index: 4; }
 .dt-page .today-cal__draft:not(.today-cal__draft--sweep) { min-height: 43px; }
 .dt-page .today-cal__note { z-index: 5; }

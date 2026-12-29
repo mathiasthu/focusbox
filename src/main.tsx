@@ -22,6 +22,19 @@ if (isNudge) document.documentElement.classList.add("nudge-root");
 if (isToast) document.documentElement.classList.add("toast-root");
 installScrollbarFade();
 installTextSelection();
+
+// Text fields match :focus-visible even on click. Keep the keyboard ring when
+// tabbing or activating an edit button, without bringing it back while typing.
+if (!isNudge && !isToast) {
+  const root = document.documentElement;
+  document.addEventListener("pointerdown", () => root.setAttribute("data-pointer-focus", ""), true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Tab" || !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
+      root.removeAttribute("data-pointer-focus");
+    }
+  }, true);
+}
+
 // The main window starts at the saved interface zoom (Settings > General > Zoom).
 if (!isNudge && !isToast && getStoredZoom() !== ZOOM_DEFAULT) void applyZoom(getStoredZoom());
 

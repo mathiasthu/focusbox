@@ -26,9 +26,10 @@
   font-variant-numeric: tabular-nums;
   color: var(--ink);
 }
-.task-schedule input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.detail .task-schedule input:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
 }
 .task-schedule input::placeholder {
   color: var(--ink-faint);

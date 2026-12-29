@@ -58,7 +58,9 @@
   outline: 2px solid var(--day-accent);
   outline-offset: 2px;
 }
-.dt-page__tasks :is(.habit__menu, .schedule-menu) button:focus-visible { outline-offset: -2px; }
+.dt-page__tasks :is(.habit__menu, .schedule-menu) button:focus-visible,
+.dt-page__tasks .tasks-add__pills .tasks-chip:focus-visible,
+.dt-page__tasks .detail .dropdown__btn:focus-visible { outline-offset: -2px; }
 
 .dt-page__tasks .tasks-tab .tasks-views {
   display: grid;

@@ -205,7 +205,13 @@
   opacity: 1;
   color: var(--day-accent);
 }
-.dt-page__habits .habits__input:focus {
+.dt-page__habits .habit--editing .habits__input:focus {
+  border-color: var(--day-accent);
+}
+.dt-page__habits .habits__add .habits__input:focus {
+  caret-color: var(--day-accent);
+}
+:root:not([data-pointer-focus]) .dt-page__habits .habits__add .habits__input:focus {
   outline: 2px solid var(--day-accent);
   outline-offset: 3px;
 }

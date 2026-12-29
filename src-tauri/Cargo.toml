@@ -1,6 +1,6 @@
 [package]
 name = "focusbox"
-version = "0.2.75"
+version = "0.2.76"
 description = "Minimal countdown timer + tasks + notes"
 authors = ["you"]
 edition = "2021"

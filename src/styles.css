@@ -1574,6 +1574,10 @@ body.col-resizing * {
 .habit--editing {
   padding: 5px;
 }
+.app .habit--editing {
+  border-color: transparent;
+  background: transparent;
+}
 
 /* The full-width hit target. Left: the check circle. Right, row 1: the name (full width).
    Row 2: the 7-day dots on the left, the streak right-aligned. */

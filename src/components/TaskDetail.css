@@ -158,6 +158,9 @@
   outline-offset: 4px;
   border-radius: var(--radius-xs);
 }
+[data-pointer-focus] .detail :is(.detail__name textarea, .detail__description textarea, .detail__sub input):focus-visible {
+  outline-color: transparent;
+}
 .detail__name, .detail__child { align-items: flex-start; gap: 12px; }
 .detail__name textarea { font: 600 var(--text-3xl)/1.35 var(--font-ui); max-height: 8em; }
 .detail__name input { margin-top: 4px; }
