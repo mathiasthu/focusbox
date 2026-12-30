@@ -41,6 +41,7 @@ function requireGoodPassword(password: string, email: string): void {
 
 export interface SyncController extends SyncSnapshot {
   ready: boolean;
+  canAutoReload: () => boolean;
   signup: (email: string, password: string) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   recover: (email: string, recoveryKey: string, newPassword: string) => Promise<void>;
@@ -212,6 +213,7 @@ export function useSync(args: {
   return {
     ...snap,
     ready,
+    canAutoReload: () => mgrRef.current?.canAutoReload() ?? true,
     signup: async (e, p) => {
       requireGoodPassword(p, e);
       await mgrRef.current?.signup(e, p);

@@ -8,6 +8,7 @@ import type { SyncController } from "../hooks/useSync";
 const none = async () => {};
 const base: SyncController = {
   ready: true,
+  canAutoReload: () => true,
   status: "idle",
   email: "sam@example.com",
   lastSyncedAt: null,

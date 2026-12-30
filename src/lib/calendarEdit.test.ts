@@ -18,6 +18,7 @@ import {
   moveBlocker,
   movedSpan,
   endsOnGrid,
+  startsOnGrid,
   pointerToMinutes,
   resizedSpan,
   setCalendarTarget,
@@ -100,6 +101,39 @@ describe("resizedSpan", () => {
     const late = { start: at(20), end: at(23) };
     expect(resizedSpan(late, 5000, 1)).toBe(late);
     expect(resizedSpan({ start: at(21), end: at(1, 0, 17) }, -HOUR_PX, 1)).toEqual({ start: at(21), end: at(0, 0, 17) });
+  });
+  it("moves just the start in either direction at any zoom", () => {
+    const span = { start: at(9), end: at(10, 30) };
+    for (const k of [1, 1.4, 2.25]) {
+      expect(resizedSpan(span, HOUR_PX * k / 2, k, "start")).toEqual({ start: at(9, 30), end: span.end });
+      expect(resizedSpan(span, -HOUR_PX * k / 2, k, "start")).toEqual({ start: at(8, 30), end: span.end });
+      expect(resizedSpan(span, 2, k, "start")).toBe(span);
+      expect(resizedSpan(span, -5000, k, "start")).toEqual({ start: at(8), end: span.end });
+      expect(resizedSpan(span, 5000, k, "start")).toEqual({ start: at(10, 15), end: span.end });
+    }
+  });
+  it("keeps an exact unsnapped endpoint and does not lose the last minutes of the day", () => {
+    const end = at(12, 10) + 23_456;
+    expect(resizedSpan({ start: at(10, 35), end }, 500, 1, "start")).toEqual({ start: at(11, 45), end });
+    expect(resizedSpan({ start: at(10) + 500, end }, -500, 1, "end").end).toBe(at(10, 30));
+    for (const lateEnd of [at(23), at(1, 0, 17)]) {
+      expect(resizedSpan({ start: at(21), end: lateEnd }, 500, 1, "start")).toEqual({ start: at(21, 45), end: lateEnd });
+    }
+    expect(resizedSpan({ start: at(7), end: at(9) }, -500, 1, "end").end).toBe(at(8, 15));
+  });
+  it("lets a very short imported event grow, never shrink or flip", () => {
+    const short = { start: at(9, 10), end: at(9, 12) };
+    expect(resizedSpan(short, 500, 1, "start")).toBe(short);
+    expect(resizedSpan(short, -500, 1, "end")).toBe(short);
+    expect(resizedSpan(short, -6, 1, "start")).toEqual({ start: at(8, 45), end: short.end });
+    expect(resizedSpan(short, 6, 1, "end")).toEqual({ start: short.start, end: at(9, 30) });
+    const late = { start: at(21, 55), end: at(22) };
+    expect(resizedSpan(late, 500, 1, "end")).toBe(late);
+    expect(resizedSpan(late, -6, 1, "start")).toEqual({ start: at(21, 45), end: late.end });
+  });
+  it("only shows a start edge when the actual start is visible", () => {
+    const day = at(0);
+    expect([at(7, 59), at(8), at(21, 59), at(22), at(1, 0, 17)].map(t => startsOnGrid(t, day))).toEqual([false, true, true, false, false]);
   });
   it("only an end that is on the grid has an edge to hold", () => {
     const day = at(0);

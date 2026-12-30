@@ -126,7 +126,9 @@ describe("layoutWholeDay", () => {
 
   it("reserves the visible height of short events and keeps the last grip on the grid", () => {
     const day = [ev("Work", 12, 0, 12, 10), ev("Next", 12, 10, 13, 0), ev("Late", 21, 0, 21, 55), ev("Last", 21, 55, 22, 0)];
-    expect(layoutEvents(day, NOW).map((p) => p.cols)).toEqual([1, 1, 1, 1]);
+    const classic = layoutEvents(day, NOW);
+    expect(classic.map(p => p.cols)).toEqual([2, 2, 2, 2]);
+    expect(classic[3].top + classic[3].height).toBeCloseTo(DAY_PX);
     const { placed, suggestion } = layoutWholeDay(day, NOW, null);
     expect(suggestion).toBeNull();
     expect(placed.map((p) => p.col)).toEqual([0, 1, 0, 1]);
@@ -134,6 +136,13 @@ describe("layoutWholeDay", () => {
     expect(placed[3].height).toBeGreaterThanOrEqual(18);
   });
 
+  it("keeps an adjacent short pair, a suggestion and the last grip reachable in Classic", () => {
+    const day = [ev("one", 9, 0, 9, 15), ev("two", 9, 15, 9, 30), ev("Work", 10, 0, 11, 0)];
+    const { placed, suggestion } = layoutWholeDay(day, NOW, { top: HOUR_PX * 2, height: HOUR_PX / 2 }, false);
+    expect(placed[0].col).not.toBe(placed[1].col);
+    expect(placed[2].col).not.toBe(suggestion?.col);
+    expect(suggestion?.cols).toBe(2);
+  });
   it("allows touching cards the full width and keeps duplicate ids on distinct calendars", () => {
     const day = [
       { ...ev("Work", 7, 30, 8, 35), calendarId: "one" },

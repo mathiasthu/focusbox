@@ -178,7 +178,7 @@
 }
 .dt-page .today-cal__event--work .today-cal__event-btn:has(.today-cal__event-time) {
   justify-content: flex-start;
-  padding-top: 5px;
+  padding-top: 7px;
 }
 .dt-page .today-cal__event-title {
   max-width: 100%;
@@ -201,10 +201,11 @@
   opacity: 1;
 }
 .dt-page .today-cal__event-title:has(svg) + .today-cal__event-time { padding-left: 22px; }
-.dt-page .today-cal__event--short .today-cal__event-btn { padding: 0 7px 4px; font-size: var(--text-sm); }
-.dt-page .today-cal__edge { height: min(11px, 30%); }
+.dt-page .today-cal__event--short .today-cal__event-btn { padding: 0 7px; font-size: var(--text-sm); }
+.dt-page .today-cal__edge { height: min(11px, 23%); }
 .dt-page .today-cal__edge::after { width: min(24px, 45%); opacity: .45; }
-.dt-page .today-cal__event:hover > .today-cal__edge::after { opacity: .85; }
+.dt-page .today-cal__event:is(:hover, :focus-within) > .today-cal__edge::after { opacity: .68; }
+.dt-page .today-cal__event > .today-cal__edge:hover::after { opacity: 1; }
 .dt-page .today-cal__upnext {
   container: day-suggestion / size;
   right: auto;

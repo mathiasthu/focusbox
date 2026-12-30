@@ -134,15 +134,15 @@ export function hourLabels(): { label: string; top: number }[] {
 
 type Box = Pick<Placed, "top" | "height" | "col" | "cols">;
 
-/** Classic uses event times for columns and draws the suggestion separately. */
+/** Classic events without a suggested task. */
 export function layoutEvents(events: CalEvent[], now: number): Placed[] {
   return layoutGrid(events, now, false, null).placed;
 }
 
-/** Every card on the whole-day page needs its own clickable space, including the suggested task. */
-export function layoutWholeDay(events: CalEvent[], now: number, slot: Pick<Box, "top" | "height"> | null) {
+/** Reserve the drawn height of each event and the suggestion so the grips stay reachable. */
+export function layoutWholeDay(events: CalEvent[], now: number, slot: Pick<Box, "top" | "height"> | null, wholeDay = true) {
   const suggestion = slot && { top: slot.top, height: slot.height, col: 0, cols: 1 };
-  return layoutGrid(events, now, true, suggestion);
+  return layoutGrid(events, now, wholeDay, suggestion);
 }
 
 function layoutGrid(events: CalEvent[], now: number, wholeDay: boolean, suggestion: Box | null) {
@@ -159,7 +159,7 @@ function layoutGrid(events: CalEvent[], now: number, wholeDay: boolean, suggesti
 
     // Keep even a last-minute event and its resize handle inside the grid.
     const height = Math.max(wholeDay ? WHOLE_DAY_MIN_PX : MIN_BLOCK_PX, minToPx(b - a));
-    const top = wholeDay ? Math.min(minToPx(a), DAY_PX - height) : minToPx(a);
+    const top = Math.min(minToPx(a), DAY_PX - height);
     const box: Placed = {
       id: e.id,
       calendarId: e.calendarId,
@@ -173,7 +173,7 @@ function layoutGrid(events: CalEvent[], now: number, wholeDay: boolean, suggesti
       tint: ((e.calendar % TINTS) + TINTS) % TINTS,
       time: timeRange(s, en),
     };
-    items.push({ box, end: wholeDay ? top + height : minToPx(b) });
+    items.push({ box, end: top + height });
   }
   if (suggestion) items.push({ box: suggestion, end: suggestion.top + suggestion.height });
   items.sort((a, b) => a.box.top - b.box.top || b.end - a.end);

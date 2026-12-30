@@ -3316,34 +3316,40 @@ p.nudge__heading {
 .today-cal__event--moving .today-cal__event-btn {
   cursor: grabbing;
 }
-/* The bottom edge makes it longer or shorter. Thin, so a short block can still be pressed and moved;
-   the grip only shows under the pointer. */
+/* Move from the middle, resize from either edge. The full edge is a
+   target, even where the center grip isn't under the pointer. */
 .today-cal__edge {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
-  height: min(8px, 36%);
+  height: min(9px, 24%);
   cursor: ns-resize;
   touch-action: none;
   pointer-events: auto;
 }
+.today-cal__edge--start { top: 0; }
+.today-cal__edge--end { bottom: 0; }
 .today-cal__edge::after {
   content: "";
   position: absolute;
   left: 50%;
-  bottom: 2px;
-  width: 20px;
+  width: min(20px, 45%);
   height: 2px;
-  margin-left: -10px;
+  transform: translateX(-50%);
   border-radius: 2px;
   background: currentColor;
   opacity: 0;
   transition: opacity 0.16s;
 }
-.today-cal__event:hover > .today-cal__edge::after {
-  opacity: 0.45;
-}
+.today-cal__edge--start::after { top: 2px; }
+.today-cal__edge--end::after { bottom: 2px; }
+.today-cal__event:is(:hover, :focus-within) > .today-cal__edge::after { opacity: .55; }
+.today-cal__event > .today-cal__edge:hover::after { opacity: 1; }
+.today-cal__event--short .today-cal__edge--start::after { top: 1px; }
+.today-cal__event--short .today-cal__edge--end::after { bottom: 1px; }
+.today-cal__upnext:not(.today-cal__upnext--drag) { pointer-events: none; }
+.today-cal__upnext { overflow: hidden; }
+
 /* Its new length is drawn on top (the ghost), so the old one is out of the way. */
 .today-cal__event--stretching {
   opacity: 0;
@@ -3366,6 +3372,12 @@ p.nudge__heading {
   line-height: 1.3;
   overflow: hidden;
   pointer-events: none;
+}
+.today-cal__held-edge {
+  position: absolute;
+  left: 0;
+  height: 1px;
+  scroll-margin-block: 8px;
 }
 .today-cal__ghost--row {
   flex-direction: row;
@@ -3492,8 +3504,11 @@ p.nudge__heading {
   font-size: var(--text-xs);
   line-height: 1.4;
 }
+/* An error must not cover a grip when the user immediately tries again. */
 .today-cal__note--error {
-  border-color: var(--danger);
+  pointer-events: none;
+  max-width: min(520px, calc(100vw - 32px));
+  border-radius: var(--radius-lg);
 }
 .today-cal__note-row {
   display: flex;

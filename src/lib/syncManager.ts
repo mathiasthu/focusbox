@@ -389,6 +389,15 @@ export class SyncManager {
     return this.adk !== null && (this.uploadedChanges !== this.changes || this.kept.length > 0);
   }
 
+  /** Closing Settings does not mean the user saved a new recovery key.
+   * Check the live manager again after flushing local edits. */
+  canAutoReload(): boolean {
+    // This choice can outlive the sync debounce during an offline retry.
+    const pendingAppearance = this.adk && this.syncEnabled && !this.signInExpired && this.pendingTheme;
+    return !pendingAppearance && !this.signingIn && !this.active && this.debounceTimer === null &&
+      !this.recoveryKey && !this.nextRecovery && !this.lostReset && (!this.adk || this.sessionSaved);
+  }
+
   snapshot(): SyncSnapshot {
     return {
       status: this.status,

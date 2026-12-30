@@ -7,7 +7,6 @@ import {
   layoutWholeDay,
   dayHeading,
   hourLabels,
-  layoutEvents,
   nowLine,
   upNextBlock,
   labelSlotMinutes,
@@ -17,7 +16,7 @@ import { effectiveLeftTab, leftTabs, type LeftTab } from "../lib/todaySettings";
 import { GOOGLE_UNAVAILABLE, unreadText } from "../lib/todayBridge";
 import type { RankedTask } from "../lib/todayRank";
 import { alreadyPlanned } from "../lib/calendarEdit";
-import CalendarEditLayer from "./CalendarEditLayer";
+import CalendarEditLayer, { across } from "./CalendarEditLayer";
 import { XIcon } from "./icons";
 
 interface Props {
@@ -230,9 +229,8 @@ export function DayCalendar({
     nowUntil === null && upNext && !alreadyPlanned(upNext.title, events, today.now)
       ? upNextBlock(today.now, upNext.task.minutes, events, labelSlotMinutes(upNext.title))
       : null;
-  const { placed, suggestion } = wholeDay
-    ? layoutWholeDay(events, today.now, slot)
-    : { placed: layoutEvents(events, today.now), suggestion: null };
+  const overlay = running !== null && now !== null ? { top: now, height: nowHeight } : slot;
+  const { placed, suggestion } = layoutWholeDay(events, today.now, overlay, wholeDay);
 
   return (
     <div className="today-cal">
@@ -288,7 +286,7 @@ export function DayCalendar({
         {running !== null && now !== null && upNext && (
           <div
             className="today-cal__upnext"
-            style={{ top: now * k, minHeight: nowHeight * k - 2 }}
+            style={{ top: now * k, height: nowHeight * k - 2, ...(suggestion && across(suggestion)) }}
             title={`On the timer until ${timeLabel(running)} · ${upNext.title}`}
           >
             <span className="today-cal__upnext-tag">Now</span> {upNext.title} · until {timeLabel(running)}

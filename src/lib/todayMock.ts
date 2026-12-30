@@ -68,7 +68,9 @@ const edited = new Map<string, CalEvent>();
 let revision = 0;
 let updateFails = Math.max(0, Number(params.get("failUpdate")) || 0);
 function rememberEdit(event: CalEvent) {
-  edited.set(`${event.calendarId}\u0000${event.id}`, { ...event, etag: `"edit-${++revision}"` });
+  const etag = '"edit-' + ++revision + '"';
+  edited.set(`${event.calendarId}\u0000${event.id}`, { ...event, etag });
+  return etag;
 }
 let created: CalEvent[] = [];
 const deleted = new Set<string>();
@@ -397,7 +399,8 @@ export const mockBridge: TodayBridge = {
       updateFails--;
       throw "offline";
     }
-    rememberEdit(editedEvent(event, changes));
+    if (params.get("failMove") && changes.start) throw "forbidden";
+    return rememberEdit(editedEvent(event, changes));
   },
   calendarDelete: async (calendarId, eventId, etag) => {
     await wait(400);

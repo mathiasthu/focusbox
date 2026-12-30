@@ -2,10 +2,11 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
 import { createPortal } from "react-dom";
 import { SUGGESTION, useCalendarDrag, type Moving } from "../hooks/useCalendarDrag";
 import { errorText, getBridge, type CalendarChanges } from "../lib/todayBridge";
-import { canEditEvent, editedEvent, sameVersion } from "../lib/eventEdit";
+import { canEditEvent, editedEvent, sameVersion, type EditableEvent } from "../lib/eventEdit";
 import {
   dragRange,
   endsOnGrid,
+  startsOnGrid,
   eventKey,
   eventTitle,
   guestsLabel,
@@ -17,7 +18,7 @@ import {
   systemZone,
   toRfc3339,
   type MinuteRange,
-  type TimeSpan,
+  type ResizeEdge,
 } from "../lib/calendarEdit";
 import { DAY_END_HOUR, dayStartMs, minToPx, minutesIntoDay, timeLabel, timeRange, type CalEvent, type Placed } from "../lib/todayCalendar";
 import EventCard, { RECONNECT_TEXT } from "./EventCard";
@@ -76,7 +77,7 @@ const UNDO_MS = 8000;
 
 /**
  * Everything on the day grid that reads or changes real events: the event blocks (buttons
- * that open a card, dragged up or down to another time, or by the bottom edge to another
+ * that open a card, dragged up or down to another time, or by either edge to another
  * length), the suggested block (dragged to a
  * time to become an event), dragging on empty time to draw a new block with a title field,
  * and the messages for a failed save or for Google editing not granted. Inside the grid.
@@ -140,7 +141,6 @@ export default function CalendarEditLayer({
       setOpen(null);
       setNote(null);
       setDraft(null);
-      setUndo(null);
       const ev = byKey.get(key);
       const why = key === SUGGESTION ? (accountCanEdit ? null : "reconnect") : ev ? moveBlocker(ev, accountCanEdit, day) : "read_only";
       if (why === null) return true;
@@ -172,9 +172,11 @@ export default function CalendarEditLayer({
         return;
       }
       const ev = byKey.get(m.key);
-      // Checked again: a refresh or midnight may have passed during the drag.
-      if (!ev || moveBlocker(ev, accountCanEdit, day) !== null) {
+      // Never apply the drag to a newer version of the event.
+      if (!ev || m.etag !== ev.etag || !canEditEvent(ev, accountCanEdit) || moveBlocker(ev, accountCanEdit, day)) {
         setMoving(null);
+        failed("Time unchanged.", "event_changed", topOf(m.from.start));
+        void refresh().catch(() => {});
         return;
       }
       // Google emails the guests, so that needs a yes first.
@@ -189,11 +191,12 @@ export default function CalendarEditLayer({
     return () => clearTimeout(id);
   }, [undo]);
 
-  // In a short window the grid scrolls: keep the dragged block in view.
-  const ghostStart = moving?.to.start;
-  useEffect(() => {
-    if (ghostStart !== undefined) ghostRef.current?.scrollIntoView({ block: "nearest" });
-  }, [ghostStart]);
+  // Follow just the edge being held. Scrolling an entire multi-hour block
+  // into view can pull the pointer away from the time being edited.
+  const heldTime = moving?.edge === "end" ? moving.to.end : moving?.to.start;
+  useLayoutEffect(() => {
+    if (heldTime !== undefined) ghostRef.current?.scrollIntoView({ block: "nearest" });
+  }, [heldTime]);
 
   function failed(what: string, e: unknown, top: number) {
     setNote(
@@ -203,35 +206,47 @@ export default function CalendarEditLayer({
     );
   }
 
-  /** Send an event's new times, show them, then reload. Throws the error code on failure. */
-  async function sendMove(ev: CalEvent, to: TimeSpan) {
-    const start = toRfc3339(to.start);
-    const end = toRfc3339(to.end);
-    await (await getBridge()).calendarMove(ev.calendarId ?? "", ev.id, start, end, systemZone());
-    applyEvent({ ...ev, start, end, etag: undefined });
+  /** Use the same version and guest checks as the event editor. Undo is a
+   * second conditional edit, bound to the version returned by the first. */
+  async function sendMove(ev: EditableEvent, start: string, end: string, notify: boolean) {
+    const bridge = await getBridge();
+    const etag = await bridge.calendarUpdate(ev.calendarId, ev.id, ev.etag, { start, end, timeZone: systemZone() }, notify);
+    const changed = { ...ev, start, end, etag: etag ?? undefined };
+    applyEvent(changed);
+    return changed;
   }
 
   async function move(m: Moving) {
+    if (saving.current) return;
     const ev = byKey.get(m.key);
-    if (!ev) setMoving(null); // it went away while the question was open
-    if (!ev || saving.current) return;
     saving.current = true;
     setMoving({ ...m, phase: "saving" });
     try {
-      await sendMove(ev, m.to);
-      // With guests it was confirmed, and an undo would email them all again.
-      if (!ev.guests) {
+      if (!ev || ev.etag !== m.etag || !canEditEvent(ev, accountCanEdit) || moveBlocker(ev, accountCanEdit, day)) {
+        throw "event_changed";
+      }
+      // Preserve the untouched timestamp exactly, including its seconds and offset.
+      const start = m.edge === "end" ? ev.start : toRfc3339(m.to.start);
+      const end = m.edge === "start" ? ev.end : toRfc3339(m.to.end);
+      const saved = await sendMove(ev, start, end, m.phase === "confirm");
+      setUndo(null);
+      if (!ev.guests && canEditEvent(saved, true)) {
+        const when = m.edge === "start" ? "Now starts at " + timeLabel(m.to.start)
+          : m.edge === "end" ? "Now ends at " + timeLabel(m.to.end)
+          : "Moved to " + timeLabel(m.to.start);
         setUndo({
-          message: m.edge ? `Now until ${timeLabel(m.to.end)}` : `Moved to ${timeLabel(m.to.start)}`,
-          run: () => void takeBack(() => sendMove(ev, m.from), m.edge ? "Couldn't change it back." : "Couldn't move it back.", m.to.start),
+          message: when,
+          run: () => void takeBack(async () => { await sendMove(saved, ev.start, ev.end, false); },
+            "Couldn't change it back.", m.to.start),
         });
       }
     } catch (e) {
       failed(m.edge ? "Couldn't change the event." : "Couldn't move the event.", e, Math.max(0, topOf(m.from.start)));
+    } finally {
+      saving.current = false;
+      setMoving(null);
+      void refresh().catch(() => {});
     }
-    saving.current = false;
-    setMoving(null);
-    void refresh().catch(() => {});
   }
 
   /** The suggested block was dropped on a time: it becomes a real event there. */
@@ -245,6 +260,7 @@ export default function CalendarEditLayer({
     const end = toRfc3339(m.to.end);
     try {
       const id = await (await getBridge()).calendarCreate(calendarId, title, start, end, systemZone());
+      setUndo(null);
       if (id) {
         const ev: CalEvent = { id, calendarId, title, start, end, allDay: false, calendar: 0, canEdit: true, canMove: true };
         applyEvent(ev);
@@ -270,8 +286,8 @@ export default function CalendarEditLayer({
   }
 
   async function takeBack(job: () => Promise<void>, what: string, at: number) {
-    setUndo(null);
     if (saving.current) return;
+    setUndo(null);
     saving.current = true;
     try {
       await job();
@@ -455,24 +471,66 @@ export default function CalendarEditLayer({
     }
     setNote(null);
     setDraft((d) => (d?.saving ? d : null));
+    // A click on either grip also opens the editor. Give the dialog one
+    // consistent control to return focus to when it closes.
+    btn.focus({ preventScroll: true });
     setOpen({ key, event: ev, editing: canEditEvent(ev, accountCanEdit), anchor: (btn.closest("li") ?? btn).getBoundingClientRect(), opener: btn });
   }
 
   const visible = placed.filter((p) => !gone.has(eventKey(p)) && !goneIds.has(p.id));
-  /** The user may change it (when Google editing is off the drag says so), and its end is in sight. */
-  const stretchable = (p: Placed) => {
-    const ev = byKey.get(eventKey(p));
-    return !!ev && moveBlocker(ev, true, day) === null && endsOnGrid(Date.parse(ev.end), day);
-  };
-  const sourceOf = (p: Placed, edge = false) => {
+  const sourceOf = (p: Placed, edge?: ResizeEdge) => {
     const ev = byKey.get(eventKey(p));
     if (!ev) return null;
-    return { key: eventKey(p), title: p.title, tint: p.tint, edge, from: { start: Date.parse(ev.start), end: Date.parse(ev.end) } };
+    return { key: eventKey(p), title: p.title, tint: p.tint, edge, etag: ev.etag,
+      from: { start: Date.parse(ev.start), end: Date.parse(ev.end) } };
   };
+  function grip(p: Placed, edge: ResizeEdge) {
+    const ev = byKey.get(eventKey(p));
+    if (!ev || !canEditEvent(ev, accountCanEdit) || moveBlocker(ev, accountCanEdit, day)) return null;
+    const onGrid = edge === "start" ? startsOnGrid : endsOnGrid;
+    if (!onGrid(Date.parse(ev[edge]), day)) return null;
+    return (
+      <span
+        className={`today-cal__edge today-cal__edge--${edge}`}
+        aria-hidden="true"
+        title={edge === "start" ? "Drag to change the start time" : "Drag to change the end time"}
+        onClick={e => {
+          const button = e.currentTarget.parentElement?.querySelector("button");
+          if (button) toggleCard(p, button);
+        }}
+        {...bind(sourceOf(p, edge))}
+      />
+    );
+  }
   // The dragged block, clipped to the grid like the events are.
   const gridPx = minutesToPx(DAY_END_HOUR * 60, k);
   const ghostTop = moving ? Math.max(0, topOf(moving.to.start)) : 0;
-  const ghostHeight = moving ? Math.max(DRAFT_MIN_PX, Math.min(gridPx, topOf(moving.to.end)) - ghostTop - 2) : 0;
+  const ghostEnd = moving ? Math.min(gridPx, topOf(moving.to.end)) : 0;
+  const ghostHeight = moving ? Math.max(DRAFT_MIN_PX, ghostEnd - ghostTop - 2) : 0;
+  const previewTop = moving?.edge === "start" ? Math.max(0, ghostEnd - ghostHeight - 2) : ghostTop;
+  const confirmRef = useRef<HTMLDivElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const panel = confirmRef.current;
+    if (!panel || !asking) return;
+    // Prefer the edge the user held. A very long event can leave no space
+    // on either side, so keep the entire question inside the scroll area.
+    const position = () => {
+      const before = previewTop - panel.offsetHeight - 6;
+      const after = previewTop + ghostHeight + 6;
+      const last = gridPx - panel.offsetHeight;
+      const target = moving?.edge === "start" ? (before >= 0 ? before : previewTop + 6)
+        : after <= last ? after : Math.min(last, previewTop + ghostHeight - panel.offsetHeight - 6);
+      panel.style.top = Math.max(0, Math.min(last, target)) + "px";
+      panel.scrollIntoView({ block: "nearest" });
+    };
+    keepRef.current?.focus({ preventScroll: true });
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [asking, ghostHeight, gridPx, moving?.edge, previewTop]);
+
   // Made longer or shorter it stays in its own column; moved, it may land in any.
   const held = moving?.edge ? visible.find((p) => eventKey(p) === moving.key) : undefined;
   const block = draft ?? sweep;
@@ -524,15 +582,8 @@ export default function CalendarEditLayer({
               </span>
               {p.height * k >= (addRef ? 48 : 40) && <span className="today-cal__event-time">{p.time}</span>}
             </button>
-            {stretchable(p) && (
-              <span
-                className="today-cal__edge"
-                aria-hidden="true"
-                title="Drag to make it longer or shorter"
-                onClick={(e) => toggleCard(p, e.currentTarget.previousElementSibling as HTMLElement)}
-                {...bind(sourceOf(p, true))}
-              />
-            )}
+            {grip(p, "start")}
+            {grip(p, "end")}
           </li>
         ))}
       </ul>
@@ -559,36 +610,39 @@ export default function CalendarEditLayer({
       )}
       {moving && (
         <div
-          ref={ghostRef}
+          ref={moving.edge ? undefined : ghostRef}
           className={`today-cal__ghost today-cal__ghost--${moving.phase}${moving.tint === null ? " today-cal__ghost--new" : ` today-tint-${moving.tint}`}${
             ghostHeight < 38 ? " today-cal__ghost--row" : ""
           }`}
-          style={{ top: ghostTop, height: ghostHeight, ...(held && across(held)) }}
+          style={{ top: previewTop, height: ghostHeight, ...(held && across(held)) }}
           aria-busy={moving.phase === "saving" || undefined}
         >
+          {moving.edge && (
+            <div ref={ghostRef} aria-hidden="true" className="today-cal__held-edge"
+              style={moving.edge === "start" ? { top: 0 } : { bottom: 0 }} />
+          )}
           <span className="today-cal__ghost-title">{moving.title}</span>
           <span className="today-cal__ghost-time">{timeRange(moving.to.start, moving.to.end)}</span>
         </div>
       )}
       {moving?.phase === "confirm" && (
         <div
+          ref={confirmRef}
           className="today-cal__note"
-          // Below the block, or above it late in the day, where there is no room below.
-          style={ghostTop + ghostHeight > gridPx - 110 ? { bottom: gridPx - ghostTop + 6 } : { top: ghostTop + ghostHeight + 6 }}
           role="group" aria-label="Confirm the new time"
         >
           <span>{moving.edge ? "Change" : "Move"} to {timeRange(moving.to.start, moving.to.end)}? Guests will get an email with the new time.</span>
           <div className="today-cal__note-row">
-            <button type="button" className="btn btn--primary btn--sm" autoFocus onClick={() => void move(moving)}>
+            <button type="button" className="btn btn--primary btn--sm" onClick={() => void move(moving)}>
               {moving.edge ? "Change" : "Move"}
             </button>
-            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setMoving(null)}>
+            <button type="button" className="btn btn--ghost btn--sm" ref={keepRef} onClick={() => setMoving(null)}>
               Keep it
             </button>
           </div>
         </div>
       )}
-      {undo && createPortal(<UndoToast message={undo.message} actionLabel="Undo" onAction={undo.run} />, document.body)}
+      {undo && !moving && createPortal(<UndoToast message={undo.message} actionLabel="Undo" onAction={undo.run} />, document.body)}
       {block && (
         <div
           className={`today-cal__draft${draft?.saving ? " today-cal__draft--saving" : ""}${draft ? "" : " today-cal__draft--sweep"}`}
@@ -624,15 +678,18 @@ export default function CalendarEditLayer({
           {draft && <span className="today-cal__draft-time">{timeRangeLabel(draft, now)}</span>}
         </div>
       )}
-      {note && (
-        <div className={`today-cal__note today-cal__note--${note.kind}`} style={{ top: note.top }} role={note.kind === "error" ? "alert" : "status"}>
+      {note?.kind === "error" && createPortal(
+        <div className={`undo-toast today-cal__note--error${undo ? " undo-toast--lifted" : ""}`} role="alert">
+          {note.text}
+        </div>, document.body,
+      )}
+      {note?.kind === "reconnect" && (
+        <div className="today-cal__note today-cal__note--reconnect" style={{ top: note.top }} role="status">
           <span>{note.text}</span>
-          {note.kind === "reconnect" && (
-            <button type="button" className="btn btn--primary today-cal__note-btn" onClick={onReconnect}>
-              Reconnect Google
-            </button>
-          )}
-          {note.kind === "reconnect" && connectNote && <span className="today-cal__note-sub">{connectNote}</span>}
+          <button type="button" className="btn btn--primary today-cal__note-btn" onClick={onReconnect}>
+            Reconnect Google
+          </button>
+          {connectNote && <span className="today-cal__note-sub">{connectNote}</span>}
         </div>
       )}
       {open && (
@@ -665,7 +722,7 @@ function EventIcon({ event }: { event: Placed }) {
 }
 
 /** The column a block takes among the ones it overlaps with. */
-const across = (p: Pick<Placed, "col" | "cols">) => ({
+export const across = (p: Pick<Placed, "col" | "cols">) => ({
   left: `calc(${(p.col / p.cols) * 100}% + 4px)`,
   width: `calc(${100 / p.cols}% - 8px)`,
 });

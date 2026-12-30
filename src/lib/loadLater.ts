@@ -5,19 +5,21 @@
 // to appear. This renders nothing until the code is there, then the real component.
 import { createElement, useEffect, useState, type ComponentType } from "react";
 
-export type LoadLater<P> = ComponentType<P> & { preload: () => Promise<void> };
+export type LoadLater<P> = ComponentType<P> & { preload: () => Promise<boolean> };
 
 export function loadLater<P extends object>(load: () => Promise<{ default: ComponentType<P> }>): LoadLater<P> {
   let loaded: ComponentType<P> | null = null;
-  let pending: Promise<void> | null = null;
+  let pending: Promise<boolean> | null = null;
   const preload = () => {
     pending ??= load().then(
       (m) => {
         loaded = m.default;
+        return true;
       },
       (e) => {
         pending = null; // let a later render try again
         console.error("Focusbox: could not load part of the app.", e);
+        return false;
       },
     );
     return pending;

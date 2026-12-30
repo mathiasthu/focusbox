@@ -66,6 +66,7 @@ import {
   checkReason,
   focusCheckDue,
   showUpdatePopup,
+  timerBusy,
   TICK_MS,
   type LaterChoice,
   type ReadyUpdate,
@@ -101,6 +102,7 @@ import { tasksFromOtherTab } from "./lib/merge";
 import { appendTaskLines } from "./lib/notesEdit";
 import { addLinesToNotes } from "./lib/notesAsk";
 import { useSync } from "./hooks/useSync";
+import { guardWebReload } from "./lib/webUpdates";
 import {
   applyTheme,
   getPhoneMode,
@@ -209,7 +211,15 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Section Settings opens on; undefined = General. Set by call sites that open it for a reason.
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | undefined>(undefined);
-  const openSettings = (section?: SettingsSectionId) => {
+  const [settingsUnavailable, setSettingsUnavailable] = useState(false);
+  const openSettings = async (section?: SettingsSectionId) => {
+    // An old phone tab can outlive its Settings chunk. Never make the list
+    // inert before we know the dialog can open.
+    if (mobileWeb && !await Settings.preload()) {
+      setSettingsUnavailable(true);
+      return;
+    }
+    setSettingsUnavailable(false);
     setSettingsSection(section);
     setSettingsOpen(true);
   };
@@ -1393,6 +1403,17 @@ export default function App() {
   // Column widths (draggable dividers). A hook, so it sits above the loading return.
   const columns = useColumnLayout((habitsEnabled && !mobileWeb && !demo) || todayOn, !mobileWeb);
 
+  // A phone update must not discard a half-written note, a login or a pending save.
+  useLayoutEffect(() => {
+    if (isTauri || demo) return;
+    return guardWebReload({
+      ready: () => mobileWeb && loaded && sync.ready && sync.canAutoReload() && sync.status !== "syncing" && !settingsOpen &&
+        !timerBusy(timerStatus) && !phoneDraft.text && !phoneModeUnsaved && !saveFailing &&
+        !habitSaveIssue && !habitDelete.pendingIds.size && !notesDamaged,
+      save: async () => (await Promise.all([flushState(), flushHabits()])).every(Boolean),
+    });
+  });
+
   if (notesDamaged) return <ErrorScreen notes />;
   if (!loaded || (mobileWeb && !demo && !sync.ready)) {
     return <div className="loading">Loading…</div>;
@@ -1614,7 +1635,10 @@ export default function App() {
             return true;
           }}
           onOpenSettings={() => openSettings()}
-          notice={syncNotice}
+          notice={<>
+            {syncNotice}
+            {settingsUnavailable && <p role="alert">Couldn’t open Settings. Finish any draft and try again.</p>}
+          </>}
         />
       ) : (
       <>

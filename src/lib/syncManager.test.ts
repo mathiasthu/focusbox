@@ -2211,6 +2211,7 @@ describe("SyncManager: a password reset whose answer gets lost (37)", () => {
     api.offline = true;
     await expect(b.mgr.recover("reset@e.com", key, "new")).rejects.toThrow();
     expect(b.mgr.snapshot().lastError).toMatch(/log in with your new password/i);
+    expect(b.mgr.canAutoReload()).toBe(false); // the new key may only exist in this tab
     api.offline = false;
     // Trying the reset again fails, because it had worked. It must not blame the key.
     await expect(b.mgr.recover("reset@e.com", key, "new")).rejects.toThrow();
@@ -3345,6 +3346,7 @@ describe("SyncManager: switching between phone and desktop", () => {
     const browser = makeDevice(api, "A", undefined, scheduler, undefined, undefined, 800, () => phone);
     const desktop = makeDevice(api, "B", undefined, scheduler);
     await browser.mgr.signup("size@example.com", "pw");
+    browser.mgr.dismissRecoveryKey();
     await desktop.mgr.login("size@example.com", "pw");
     browser.local.settings.theme = "dark";
     browser.mgr.notifySettingsChanged(now(), true);
@@ -3364,7 +3366,9 @@ describe("SyncManager: switching between phone and desktop", () => {
     phone = false;
     api.transientFail = 1;
     await browser.mgr.flushPending();
+    expect(browser.mgr.canAutoReload()).toBe(false);
     await browser.mgr.syncNow();
+    expect(browser.mgr.canAutoReload()).toBe(true);
     await desktop.mgr.syncNow();
     expect(desktop.local.settings).toMatchObject({ theme: "light", accent: "clay" });
   });
@@ -3383,5 +3387,39 @@ describe("SyncManager: switching between phone and desktop", () => {
     phone = true;
     await a.mgr.flushPending();
     expect(a.local.settings).toMatchObject({ theme: "light", accent: "teal" });
+  });
+});
+
+describe("automatic phone updates", () => {
+  it("waits for sign-in and unacknowledged recovery keys even with Settings closed", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A");
+    expect(a.mgr.canAutoReload()).toBe(true);
+    const started = a.mgr.signup("autoupdate@example.com", "pw");
+    expect(a.mgr.canAutoReload()).toBe(false);
+    await started;
+    expect(a.mgr.canAutoReload()).toBe(false);
+    a.mgr.dismissRecoveryKey();
+    expect(a.mgr.canAutoReload()).toBe(true);
+    a.mgr.prepareRecoveryKey();
+    expect(a.mgr.canAutoReload()).toBe(false);
+    a.mgr.cancelRecoveryKey();
+    expect(a.mgr.canAutoReload()).toBe(true);
+  });
+  it("does not wait for a sync account when a signed-out user changes the accent", () => {
+    const a = makeDevice(new FakeBackend(), "A", undefined, undefined, undefined, undefined, 800, () => true);
+    a.mgr.notifySettingsChanged(now());
+    expect(a.mgr.canAutoReload()).toBe(true);
+  });
+  it("does not strand a new session when storage is unavailable", async () => {
+    const api = new FakeBackend();
+    const a = makeDevice(api, "A", {}, makeFakeScheduler().scheduler);
+    a.ctl.failSave = true;
+    await a.mgr.signup("autoupdate-retry@example.com", "pw");
+    a.mgr.dismissRecoveryKey();
+    expect(a.mgr.canAutoReload()).toBe(false);
+    a.ctl.failSave = false;
+    await a.mgr.syncNow();
+    expect(a.mgr.canAutoReload()).toBe(true);
   });
 });

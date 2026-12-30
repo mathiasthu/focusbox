@@ -82,24 +82,34 @@ export function movedSpan(span: TimeSpan, dy: number, k: number): TimeSpan {
   return { start, end: start + (span.end - span.start) };
 }
 
-/**
- * How long an event is after its bottom edge is dragged `dy` pixels: the end snaps to a quarter
- * hour, the start never changes. Less than half a quarter hour is no change, it stays at least a
- * quarter hour long and ends by 10 PM (a later end may stay as late as it was, never later).
- */
-export function resizedSpan(span: TimeSpan, dy: number, k: number): TimeSpan {
-  const travel = (dy / (HOUR_PX * k)) * 60;
-  if (!(k > 0) || Math.abs(travel) < SNAP_MINUTES / 2) return span;
+export type ResizeEdge = "start" | "end";
+
+/** Snap only the edge being dragged. The other endpoint can be off the
+ * quarter hour, include seconds or fall on the following day. */
+export function resizedSpan(span: TimeSpan, dy: number, k: number, edge: ResizeEdge = "end"): TimeSpan {
+  const travel = (dy / (HOUR_PX * k)) * 60_000 * 60;
+  const step = SNAP_MINUTES * 60_000;
+  if (!(k > 0) || !Number.isFinite(travel) || Math.abs(travel) < step / 2) return span;
+
   const day = dayStartMs(span.start);
-  const s = new Date(span.start);
-  const first = s.getHours() * 60 + s.getMinutes();
-  // From the start and the length, so an end after midnight counts on instead of starting over.
-  const from = first + (span.end - span.start) / 60_000;
-  const lowest = Math.min(Math.ceil((first + SNAP_MINUTES) / SNAP_MINUTES) * SNAP_MINUTES, from);
-  const highest = Math.max(LAST_MIN, from);
-  const snapped = Math.round((from + travel) / SNAP_MINUTES) * SNAP_MINUTES;
-  const to = Math.min(highest, Math.max(lowest, snapped));
-  return to === from ? span : { start: span.start, end: minutesToMs(day, to) };
+  const first = minutesToMs(day, FIRST_MIN);
+  const last = minutesToMs(day, LAST_MIN);
+  const from = span[edge];
+  const snapped = first + Math.round((from + travel - first) / step) * step;
+  // Always keep some of a clipped event visible. An imported event shorter
+  // than one step may grow but a drag must never shrink it or reverse it.
+  const low = edge === "start" ? Math.min(first, from)
+    : Math.max(first + step, first + Math.ceil((span.start - first) / step) * step + step);
+  const high = edge === "end" ? Math.max(last, from)
+    : Math.min(last - step, first + Math.floor((span.end - first) / step) * step - step);
+  if (low > high) return span;
+  const to = Math.min(high, Math.max(low, snapped));
+  return (to - from) * travel <= 0 ? span : { ...span, [edge]: to };
+}
+
+/** A clipped event gets a handle only at its actual visible endpoint. */
+export function startsOnGrid(start: number, dayStart: number): boolean {
+  return start >= minutesToMs(dayStart, FIRST_MIN) && start < minutesToMs(dayStart, LAST_MIN);
 }
 
 /** Its real end is on the grid, so its bottom edge is the end and can be dragged. */

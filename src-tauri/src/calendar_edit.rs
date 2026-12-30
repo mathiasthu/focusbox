@@ -352,7 +352,7 @@ async fn update_event(
     etag: &str,
     changes: &Value,
     notify_guests: bool,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     if !valid_calendar_id(calendar_id) || !valid_event_id(event_id) {
         return Err("bad_request".into());
     }
@@ -374,7 +374,7 @@ async fn update_event(
     let event: Value = serde_json::from_str(&r.text().await.map_err(net_error)?).map_err(|_| "bad_response")?;
     let guests = check_current(&event, event_id, etag, &mut body, notify_guests)?;
     if body == json!({}) {
-        return Ok(());
+        return Ok(None);
     }
     url.query_pairs_mut().append_pair("sendUpdates", if guests { "all" } else { "none" });
     let data = body.to_string();
@@ -385,7 +385,13 @@ async fn update_event(
     if !r.status().is_success() {
         return Err(update_error(r.status().as_u16()));
     }
-    Ok(())
+    // Google already accepted the edit. Without a usable version, skip Undo and never repeat the write.
+    let saved = r.bytes().await.ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    Ok(saved.as_ref()
+        .filter(|event| event.get("id").is_none_or(|id| id == event_id))
+        .and_then(|event| event["etag"].as_str())
+        .filter(|tag| valid_etag(tag))
+        .map(str::to_owned))
 }
 
 fn update_error(status: u16) -> String {
@@ -489,7 +495,7 @@ pub async fn calendar_update_event(
     etag: String,
     changes: Value,
     notify_guests: bool,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     update_event(t.inner(), &calendar_id, &event_id, &etag, &changes, notify_guests).await
 }
 
@@ -797,6 +803,10 @@ mod tests {
     }
 
     fn edit_mock(event: Value, patch_status: u16) -> super::super::tests::Mock {
+        edit_mock_response(event, patch_status, "{}".into())
+    }
+
+    fn edit_mock_response(event: Value, patch_status: u16, response: String) -> super::super::tests::Mock {
         mock(move |head, _| {
             if let Some(token) = token_ok(head) {
                 return token;
@@ -814,13 +824,13 @@ mod tests {
             if head.starts_with(&format!("PATCH {base}sendUpdates="))
                 && head.to_ascii_lowercase().contains(&format!("if-match: {VERSION}\r\n"))
             {
-                return (patch_status, "{}".into());
+                return (patch_status, response.clone());
             }
             (400, "{}".into())
         })
     }
 
-    fn edit(m: &super::super::tests::Mock, changes: Value, notify: bool) -> Result<(), String> {
+    fn edit(m: &super::super::tests::Mock, changes: Value, notify: bool) -> Result<Option<String>, String> {
         let t = connected(m);
         with_scope(&t, &format!("{} {}", super::super::GOOGLE_SCOPE_LIST, super::super::GOOGLE_SCOPE_EVENTS));
         tauri::async_runtime::block_on(update_event(&t, CALENDAR, EVENT, VERSION, &changes, notify))
@@ -875,7 +885,7 @@ mod tests {
         let mut event = current();
         event["summary"] = json!("🟠".repeat(501));
         let m = edit_mock(event, 200);
-        assert_eq!(edit(&m, json!({"title":"Shorter"}), false), Ok(()));
+        assert_eq!(edit(&m, json!({"title":"Shorter"}), false), Ok(None));
         assert_eq!(m.calls("PATCH "), 1);
         for status in [404, 410] {
             let m = mock(move |head, _| {
@@ -895,7 +905,7 @@ mod tests {
     #[test]
     fn save_only_patches_the_changed_fields_on_that_version_of_that_occurrence() {
         let m = edit_mock(current(), 200);
-        assert_eq!(edit(&m, json!({"title":"New", "location":""}), false), Ok(()));
+        assert_eq!(edit(&m, json!({"title":"New", "location":""}), false), Ok(None));
         let calls = m.log.lock().unwrap();
         assert_eq!(calls.len(), 4);
         assert!(calls[1].0.starts_with("GET /cal/users/me/calendarList?"));
@@ -906,13 +916,37 @@ mod tests {
     }
 
     #[test]
+    fn resize_returns_the_saved_version_for_undo_and_only_patches_the_times() {
+        let saved = "\"67890\"";
+        let m = edit_mock_response(current(), 200, json!({"id":EVENT, "etag":saved}).to_string());
+        let earlier = "2026-12-15T09:00:00+07:00";
+        let changes = json!({"start":earlier, "end":END, "timeZone":"Asia/Bangkok"});
+        assert_eq!(edit(&m, changes, false), Ok(Some(saved.into())));
+        assert_eq!(m.calls("PATCH "), 1);
+        let calls = m.log.lock().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&calls.last().unwrap().1).unwrap(), move_body(earlier, END, "Asia/Bangkok"));
+    }
+
+    #[test]
+    fn save_succeeds_without_retry_when_the_response_has_no_usable_version() {
+        for response in [
+            "", "{", "{}", r#"{"etag":5}"#, r#"{"etag":"*"}"#, r#"{"etag":"W/\"abc\""}"#,
+            r#"{"etag":"123"}"#, r#"{"id":"other","etag":"\"67890\""}"#,
+        ] {
+            let m = edit_mock_response(current(), 200, response.into());
+            assert_eq!(edit(&m, json!({"title":"Edited"}), false), Ok(None));
+            assert_eq!(m.calls("PATCH "), 1);
+        }
+    }
+
+    #[test]
     fn save_escapes_plain_text_and_keeps_a_time_pair_together() {
         let m = edit_mock(current(), 200);
         let later = "2026-12-15T10:30:00+07:00";
         assert_eq!(edit(&m, json!({
             "title":"Original", "description":"A & B\n<em>2 > 1</em> 🧭", "location":"Dock & Pier",
             "start":START, "end":later, "timeZone":"Asia/Bangkok",
-        }), false), Ok(()));
+        }), false), Ok(None));
         let calls = m.log.lock().unwrap();
         assert_eq!(serde_json::from_str::<Value>(&calls.last().unwrap().1).unwrap(), json!({
             "description":"A &amp; B\n&lt;em&gt;2 &gt; 1&lt;/em&gt; 🧭", "location":"Dock & Pier",
@@ -928,7 +962,7 @@ mod tests {
         let m = edit_mock(event.clone(), 200);
         assert_eq!(edit(&m, json!({"title":"Edited"}), false), Err("guests_changed".into()));
         assert_eq!(m.calls("PATCH "), 0);
-        assert_eq!(edit(&m, json!({"title":"Edited"}), true), Ok(()));
+        assert_eq!(edit(&m, json!({"title":"Edited"}), true), Ok(None));
         assert_eq!(m.calls("?sendUpdates=all "), 1);
         assert_eq!(m.calls("PATCH "), 1);
         event["attendeesOmitted"] = json!(true);
@@ -997,9 +1031,9 @@ mod tests {
         }
         assert_eq!(edit(&m, json!({
             "title":"Original", "start":"2026-12-15T02:30:00Z", "end":"2026-12-15T03:00:00Z", "timeZone":"UTC"
-        }), false), Ok(()));
+        }), false), Ok(None));
         assert_eq!(m.calls("PATCH "), 0);
-        assert_eq!(edit(&m, json!({"title":"Just the title"}), false), Ok(()));
+        assert_eq!(edit(&m, json!({"title":"Just the title"}), false), Ok(None));
         assert_eq!(m.calls("PATCH "), 1);
     }
 

@@ -4,6 +4,7 @@ import {
 } from "react";
 import { appendNoteItem, noteChecklistItems, noteForUndo, setNoteItemDone } from "../lib/mobileNotes";
 import { isDone, liveHabits, sortHabits, streak, type Habit } from "../lib/habits";
+import { keepPhoneView, takePhoneView } from "../lib/webUpdates";
 import type { NotesDoc } from "../lib/store";
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, PlusIcon, SearchIcon, SettingsIcon, UndoIcon, XIcon } from "./icons";
 import PhoneFilter, { type Filter } from "./PhoneFilter";
@@ -68,10 +69,11 @@ export default function MobileNotesChecklist({
   doc, onChange, onOpenSettings, settingsOpen, draftCache, notice, saveNotice, tracker,
 }: Props) {
   const [draft, setDraft] = useState(draftCache.text);
-  const [habitsOpen, setHabitsOpen] = useState(true);
+  const [initialView] = useState(takePhoneView);
+  const [habitsOpen, setHabitsOpen] = useState(initialView.habitsOpen);
   const [adding, setAdding] = useState(Boolean(draftCache.text));
   const [query, setQuery] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>("All");
+  const [filter, setFilter] = useState<Filter>(initialView.filter);
   const [last, setLast] = useState<Edit | null>(null);
   const [changed, setChanged] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -133,6 +135,14 @@ export default function MobileNotesChecklist({
   useLayoutEffect(() => {
     if (body.current) body.current.scrollTop = 0;
   }, [query, filter]);
+
+  useLayoutEffect(() => {
+    if (body.current && initialView.scrollTop) body.current.scrollTop = initialView.scrollTop;
+  }, [initialView]);
+
+  useLayoutEffect(() => keepPhoneView(() => adding || searching ? null : {
+    filter, habitsOpen, scrollTop: body.current?.scrollTop ?? 0,
+  }));
 
   const saveFailed = Boolean(saveNotice);
   useLayoutEffect(() => {

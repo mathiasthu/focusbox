@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { MIN_DRAG_PX, movedSpan, resizedSpan, type TimeSpan } from "../lib/calendarEdit";
+import { MIN_DRAG_PX, movedSpan, resizedSpan, type ResizeEdge, type TimeSpan } from "../lib/calendarEdit";
 
-/** One block being dragged up or down the day grid, or made longer or shorter by its bottom edge. */
+/** One block being dragged up or down the day grid, or made longer or shorter by either edge. */
 export interface Moving {
   /** The event's key, or SUGGESTION. */
   key: string;
   title: string;
   /** The event's tint; null for the suggested block. */
   tint: number | null;
-  /** Held by its bottom edge: only the end changes. */
-  edge?: boolean;
+  /** Dragging the body moves both endpoints. */
+  edge?: ResizeEdge;
+  etag?: string;
   /** Where it was. */
   from: TimeSpan;
   /** Where it is now (or will be, while asking and saving). */
@@ -20,7 +21,7 @@ export interface Moving {
 /** The suggested block's key: not a possible event key (those hold a calendar id). */
 export const SUGGESTION = "suggestion";
 
-type Source = Pick<Moving, "key" | "title" | "tint" | "edge" | "from">;
+type Source = Pick<Moving, "key" | "title" | "tint" | "edge" | "etag" | "from">;
 
 interface Options {
   k: number;
@@ -53,26 +54,32 @@ export function useCalendarDrag({ k, yOf, onStart, onDrop }: Options) {
     };
     // The block can leave the page mid-drag (a refresh dropped it), and then its own
     // handlers never hear the release: a press still open by now ends without a change.
-    const onEnd = () => {
-      if (!press.current) return;
+    const onEnd = (e: Event) => {
+      if (!press.current || ("pointerId" in e && e.pointerId !== press.current.id)) return;
       press.current = null;
       setMoving((m) => (m?.phase === "drag" ? null : m));
     };
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerup", onEnd);
     document.addEventListener("pointercancel", onEnd);
+    window.addEventListener("blur", onEnd);
     return () => {
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("pointerup", onEnd);
       document.removeEventListener("pointercancel", onEnd);
+      window.removeEventListener("blur", onEnd);
     };
   }, [dragging]);
 
   function preview(e: React.PointerEvent, p: NonNullable<typeof press.current>): Moving {
-    return { ...p.source, to: (p.source.edge ? resizedSpan : movedSpan)(p.source.from, yOf(e) - p.y0, k), phase: "drag" };
+    const { edge, from } = p.source;
+    const dy = yOf(e) - p.y0;
+    const to = edge ? resizedSpan(from, dy, k, edge) : movedSpan(from, dy, k);
+    return { ...p.source, to, phase: "drag" };
   }
 
-  function cancel() {
+  function cancel(e: React.PointerEvent) {
+    if (press.current?.id !== e.pointerId) return;
     press.current = null;
     setMoving((m) => (m?.phase === "drag" ? null : m));
   }
@@ -80,8 +87,9 @@ export function useCalendarDrag({ k, yOf, onStart, onDrop }: Options) {
   /** Pointer handlers for one block. `source` is null for a block that isn't there to drag. */
   const bind = (source: Source | null) => ({
     onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+      if (!e.isPrimary || e.button !== 0 || e.ctrlKey || moving || press.current) return;
       dragged.current = false;
-      if (!source || moving || e.button !== 0 || e.ctrlKey) return;
+      if (!source) return;
       press.current = { id: e.pointerId, y0: yOf(e), source, started: false };
       e.currentTarget.setPointerCapture?.(e.pointerId);
     },
@@ -100,9 +108,10 @@ export function useCalendarDrag({ k, yOf, onStart, onDrop }: Options) {
       setMoving(preview(e, p));
     },
     onPointerUp: (e: React.PointerEvent<HTMLElement>) => {
-      // The click of this release comes right after; only that one is swallowed.
-      setTimeout(() => (dragged.current = false), 0);
       const p = press.current;
+      if (!e.isPrimary) return;
+      // Only the click belonging to this drag is swallowed.
+      setTimeout(() => (dragged.current = false), 0);
       if (!p || p.id !== e.pointerId) return;
       press.current = null;
       if (p.started) onDrop(preview(e, p));

@@ -6,6 +6,7 @@ import { applyAccent, getStoredAccent } from "./lib/accent";
 import { applyZoom, getStoredZoom, ZOOM_DEFAULT } from "./lib/zoom";
 import { installScrollbarFade } from "./lib/scrollbars";
 import { installTextSelection } from "./lib/textSelection";
+import { startWebUpdates } from "./lib/webUpdates";
 import { Rescue } from "./components/ErrorScreen";
 
 // Apply the saved theme + accent before first paint to avoid a flash.
@@ -52,6 +53,11 @@ const loaders: Record<"tasks" | "nudge" | "toast" | "app", () => Promise<{ defau
   app: () => import("./App"),
 };
 
+// Start before any lazy chunk can fail. The native desktop has its own updater.
+if (import.meta.env.PROD && !("__TAURI_INTERNALS__" in window) && "serviceWorker" in navigator) {
+  startWebUpdates();
+}
+
 void loaders[view === "tasks" ? "tasks" : isNudge ? "nudge" : isToast ? "toast" : "app"]().then(({ default: Root }) => {
   // An error in the main window shows the recovery screen. The small windows just stay empty:
   // a full screen of text would be worse there than no reminder.
@@ -64,9 +70,3 @@ void loaders[view === "tasks" ? "tasks" : isNudge ? "nudge" : isToast ? "toast" 
     </React.StrictMode>,
   );
 });
-
-// Register the service worker on the web only. The Tauri desktop bundle is built
-// from the same `vite build`, but must NOT register a SW in its webview.
-if (!("__TAURI_INTERNALS__" in window) && "serviceWorker" in navigator) {
-  import("virtual:pwa-register").then(({ registerSW }) => registerSW({ immediate: true }));
-}
