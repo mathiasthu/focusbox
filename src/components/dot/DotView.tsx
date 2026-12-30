@@ -8,7 +8,9 @@ import type { Habit } from "../../lib/habits";
 import type { PickedLine } from "../../lib/pickedLines";
 import type { VisibleTask } from "../../lib/taskMap";
 import type { RankedTask } from "../../lib/todayRank";
-import { CONNECT_WAITING, unreadText } from "../../lib/todayBridge";
+import { CONNECT_WAITING } from "../../lib/todayBridge";
+import { connectedSources } from "../../lib/calendarSources";
+import CalendarNotices from "../CalendarNotices";
 import type { Circle } from "../../lib/design";
 import type { DayStyle } from "../../lib/todaySettings";
 import CrossedOffPrompt from "../CrossedOffPrompt";
@@ -54,6 +56,8 @@ interface Props {
   ask: ((close: () => void) => ReactNode) | null;
   onSettings: () => void;
   onConnections: () => void;
+  /** Settings, at the iCloud fields. */
+  onICloud: () => void;
   onConnectCalendar: () => void;
   connectNote: string | null;
   notes: ReactNode;
@@ -188,28 +192,23 @@ export default function DotView(p: Props) {
   // ---- the day --------------------------------------------------------------------------
   const plan = useMemo(() => (today?.events ? agenda(today.events, now) : null), [today?.events, now]);
   const google = today?.status?.google;
+  const icloud = today?.status?.icloud;
+  const note = p.connectNote === CONNECT_WAITING ? "Finish signing in in your browser." : p.connectNote;
   const connect =
-    google === "disconnected" || google === "reconnect" ? (
+    today?.status && !connectedSources(today.status).length ? (
       <div className="dt-rail__connect">
-        <button type="button" className="dt-quiet" onClick={p.onConnectCalendar}>
-          {google === "reconnect" ? "Reconnect your calendar" : "Show your calendar here"}
+        {google !== "unavailable" && (
+          <button type="button" className="dt-quiet" onClick={p.onConnectCalendar}>
+            {google === "reconnect" ? "Reconnect Google Calendar" : "Show Google Calendar here"}
+          </button>
+        )}
+        <button type="button" className="dt-quiet" onClick={p.onICloud}>
+          {icloud === "reconnect" ? "Sign in to iCloud again" : "Show iCloud Calendar here"}
         </button>
-        {p.connectNote && <small role="status">{p.connectNote === CONNECT_WAITING ? "Finish signing in in your browser." : p.connectNote}</small>}
+        {note && <small role="status">{note}</small>}
       </div>
-    ) : today?.eventsError && google === "connected" ? (
-      <p className="dt-note" role="status">
-        Couldn't load your calendar{today.events ? ", these are the last events" : ""}.{" "}
-        <button type="button" onClick={() => void today.reload()}>
-          Retry
-        </button>
-      </p>
-    ) : today?.unreadCalendars.length ? (
-      <p className="dt-note" role="status">
-        {unreadText(today.unreadCalendars)}.{" "}
-        <button type="button" onClick={() => void today.refreshEvents()}>
-          Retry
-        </button>
-      </p>
+    ) : today ? (
+      <CalendarNotices today={today} className="dt-note" onConnect={p.onConnectCalendar} onICloud={p.onICloud} connectNote={note} />
     ) : null;
 
   const quiet = mode !== "home";

@@ -4457,6 +4457,18 @@ p.nudge__heading {
 .today-settings__msg {
   width: 100%;
 }
+.icloud-setting__fields .account__input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.icloud-setting__list input {
+  accent-color: var(--accent);
+}
+.icloud-setting__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
 .today-settings__order {
   margin: 0;
   padding-bottom: 14px; /* the same air above the next divider as the other rows */

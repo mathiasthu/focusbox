@@ -3,13 +3,14 @@ import { SINK_MS, sink } from "./motion";
 import type { TodayState } from "../../hooks/useToday";
 import type { RankedTask } from "../../lib/todayRank";
 import { dayStartMs } from "../../lib/todayCalendar";
+import { connectedSources } from "../../lib/calendarSources";
 import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon } from "../icons";
 import PageCalendar from "./PageCalendar";
 import { adjacentDay, plannerDate } from "../../lib/dayPlanner";
 import "./DayPage.css";
 
 export interface WholeDay {
-  calendar: { today: TodayState; onConnect: () => void; connectNote: string | null } | null;
+  calendar: { today: TodayState; onConnect: () => void; onICloud: () => void; connectNote: string | null } | null;
   /** Stays mounted while the page is closed to manage the separate Tasks window. */
   tasks: ((shown: boolean) => ReactNode) | null;
   habits: ReactNode;
@@ -34,7 +35,7 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits, 
   const page = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const today = dayStartMs(calendar?.today.now ?? now);
-  const connected = calendar?.today.status?.google === "connected";
+  const connected = connectedSources(calendar?.today.status).length > 0;
   const [date, setDate] = useState(today);
   const lastToday = useRef(today);
   const heading = new Date(date).toLocaleDateString("en-GB", {

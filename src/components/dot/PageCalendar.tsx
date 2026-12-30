@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { TodayState } from "../../hooks/useToday";
 import { eventsAfterEdit } from "../../lib/eventEdit";
 import { dayWindow } from "../../lib/todayCalendar";
-import { getBridge, type DayEvents } from "../../lib/todayBridge";
+import { getBridge } from "../../lib/todayBridge";
+import { connectedSources, failedSources, NO_DAYS, onlyFrom, readAccounts, withAnswer, type AccountDays, type CalendarSource } from "../../lib/calendarSources";
 import type { RankedTask } from "../../lib/todayRank";
 import { DayCalendar } from "../TodayColumn";
 import { PlusIcon } from "../icons";
@@ -16,28 +17,24 @@ type Props = NonNullable<WholeDay["calendar"]> & {
 
 /** The page keys this component by date. Browsing must never replace the events
  * used by the timer, the suggestion and the rest of Today. */
-export default function PageCalendar({ date, current, today, upNext, onConnect, connectNote }: Props) {
+export default function PageCalendar({ date, current, today, upNext, onConnect, onICloud, connectNote }: Props) {
   const add = useRef<(() => void) | null>(null);
-  const [other, setOther] = useState<DayEvents | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [other, setOther] = useState<AccountDays>(NO_DAYS);
   const request = useRef(0);
-  const connected = today.status?.google === "connected";
+  const sources = connectedSources(today.status);
+  const connected = sources.length > 0;
+  const asked = sources.join();
 
   const read = useCallback(async () => {
     const id = ++request.current;
-    try {
-      const { timeMin, timeMax } = dayWindow(date);
-      const data = await (await getBridge()).events(timeMin, timeMax);
-      if (id === request.current) {
-        setOther(data);
-        setError(null);
-      }
-      return null;
-    } catch (e) {
-      if (id === request.current) setError(String(e));
-      return String(e);
-    }
-  }, [date]);
+    const { timeMin, timeMax } = dayWindow(date);
+    const from = asked.split(",").filter(Boolean) as CalendarSource[];
+    setOther(prev => onlyFrom(prev, from));
+    const codes = await readAccounts(await getBridge(), timeMin, timeMax, from, (source, answer) => {
+      if (id === request.current) setOther(prev => withAnswer(prev, source, answer));
+    });
+    return codes[0] ?? null;
+  }, [date, asked]);
   // A reconnect renews the status even when its fields look unchanged.
   // Refresh this date's permissions and version along with today's events.
   useEffect(() => {
@@ -49,9 +46,9 @@ export default function PageCalendar({ date, current, today, upNext, onConnect, 
   const displayed: TodayState = current ? today : {
     ...today,
     now: date,
-    events: other?.events ?? null,
-    eventsError: error,
-    unreadCalendars: other?.unread ?? [],
+    events: other.events,
+    eventsFailed: failedSources(other),
+    unreadCalendars: Object.values(other.unread).flat(),
     retrying: false,
     reload: refresh,
     refreshEvents: read,
@@ -59,13 +56,14 @@ export default function PageCalendar({ date, current, today, upNext, onConnect, 
     refreshGoogle: async () => { await Promise.all([read(), today.refreshEvents()]); },
     applyEvent: ev => {
       request.current++;
-      setOther(prev => prev && { ...prev, events: eventsAfterEdit(prev.events, ev, date) });
+      setOther(prev => prev.events ? { ...prev, events: eventsAfterEdit(prev.events, ev, date) } : prev);
       today.applyEvent(ev);
     },
   };
   // Keep the grid mounted across midnight while the original day's events reload.
   const startedToday = useRef(current);
-  const waiting = !current && !other && !startedToday.current;
+  const waiting = !current && !other.events && !startedToday.current;
+  const error = failedSources(other).length >= sources.length;
   return (
     <>
       <div className="dt-cal-head">
@@ -84,7 +82,7 @@ export default function PageCalendar({ date, current, today, upNext, onConnect, 
         ) : (
           <div className="today-col">
             <DayCalendar today={displayed} upNext={current ? upNext : null} nowUntil={null}
-              onConnect={onConnect} connectNote={connectNote} wholeDay current={current} addRef={add} />
+              onConnect={onConnect} onICloud={onICloud} connectNote={connectNote} wholeDay current={current} addRef={add} />
           </div>
         )}
       </div>

@@ -41,7 +41,10 @@ url = "2"
 sha2 = "0.10"
 base64 = "0.22"
 # Calendar edits compare instants across offsets, including daylight saving changes.
-chrono = { version = "0.4", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# iCloud calendar (CalDAV): time zone names in event files, and the server's XML answers.
+chrono-tz = { version = "0.10", default-features = false }
+quick-xml = "0.39"
 
 # Focus guard (macOS only): frontmost-app sampling, re-activating the on-task app, and
 # raising the nudge window above the menu bar. Also emptying the clipboard after a recovery

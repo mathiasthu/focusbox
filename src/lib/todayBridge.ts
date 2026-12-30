@@ -10,6 +10,7 @@ import { mendText } from "./cutText";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
 import type { ListTask, TaskList, TaskPatch } from "./todoistTasks";
+import type { CalendarSource } from "./calendarSources";
 
 export interface TodayStatus {
   todoist: boolean;
@@ -28,6 +29,9 @@ export interface TodayStatus {
    * older fixtures still type-check; a missing value means "no".
    */
   canEdit?: boolean;
+  /** iCloud (icloud.rs). "reconnect": Apple refused the saved password. A missing value means no. */
+  icloud?: "disconnected" | "connected" | "reconnect";
+  icloudEmail?: string | null;
 }
 
 /** A calendar new events can go into (calendar_list_writable). */
@@ -35,6 +39,14 @@ export interface WritableCalendar {
   id: string;
   name: string;
   primary: boolean;
+  source?: CalendarSource;
+}
+
+/** One of the user's iCloud calendars, and whether it shows on the day. */
+export interface ICloudCalendar {
+  id: string;
+  name: string;
+  shown: boolean;
 }
 
 export type GoogleState = "unavailable" | "disconnected" | "connected" | "reconnect";
@@ -43,11 +55,15 @@ export type GoogleState = "unavailable" | "disconnected" | "connected" | "reconn
 export const GOOGLE_UNAVAILABLE = "Google sign-in isn't set up in this build";
 
 /**
- * The status after the calendar failed to load. Only Google refusing the stored sign-in
- * ("reconnect") or a missing one changes it; offline or an outage keeps "connected".
+ * The status after an account's calendars failed to load. Only a refused sign-in ("reconnect")
+ * or a missing one changes it, and only for that account; offline or an outage keeps "connected".
  */
-export function statusAfterEventsError(s: TodayStatus | null, code: string): TodayStatus | null {
+export function statusAfterEventsError(s: TodayStatus | null, code: string, source: CalendarSource = "google"): TodayStatus | null {
   if (!s) return s;
+  if (source === "icloud") {
+    if (s.icloud !== "connected" || (code !== "reconnect" && code !== "not_connected")) return s;
+    return { ...s, icloud: code === "reconnect" ? "reconnect" : "disconnected", icloudEmail: null };
+  }
   if (code === "reconnect") return { ...s, google: "reconnect", googleEmail: null };
   if (code === "not_connected" && s.google === "connected") return { ...s, google: "disconnected", googleEmail: null };
   return s;
@@ -70,7 +86,7 @@ export interface TaskComment {
   postedAt: string;
 }
 
-/** The day's events, plus the names of the calendars Google's answer could not be read for. */
+/** One account's events for a day, plus the names of its calendars that could not be read. */
 export interface DayEvents {
   events: CalEvent[];
   unread: string[];
@@ -99,7 +115,7 @@ export interface TodayBridge {
   /** Undo a Done: the task is active again (notes steps: unticked). */
   reopenTask(id: string, requestId: string): Promise<void>;
   claude(model: string, system: string, user: string, schema: object | null, maxTokens: number): Promise<ClaudeReply>;
-  events(timeMin: string, timeMax: string): Promise<DayEvents>;
+  events(timeMin: string, timeMax: string, source: CalendarSource): Promise<DayEvents>;
   /** The Tasks tab (todoist_tasks.rs): overdue and next 7 days, plus the projects. */
   listTasks(): Promise<TaskList>;
   /** The new task's id, and whether Todoist found a date in the words. */
@@ -112,6 +128,12 @@ export interface TodayBridge {
   claudeClearKey(): Promise<void>;
   googleConnect(): Promise<string>;
   googleDisconnect(): Promise<void>;
+  /** "ok", "auth" (Apple refused it), "bad_email", "not_app_password" (nothing was sent) or
+   *  "cancelled". Two empty strings try the saved password again. */
+  icloudConnect(email: string, password: string): Promise<string>;
+  icloudDisconnect(): Promise<void>;
+  icloudCalendars(): Promise<ICloudCalendar[]>;
+  icloudShowCalendar(id: string, shown: boolean): Promise<void>;
   /** Returns the new event's id. Times are RFC 3339 with an offset. */
   calendarCreate(calendarId: string, title: string, start: string, end: string, timeZone: string): Promise<string>;
   /** Changes only the times. For a repeating event only that occurrence moves; guests are emailed. */
@@ -136,7 +158,7 @@ const real: TodayBridge = {
   // Mended: a line stored by an older version can hold half an emoji, and then nothing is sent at all.
   claude: (model, system, user, schema, maxTokens) =>
     invoke<ClaudeReply>("claude_complete", { model, system, user: mendText(user), schema, maxTokens }),
-  events: (timeMin, timeMax) => invoke<DayEvents>("google_events", { timeMin, timeMax }),
+  events: (timeMin, timeMax, source) => invoke<DayEvents>(source === "google" ? "google_events" : "icloud_events", { timeMin, timeMax }),
   comments: (id) => invoke("todoist_task_comments", { id }),
   addComment: (id, content, requestId) => invoke("todoist_task_comment_add", { id, content, requestId }),
   listTasks: () => invoke<TaskList>("todoist_tasks_list"),
@@ -149,6 +171,10 @@ const real: TodayBridge = {
   claudeClearKey: () => invoke("claude_clear_key"),
   googleConnect: () => invoke<string>("google_connect"),
   googleDisconnect: () => invoke("google_disconnect"),
+  icloudConnect: (email, password) => invoke<string>("icloud_connect", { email, password }),
+  icloudDisconnect: () => invoke("icloud_disconnect"),
+  icloudCalendars: () => invoke<ICloudCalendar[]>("icloud_calendars"),
+  icloudShowCalendar: (id, shown) => invoke("icloud_show_calendar", { id, shown }),
   calendarCreate: (calendarId, title, start, end, timeZone) =>
     invoke<string>("calendar_create_event", { calendarId, title, start, end, timeZone }),
   calendarMove: (calendarId, eventId, start, end, timeZone) =>
@@ -192,6 +218,11 @@ export function isRetryable(e: unknown): boolean {
  */
 export function errorText(e: unknown, service = "the service"): string {
   const code = String(e ?? "");
+  if (service === "iCloud") {
+    if (code === "reconnect" || code === "not_connected") return "iCloud signed Focusbox out. Sign in again in Settings, Connections";
+    if (code === "forbidden") return "iCloud didn't allow that. Check that this calendar can be edited";
+    if (code === "too_many") return "Focusbox can hide up to 15 calendars";
+  }
   if (code === "status") return "Focusbox couldn't read its saved keys";
   if (code === "event_changed" || code === "guests_changed") return "This event changed. Check the latest details and try again.";
   if (code === "read_only") return "This event is read-only.";
@@ -206,7 +237,7 @@ export function errorText(e: unknown, service = "the service"): string {
   if (code === "not_connected") return "Google Calendar isn't connected";
   if (code === "no_edit_scope") return "To add, move or delete events, reconnect Google";
   if (code === "forbidden") return "Google didn't allow that. Reconnect Google, or check the calendar can be edited";
-  if (code === "not_found") return "Google Calendar couldn't find that calendar";
+  if (code === "not_found") return `${service === "iCloud" ? service : "Google Calendar"} couldn't find that calendar`;
   if (code.startsWith("bad_request")) return "That request didn't work";
   return "Something went wrong";
 }

@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dayKey } from "../lib/habits";
 import { errorText, getBridge, isRetryable, newRequestId, statusAfterEventsError, type TodayStatus } from "../lib/todayBridge";
+import { connectedSources, failedSources, NO_DAYS, onlyFrom, ownerAfter, readAccounts, withAnswer, type AccountDays } from "../lib/calendarSources";
 import { eventsAfterEdit } from "../lib/eventEdit";
 import { dayWindow, type CalEvent } from "../lib/todayCalendar";
 import { RANK_SCHEMA, rankSystemPrompt, rankUserPrompt, rankWithFallback, tasksForAi } from "../lib/todayAi";
@@ -143,12 +144,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   const eventsRequest = useRef(0);
   // Keep the last known owner through a lapse in credentials. A different
   // account must not inherit these events, a browsed day or an open editor.
-  const [calendar, setCalendar] = useState<{
-    owner: string | null;
-    events: CalEvent[] | null;
-    unread: string[];
-  }>({ owner: null, events: null, unread: [] });
-  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [calendar, setCalendar] = useState<AccountDays & { owner: string | null }>({ owner: null, ...NO_DAYS });
   const [pendingDone, setPendingDone] = useState<PendingDone | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   /** Done tasks whose close is on its way to Todoist: hidden until the list is re-fetched. */
@@ -357,29 +353,24 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     const id = ++eventsRequest.current;
     const date = dayKey(new Date());
     const current = () => id === eventsRequest.current && enabledRef.current && date === dayKey(new Date());
-    if (st?.google !== "connected") {
-      setCalendar(prev => ({ owner: prev.owner, events: null, unread: [] }));
-      setEventsError(null);
+    const sources = connectedSources(st);
+    if (!sources.length) {
+      setCalendar(prev => ({ owner: prev.owner, ...NO_DAYS }));
       return null;
     }
-    const owner = st.googleEmail;
-    setCalendar(prev => prev.owner === owner ? prev : { owner, events: null, unread: [] });
-    try {
-      const b = await getBridge();
-      const { timeMin, timeMax } = dayWindow(Date.now());
-      const day = await b.events(timeMin, timeMax);
-      if (!current()) return null;
-      setCalendar({ owner, events: day.events, unread: day.unread });
-      setEventsError(null);
-      return null;
-    } catch (e) {
-      if (!current()) return null;
-      setEventsError(String(e));
-      // Google refused the stored sign-in: show Reconnect. Other errors (offline, an
-      // outage) keep the connection.
-      setStatus((s) => statusAfterEventsError(s, String(e)));
-      return String(e);
-    }
+    setCalendar(prev => {
+      const owner = ownerAfter(st, prev.owner);
+      return { owner, ...(prev.owner === owner ? onlyFrom(prev, sources) : NO_DAYS) };
+    });
+    const { timeMin, timeMax } = dayWindow(Date.now());
+    const codes = await readAccounts(await getBridge(), timeMin, timeMax, sources, (source, answer) => {
+      if (!current()) return;
+      setCalendar(prev => ({ owner: prev.owner, ...withAnswer(prev, source, answer) }));
+      // A refused sign-in shows Reconnect for that account. Other errors (offline, an outage)
+      // keep the connection.
+      if ("code" in answer) setStatus((s) => statusAfterEventsError(s, answer.code, source));
+    });
+    return current() ? (codes.find(isRetryable) ?? codes[0] ?? null) : null;
   }, []);
 
   /** Show an event the user just created or moved at once; the next load brings Google's copy. */
@@ -392,7 +383,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     });
   }, [calendar.owner]);
 
-  /** Google connected or disconnected: re-read the status and the events, no re-rank. */
+  /** A calendar account connected or disconnected: re-read the status and the events, no re-rank. */
   const refreshGoogle = useCallback(async () => {
     const b = await getBridge();
     let st: TodayStatus | null = null;
@@ -689,8 +680,9 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     aiNote,
     calendarOwner: calendar.owner,
     events: calendar.events,
-    eventsError,
-    unreadCalendars: calendar.unread,
+    /** Calendar accounts that could not be loaded this time. */
+    eventsFailed: failedSources(calendar),
+    unreadCalendars: Object.values(calendar.unread).flat(),
     pendingDone,
     completingIds: hide,
     activeId,

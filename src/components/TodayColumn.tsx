@@ -13,7 +13,9 @@ import {
   timeLabel,
 } from "../lib/todayCalendar";
 import { effectiveLeftTab, leftTabs, type LeftTab } from "../lib/todaySettings";
-import { GOOGLE_UNAVAILABLE, unreadText } from "../lib/todayBridge";
+import { GOOGLE_UNAVAILABLE } from "../lib/todayBridge";
+import { addTarget, canEditSource, connectedSources } from "../lib/calendarSources";
+import CalendarNotices from "./CalendarNotices";
 import type { RankedTask } from "../lib/todayRank";
 import { alreadyPlanned } from "../lib/calendarEdit";
 import CalendarEditLayer, { across } from "./CalendarEditLayer";
@@ -35,6 +37,8 @@ interface Props {
   /** Epoch ms the running timer ends, when it runs on the current task. */
   nowUntil: number | null;
   onConnectCalendar: () => void;
+  /** Settings, at the iCloud fields. */
+  onICloud: () => void;
   connectNote: string | null;
   /** Set while the column is slid in over a narrow window: shows a close button. */
   onClose?: () => void;
@@ -45,7 +49,7 @@ interface Props {
 // "now" line and the Up next task as a clay block. Events open a card to edit details,
 // blocks drag to other times and dragging on empty time draws a new event: that lives in
 // CalendarEditLayer.tsx.
-export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, onTab, habits, tasks, upNext, nowUntil, onConnectCalendar, connectNote, onClose }: Props) {
+export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, onTab, habits, tasks, upNext, nowUntil, onConnectCalendar, onICloud, connectNote, onClose }: Props) {
   const tabs = leftTabs(tasksOn, habitsOn);
   const tab = effectiveLeftTab(storedTab, tabs);
   const multi = tabs.length > 1;
@@ -100,7 +104,7 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
       >
         {tasksOn && tasks}
         {tab === "today" ? (
-          <DayCalendar key={today.calendarOwner} today={today} upNext={upNext} nowUntil={nowUntil} onConnect={onConnectCalendar} connectNote={connectNote} />
+          <DayCalendar key={today.calendarOwner} today={today} upNext={upNext} nowUntil={nowUntil} onConnect={onConnectCalendar} onICloud={onICloud} connectNote={connectNote} />
         ) : tab === "tasks" ? (
           null
         ) : (
@@ -148,6 +152,7 @@ export function DayCalendar({
   upNext,
   nowUntil,
   onConnect,
+  onICloud,
   connectNote,
   wholeDay = false,
   current = true,
@@ -157,6 +162,7 @@ export function DayCalendar({
   upNext: RankedTask | null;
   nowUntil: number | null;
   onConnect: () => void;
+  onICloud: () => void;
   connectNote: string | null;
   /** Your whole day uses a taller grid and shares the width with the suggested task. */
   wholeDay?: boolean;
@@ -166,7 +172,7 @@ export function DayCalendar({
   const nowRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrolled = useRef(false);
-  const connected = today.status?.google === "connected";
+  const connected = connectedSources(today.status).length > 0;
   // A temporary loss of access must not unmount the editor and discard its draft.
   const [cardOpen, setCardOpen] = useState(false);
   // Every pixel value below is drawn times k (the layout functions work in the 44 px hour).
@@ -184,6 +190,12 @@ export function DayCalendar({
     if (!today.status) return null;
     const state = today.status.google;
     const reconnect = state === "reconnect";
+    const apple = today.status.icloud === "reconnect";
+    const icloud = (
+      <button type="button" className={`btn today-cal__connect${apple && !reconnect ? " btn--primary" : ""}`} onClick={onICloud}>
+        {apple ? "Sign in to iCloud again" : "Connect iCloud Calendar"}
+      </button>
+    );
     if (state === "unavailable") {
       return (
         <div className="today-cal__empty">
@@ -191,6 +203,7 @@ export function DayCalendar({
           <button type="button" className="btn today-cal__connect today-cal__connect--off" disabled>
             {GOOGLE_UNAVAILABLE}
           </button>
+          {icloud}
         </div>
       );
     }
@@ -199,11 +212,15 @@ export function DayCalendar({
         <p className="today-cal__empty-text">
           {reconnect
             ? "Google signed Focusbox out. Sign in again to see today's events."
-            : "See today's events here, next to what's up next."}
+            : apple
+              ? "iCloud signed Focusbox out. Sign in again to see today's events."
+              : "See today's events here, next to what's up next."}
         </p>
-        <button type="button" className="btn btn--primary today-cal__connect" onClick={onConnect}>
+        {apple && !reconnect && icloud}
+        <button type="button" className={`btn today-cal__connect${apple && !reconnect ? "" : " btn--primary"}`} onClick={onConnect}>
           {reconnect ? "Reconnect Google Calendar" : "Connect Google Calendar"}
         </button>
+        {!(apple && !reconnect) && icloud}
         {connectNote && (
           <span className="setting__hint" role="status">
             {connectNote}
@@ -243,24 +260,7 @@ export function DayCalendar({
           ))}
         </ul>
       )}
-      {today.eventsError && (
-        <p className="today-cal__error" role="status">
-          Couldn't load Google Calendar
-          {events.length ? ". Showing the last ones" : ""}
-          {today.retrying ? ". Trying again…" : "."}{" "}
-          <button type="button" className="today-cal__retry" onClick={() => void today.reload()}>
-            Retry
-          </button>
-        </p>
-      )}
-      {!today.eventsError && today.unreadCalendars.length > 0 && (
-        <p className="today-cal__error" role="status">
-          {unreadText(today.unreadCalendars)}.{" "}
-          <button type="button" className="today-cal__retry" onClick={() => void today.refreshEvents()}>
-            Retry
-          </button>
-        </p>
-      )}
+      <CalendarNotices today={today} className="today-cal__error" button="today-cal__retry" onConnect={onConnect} onICloud={onICloud} connectNote={connectNote} />
       <div ref={gridRef} className="today-cal__grid" style={{ height: DAY_PX * k }}>
         {hourLabels().map((h) => (
           <div key={h.label} className="today-cal__hour" style={{ top: h.top * k }} aria-hidden="true">
@@ -276,7 +276,8 @@ export function DayCalendar({
           k={k}
           now={today.now}
           onCardChange={setCardOpen}
-          accountCanEdit={connected && today.status?.canEdit === true}
+          canEdit={(source) => canEditSource(today.status, source)}
+          target={() => addTarget(today.status)}
           suggestion={slot && upNext ? { ...slot, lane: suggestion, title: upNext.title, minutes: upNext.task.minutes } : null}
           applyEvent={today.applyEvent}
           refresh={today.refreshGoogle}

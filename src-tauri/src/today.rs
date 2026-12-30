@@ -28,6 +28,10 @@
 
 #[path = "calendar_edit.rs"]
 pub mod calendar_edit;
+#[path = "icloud.rs"]
+pub mod icloud;
+#[path = "ics.rs"]
+mod ics;
 
 use std::io::{Read, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -243,6 +247,15 @@ pub struct Today {
     /// change and gives up, so closing the consent tab never blocks a retry.
     oauth_gen: AtomicU64,
     keychain_gate: Mutex<()>,
+    /// iCloud calendar (icloud.rs): the account, where its calendars are, the server to start at
+    /// (a field for the tests), and a client that follows no redirects.
+    icloud: Cached<icloud::ICloudBundle>,
+    icloud_home: Mutex<Option<icloud::Home>>,
+    /// One change of the saved account at a time, and a count of the times it was forgotten.
+    icloud_gate: tauri::async_runtime::Mutex<()>,
+    icloud_gen: AtomicU64,
+    icloud_url: String,
+    dav: reqwest::Client,
 }
 
 impl Default for Today {
@@ -258,6 +271,16 @@ impl Default for Today {
             access: Mutex::new(None),
             oauth_gen: AtomicU64::new(0),
             keychain_gate: Mutex::new(()),
+            icloud: Cached::default(),
+            icloud_home: Mutex::new(None),
+            icloud_gate: tauri::async_runtime::Mutex::new(()),
+            icloud_gen: AtomicU64::new(0),
+            icloud_url: icloud::ROOT.to_string(),
+            dav: reqwest::Client::builder()
+                .timeout(Duration::from_secs(12))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap_or_default(),
         }
     }
 }
@@ -396,6 +419,9 @@ pub struct TodayStatus {
     /// Google is connected with the right to create and delete events. False until the
     /// user reconnects after the upgrade from read-only.
     pub can_edit: bool,
+    /// "disconnected", "connected" or "reconnect" (Apple refused the saved password).
+    pub icloud: String,
+    pub icloud_email: Option<String>,
 }
 
 #[tauri::command]
@@ -404,7 +430,8 @@ pub async fn today_status(td: State<'_, Arc<Todoist>>, t: State<'_, Arc<Today>>)
     let todoist = td.inner().clone().token_async().await.is_some();
     let claude = t.claude_key().await.unwrap_or(None).is_some();
     let (google, google_email, can_edit) = t.google_status_full().await;
-    Ok(TodayStatus { todoist, claude, google, google_email, can_edit })
+    let (icloud, icloud_email) = icloud::status(&t).await;
+    Ok(TodayStatus { todoist, claude, google, google_email, can_edit, icloud, icloud_email })
 }
 
 // ---------------------------------------------------------------------------------------

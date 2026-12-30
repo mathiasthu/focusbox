@@ -13,9 +13,9 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_http::reqwest;
 
-use super::{access_token, is_editable, net_error, shown_calendars, valid_time, Today};
+use super::{access_token, icloud, is_editable, net_error, shown_calendars, valid_time, Today};
 
-const MAX_TITLE_CHARS: usize = 500;
+pub(super) const MAX_TITLE_CHARS: usize = 500;
 
 /// Calendar ids are addresses or `…@group.calendar.google.com` / `en.usa#holiday@…`, so
 /// they hold `@ . #`. Only what could change a URL path or a request is refused.
@@ -232,7 +232,7 @@ pub async fn delete_event(t: &Arc<Today>, calendar_id: &str, event_id: &str, eta
 }
 
 /// Google issues a quoted entity tag. Never allow a wildcard, a list or a weak tag.
-fn valid_etag(tag: &str) -> bool {
+pub(super) fn valid_etag(tag: &str) -> bool {
     (3..=256).contains(&tag.len())
         && tag.starts_with('"') && tag.ends_with('"')
         && tag[1..tag.len() - 1].bytes().all(|b| b.is_ascii_graphic() && b != b'"')
@@ -249,7 +249,7 @@ fn instant(text: &str) -> Option<EventTime> {
 
 /// Build the Google patch from an explicit set of edited fields. An absent field is left
 /// alone. Empty strings clear the location or description. Nulls never clear anything.
-fn update_body(changes: &Value) -> Result<Value, String> {
+pub(super) fn update_body(changes: &Value) -> Result<Value, String> {
     let fields = changes.as_object().ok_or("bad_request")?;
     if fields.is_empty() || fields.iter().any(|(k, v)| {
         !v.is_string() || !matches!(k.as_str(), "title" | "location" | "description" | "start" | "end" | "timeZone")
@@ -408,6 +408,8 @@ pub struct WritableCalendar {
     pub id: String,
     pub name: String,
     pub primary: bool,
+    /// "google" or "icloud".
+    pub source: &'static str,
 }
 
 /// The calendars the user can add events to, primary first: only writable ones the day grid
@@ -426,7 +428,7 @@ pub fn parse_writable(v: &Value) -> Vec<WritableCalendar> {
                 .find_map(|k| c.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
                 .unwrap_or(&id)
                 .to_string();
-            Some(WritableCalendar { id, name, primary: c.get("primary").and_then(Value::as_bool) == Some(true) })
+            Some(WritableCalendar { id, name, primary: c.get("primary").and_then(Value::as_bool) == Some(true), source: "google" })
         })
         .collect();
     out.sort_by_key(|c| !c.primary);
@@ -442,6 +444,38 @@ pub async fn writable_calendars(t: &Arc<Today>) -> Result<Vec<WritableCalendar>,
     }
     let v: Value = serde_json::from_str(&r.text().await.map_err(net_error)?).map_err(|_| "bad_response")?;
     Ok(parse_writable(&v))
+}
+
+/// The calendars new events can go into, from every connected account. One account that can't
+/// be read doesn't hide the other. Without Google, the first iCloud one is the main calendar.
+async fn all_writable(t: &Arc<Today>) -> Result<Vec<WritableCalendar>, String> {
+    match (writable_calendars(t).await, icloud::writable(t).await) {
+        (Ok(mut google), apple) => {
+            google.extend(apple.unwrap_or_default());
+            Ok(google)
+        }
+        (Err(e), Ok(mut apple)) => {
+            if let Some(first) = apple.first_mut().filter(|_| e == "not_connected") {
+                first.primary = true;
+            }
+            Ok(apple)
+        }
+        (Err(google), Err(apple)) => Err(if google == "not_connected" { apple } else { google }),
+    }
+}
+
+/// "primary" is Google's main calendar, or the first iCloud one when Google isn't used at all.
+/// Google signed out, or its sign-in can't be read right now, is not that: a new event must never
+/// quietly land in the other account. `addTarget` in calendarSources.ts decides the same way.
+pub(super) async fn goes_to_icloud(t: &Arc<Today>, calendar_id: &str) -> bool {
+    if icloud::owns(calendar_id) {
+        return true;
+    }
+    let unused = match t.google().await {
+        Ok(b) => matches!(super::google_state(t.google_client.is_some(), &b), "disconnected" | "unavailable"),
+        Err(_) => false,
+    };
+    calendar_id == "primary" && unused && icloud::is_connected(t).await
 }
 
 /// Only an https link into Google Calendar itself is opened. Returns the address as it was
@@ -472,6 +506,9 @@ pub async fn calendar_create_event(
     end: String,
     time_zone: String,
 ) -> Result<String, String> {
+    if goes_to_icloud(t.inner(), &calendar_id).await {
+        return icloud::create(t.inner(), &calendar_id, &title, &start, &end).await;
+    }
     create_event(t.inner(), &calendar_id, &title, &start, &end, &time_zone).await
 }
 
@@ -496,6 +533,9 @@ pub async fn calendar_update_event(
     changes: Value,
     notify_guests: bool,
 ) -> Result<Option<String>, String> {
+    if icloud::owns(&event_id) {
+        return icloud::update(t.inner(), &calendar_id, &event_id, &etag, &changes, notify_guests).await;
+    }
     update_event(t.inner(), &calendar_id, &event_id, &etag, &changes, notify_guests).await
 }
 
@@ -506,12 +546,15 @@ pub async fn calendar_delete_event(
     event_id: String,
     etag: Option<String>,
 ) -> Result<(), String> {
+    if icloud::owns(&event_id) {
+        return icloud::delete(t.inner(), &calendar_id, &event_id, etag.as_deref()).await;
+    }
     delete_event(t.inner(), &calendar_id, &event_id, etag.as_deref()).await
 }
 
 #[tauri::command]
 pub async fn calendar_list_writable(t: State<'_, Arc<Today>>) -> Result<Vec<WritableCalendar>, String> {
-    writable_calendars(t.inner()).await
+    all_writable(t.inner()).await
 }
 
 /// "Open in Google Calendar": the event's htmlLink, in the default browser.
@@ -740,8 +783,8 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                WritableCalendar { id: "me@example.com".into(), name: "Personal".into(), primary: true },
-                WritableCalendar { id: "team@group.calendar.google.com".into(), name: "Team".into(), primary: false },
+                WritableCalendar { id: "me@example.com".into(), name: "Personal".into(), primary: true, source: "google" },
+                WritableCalendar { id: "team@group.calendar.google.com".into(), name: "Team".into(), primary: false, source: "google" },
             ]
         );
     }

@@ -81,7 +81,7 @@ export function eventPatch(event: CalEvent, original: EventDraft, draft: EventDr
     const description = mendText(draft.description);
     const length = [...googleDescription(description)].length;
     if (event.descriptionTruncated || length > 2000) {
-      return { field: "description", error: "Shorten the notes to fit 2,000 characters. Google counts &, < and > as several characters." };
+      return { field: "description", error: "Shorten the notes to fit 2,000 characters. &, < and > count as several characters." };
     }
     if (/\p{Cc}/u.test(description.replace(/[\n\t]/g, ""))) {
       return { field: "description", error: "Remove control characters from the notes." };

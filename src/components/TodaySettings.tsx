@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { CONNECT_BOXES, errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
 import type { DayStyle, NotesMode, TodayModel } from "../lib/todaySettings";
 import CalendarTargetSetting from "./CalendarTargetSetting";
+import ICloudSetting from "./ICloudSetting";
+import { canEditSource } from "../lib/calendarSources";
 
 interface Props {
   enabled: boolean;
@@ -20,8 +22,10 @@ interface Props {
   onDayStyleChange: (s: DayStyle) => void;
   askOn: boolean;
   onAskChange: (on: boolean) => void;
+  /** Settings was opened to connect iCloud: go to its fields. */
+  atICloud: boolean;
   /** A key or connection changed: the Today view should fetch again. */
-  onConnectionsChanged: (kind: "todoist" | "claude" | "google") => void;
+  onConnectionsChanged: (kind: "todoist" | "claude" | "google" | "icloud") => void;
 }
 
 const KEY_MESSAGES: Record<string, string> = {
@@ -230,14 +234,14 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
   );
 }
 
-// "New events go to": only while Google is connected with permission to edit.
+// "New events go to": only while a calendar that can be edited is connected.
 function CalendarTarget() {
   const [show, setShow] = useState(false);
   useEffect(() => {
     let alive = true;
     void getBridge()
       .then((b) => b.status())
-      .then((st) => alive && setShow(st.google === "connected" && st.canEdit === true))
+      .then((st) => alive && setShow(canEditSource(st, "google") || canEditSource(st, "icloud")))
       .catch(() => {});
     return () => {
       alive = false;
@@ -379,12 +383,13 @@ export default function TodaySettings({
   );
 }
 
-// Settings → "Connections": the Todoist key, the Claude key and Google Calendar, each
+// Settings → "Connections": the Todoist key, the Claude key, Google Calendar and iCloud, each
 // once. The Focus guard uses the same stored Todoist key. Status is read when this
 // section opens, so nothing touches the Keychain while it stays closed.
 export function ConnectionsSettings({
   onConnectionsChanged,
-}: Pick<Props, "onConnectionsChanged">) {
+  atICloud,
+}: Pick<Props, "onConnectionsChanged" | "atICloud">) {
   const [status, setStatus] = useState<TodayStatus | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -403,7 +408,7 @@ export function ConnectionsSettings({
 
   useEffect(refresh, []);
 
-  const changed = (kind: "todoist" | "claude" | "google") => {
+  const changed = (kind: "todoist" | "claude" | "google" | "icloud") => {
     refresh();
     onConnectionsChanged(kind);
   };
@@ -457,6 +462,7 @@ export function ConnectionsSettings({
         }
       />
       <GoogleRow status={status} onChanged={changed} />
+      <ICloudSetting status={status} goThere={atICloud} onChanged={() => changed("icloud")} />
     </div>
   );
 }

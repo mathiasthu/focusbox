@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-icloud-disconnect"
+description = "Enables the icloud_disconnect command without any pre-configured scope."
+commands.allow = ["icloud_disconnect"]
+
+[[permission]]
+identifier = "deny-icloud-disconnect"
+description = "Denies the icloud_disconnect command without any pre-configured scope."
+commands.deny = ["icloud_disconnect"]

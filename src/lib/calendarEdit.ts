@@ -259,7 +259,7 @@ export function deleteConfirmText(id: string, guests: number | undefined): strin
 }
 
 export interface EventActions {
-  /** Delete is offered: the calendar is editable and Google editing is granted. */
+  /** Delete is offered: the calendar is editable and so is its account. */
   canDelete: boolean;
   /** The calendar is editable but Google editing isn't granted yet: offer Reconnect. */
   needsReconnect: boolean;

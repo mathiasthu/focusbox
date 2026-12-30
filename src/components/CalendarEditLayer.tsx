@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { SUGGESTION, useCalendarDrag, type Moving } from "../hooks/useCalendarDrag";
 import { errorText, getBridge, type CalendarChanges } from "../lib/todayBridge";
 import { canEditEvent, editedEvent, sameVersion, type EditableEvent } from "../lib/eventEdit";
+import { SERVICE, sourceOf as accountOf, type CalendarSource } from "../lib/calendarSources";
 import {
   dragRange,
   endsOnGrid,
@@ -10,7 +11,6 @@ import {
   eventKey,
   eventTitle,
   guestsLabel,
-  getCalendarTarget,
   minutesToMs,
   minutesToPx,
   moveBlocker,
@@ -49,8 +49,10 @@ interface Props {
   k: number;
   /** Today's clock (the day the grid shows). */
   now: number;
-  /** Google editing is granted (status.canEdit). */
-  accountCanEdit: boolean;
+  /** Events of that account can be added, changed and deleted. */
+  canEdit: (account: CalendarSource) => boolean;
+  /** Where a new event goes. */
+  target: () => { calendarId: string; source: CalendarSource };
   suggestion: Suggestion | null;
   /** Show a created or moved event at once, before the reload. */
   applyEvent: (ev: CalEvent) => void;
@@ -72,7 +74,13 @@ interface Note {
   top: number;
 }
 
+/** Why nothing can be changed there, and the way back in. iCloud's is a form in Settings. */
+const signIn = (account: CalendarSource, top: number): Note =>
+  account === "google" ? { kind: "reconnect", text: RECONNECT_TEXT, top } : { kind: "error", text: `${errorText("reconnect", "iCloud")}.`, top };
+
 const DRAFT_MIN_PX = 24;
+/** A saved event's block waits this long for the reload, then the next change can start. */
+const RELOAD_WAIT_MS = 4000;
 const UNDO_MS = 8000;
 
 /**
@@ -92,7 +100,8 @@ export default function CalendarEditLayer({
   placed,
   k,
   now,
-  accountCanEdit,
+  canEdit,
+  target,
   suggestion,
   applyEvent,
   refresh,
@@ -120,17 +129,20 @@ export default function CalendarEditLayer({
   const byKey = new Map(events.map((e) => [eventKey(e), e]));
   const day = dayStartMs(now);
   const latest = open ? byKey.get(open.key) : undefined;
+  const granted = (ev: CalEvent) => canEdit(accountOf(ev));
+  const canAdd = canEdit(target().source);
+  const openGranted = !!open && granted(open.event);
   const currentEvent = useRef<CalEvent | undefined>(undefined);
   useLayoutEffect(() => {
     currentEvent.current = latest;
     // A reconnect or the first read after a move can make the details editable.
     // Once editing starts, keep that snapshot through refreshes and sign-in failures.
-    if (open && !open.editing && latest && canEditEvent(latest, accountCanEdit) &&
+    if (open && !open.editing && latest && canEditEvent(latest, openGranted) &&
       (!open.event.etag || sameVersion(open.event, latest))) {
       setOpen({ ...open, event: latest, editing: true });
     }
     return () => { currentEvent.current = undefined; };
-  }, [accountCanEdit, latest, open]);
+  }, [openGranted, latest, open]);
   const topOf = (ms: number) => minToPx(minutesIntoDay(ms, now)) * k;
 
   const { moving, setMoving, bind, wasDrag } = useCalendarDrag({
@@ -142,12 +154,12 @@ export default function CalendarEditLayer({
       setNote(null);
       setDraft(null);
       const ev = byKey.get(key);
-      const why = key === SUGGESTION ? (accountCanEdit ? null : "reconnect") : ev ? moveBlocker(ev, accountCanEdit, day) : "read_only";
+      const why = key === SUGGESTION ? (canAdd ? null : "reconnect") : ev ? moveBlocker(ev, granted(ev), day) : "read_only";
       if (why === null) return true;
       const top = Math.max(0, key === SUGGESTION ? (suggestion?.top ?? 0) * k : topOf(Date.parse(ev?.start ?? "")) || 0);
       setNote(
         why === "reconnect"
-          ? { kind: "reconnect", text: RECONNECT_TEXT, top }
+          ? signIn(ev ? accountOf(ev) : target().source, top)
           : {
               kind: "error",
               text:
@@ -173,13 +185,13 @@ export default function CalendarEditLayer({
       }
       const ev = byKey.get(m.key);
       // Never apply the drag to a newer version of the event.
-      if (!ev || m.etag !== ev.etag || !canEditEvent(ev, accountCanEdit) || moveBlocker(ev, accountCanEdit, day)) {
+      if (!ev || m.etag !== ev.etag || !canEditEvent(ev, granted(ev)) || moveBlocker(ev, granted(ev), day)) {
         setMoving(null);
         failed("Time unchanged.", "event_changed", topOf(m.from.start));
         void refresh().catch(() => {});
         return;
       }
-      // Google emails the guests, so that needs a yes first.
+      // The guests get an email, so that needs a yes first.
       if (ev.guests && ev.guests > 0) setMoving({ ...m, phase: "confirm" });
       else void move(m);
     },
@@ -198,11 +210,11 @@ export default function CalendarEditLayer({
     if (heldTime !== undefined) ghostRef.current?.scrollIntoView({ block: "nearest" });
   }, [heldTime]);
 
-  function failed(what: string, e: unknown, top: number) {
+  function failed(what: string, e: unknown, top: number, account: CalendarSource = "google") {
     setNote(
       String(e ?? "") === "no_edit_scope"
         ? { kind: "reconnect", text: RECONNECT_TEXT, top }
-        : { kind: "error", text: `${what} ${errorText(e, "Google Calendar")}`, top },
+        : { kind: "error", text: `${what} ${errorText(e, SERVICE[account])}`, top },
     );
   }
 
@@ -222,7 +234,7 @@ export default function CalendarEditLayer({
     saving.current = true;
     setMoving({ ...m, phase: "saving" });
     try {
-      if (!ev || ev.etag !== m.etag || !canEditEvent(ev, accountCanEdit) || moveBlocker(ev, accountCanEdit, day)) {
+      if (!ev || ev.etag !== m.etag || !canEditEvent(ev, granted(ev)) || moveBlocker(ev, granted(ev), day)) {
         throw "event_changed";
       }
       // Preserve the untouched timestamp exactly, including its seconds and offset.
@@ -237,11 +249,11 @@ export default function CalendarEditLayer({
         setUndo({
           message: when,
           run: () => void takeBack(async () => { await sendMove(saved, ev.start, ev.end, false); },
-            "Couldn't change it back.", m.to.start),
+            "Couldn't change it back.", m.to.start, accountOf(ev)),
         });
       }
     } catch (e) {
-      failed(m.edge ? "Couldn't change the event." : "Couldn't move the event.", e, Math.max(0, topOf(m.from.start)));
+      failed(m.edge ? "Couldn't change the event." : "Couldn't move the event.", e, Math.max(0, topOf(m.from.start)), accountOf(ev));
     } finally {
       saving.current = false;
       setMoving(null);
@@ -254,7 +266,7 @@ export default function CalendarEditLayer({
     if (saving.current) return;
     saving.current = true;
     setMoving({ ...m, phase: "saving" });
-    const calendarId = getCalendarTarget();
+    const { calendarId, source: account } = target();
     const title = eventTitle(m.title);
     const start = toRfc3339(m.to.start);
     const end = toRfc3339(m.to.end);
@@ -274,25 +286,26 @@ export default function CalendarEditLayer({
               },
               "Couldn't take it back.",
               m.to.start,
+              account,
             ),
         });
       }
     } catch (e) {
-      failed("Couldn't add the event.", e, Math.max(0, topOf(m.to.start)));
+      failed("Couldn't add the event.", e, Math.max(0, topOf(m.to.start)), account);
     }
     saving.current = false;
     setMoving(null);
     void refresh().catch(() => {});
   }
 
-  async function takeBack(job: () => Promise<void>, what: string, at: number) {
+  async function takeBack(job: () => Promise<void>, what: string, at: number, account: CalendarSource) {
     if (saving.current) return;
     setUndo(null);
     saving.current = true;
     try {
       await job();
     } catch (e) {
-      failed(what, e, Math.max(0, topOf(at)));
+      failed(what, e, Math.max(0, topOf(at)), account);
     }
     saving.current = false;
     void refresh().catch(() => {});
@@ -357,8 +370,8 @@ export default function CalendarEditLayer({
     // No travel is a plain click: nothing happens.
     const range = dragRange(d.y0, yOf(e), k);
     if (!range) return;
-    if (!accountCanEdit) {
-      setNote({ kind: "reconnect", text: RECONNECT_TEXT, top: minutesToPx(range.start, k) });
+    if (!canAdd) {
+      setNote(signIn(target().source, minutesToPx(range.start, k)));
       return;
     }
     setDraft({ ...range, title: "", saving: false });
@@ -378,8 +391,8 @@ export default function CalendarEditLayer({
     }
     const range = eventDraftRange(now, current);
     setOpen(null);
-    if (!accountCanEdit) {
-      setNote({ kind: "reconnect", text: RECONNECT_TEXT, top: 0 });
+    if (!canAdd) {
+      setNote(signIn(target().source, 0));
       surfaceRef.current?.scrollIntoView({ block: "start" });
       return;
     }
@@ -397,10 +410,11 @@ export default function CalendarEditLayer({
     saving.current = true;
     setDraft({ ...d, title, saving: true });
     const top = minutesToPx(d.start, k);
+    const { calendarId, source: account } = target();
     try {
       const b = await getBridge();
       await b.calendarCreate(
-        getCalendarTarget(),
+        calendarId,
         title,
         toRfc3339(minutesToMs(day, d.start)),
         toRfc3339(minutesToMs(day, d.end)),
@@ -413,28 +427,25 @@ export default function CalendarEditLayer({
       setNote(
         code === "no_edit_scope"
           ? { kind: "reconnect", text: RECONNECT_TEXT, top }
-          : { kind: "error", text: `Couldn't add the event. ${errorText(e, "Google Calendar")}`, top },
+          : { kind: "error", text: `Couldn't add the event. ${errorText(e, SERVICE[account])}`, top },
       );
+      void refresh().catch(() => {}); // a refused sign-in shows
       return;
     }
     // Saved. The block stays until the reload shows the real event under it.
-    try {
-      await refresh();
-    } catch {
-      /* the next refresh picks it up */
-    }
+    await Promise.race([refresh().catch(() => {}), new Promise((done) => setTimeout(done, RELOAD_WAIT_MS))]);
     saving.current = false;
     setDraft(null);
   }
 
   async function saveEvent(ev: CalEvent, changes: CalendarChanges, notifyGuests: boolean) {
-    if (saving.current || !canEditEvent(ev, accountCanEdit)) throw "read_only";
+    if (saving.current || !canEditEvent(ev, granted(ev))) throw "read_only";
     saving.current = true;
     try {
       const bridge = await getBridge();
       const latest = currentEvent.current;
       if (!latest || !sameVersion(ev, latest)) throw "event_changed";
-      if (!canEditEvent(latest, accountCanEdit)) throw "read_only";
+      if (!canEditEvent(latest, granted(latest))) throw "read_only";
       await bridge.calendarUpdate(ev.calendarId, ev.id, ev.etag, changes, notifyGuests);
       setUndo(null);
       if (sameVersion(ev, currentEvent.current)) applyEvent(editedEvent(ev, changes));
@@ -448,7 +459,7 @@ export default function CalendarEditLayer({
   async function removeEvent(ev: CalEvent) {
     const b = await getBridge();
     if (!sameVersion(ev, currentEvent.current)) throw "event_changed";
-    if (!accountCanEdit || !currentEvent.current?.canEdit) throw "read_only";
+    if (!granted(ev) || !currentEvent.current?.canEdit) throw "read_only";
     await b.calendarDelete(ev.calendarId ?? "", ev.id, ev.etag);
     setUndo(null);
     setGone((g) => new Set(g).add(eventKey(ev)));
@@ -474,7 +485,7 @@ export default function CalendarEditLayer({
     // A click on either grip also opens the editor. Give the dialog one
     // consistent control to return focus to when it closes.
     btn.focus({ preventScroll: true });
-    setOpen({ key, event: ev, editing: canEditEvent(ev, accountCanEdit), anchor: (btn.closest("li") ?? btn).getBoundingClientRect(), opener: btn });
+    setOpen({ key, event: ev, editing: canEditEvent(ev, granted(ev)), anchor: (btn.closest("li") ?? btn).getBoundingClientRect(), opener: btn });
   }
 
   const visible = placed.filter((p) => !gone.has(eventKey(p)) && !goneIds.has(p.id));
@@ -486,7 +497,7 @@ export default function CalendarEditLayer({
   };
   function grip(p: Placed, edge: ResizeEdge) {
     const ev = byKey.get(eventKey(p));
-    if (!ev || !canEditEvent(ev, accountCanEdit) || moveBlocker(ev, accountCanEdit, day)) return null;
+    if (!ev || !canEditEvent(ev, granted(ev)) || moveBlocker(ev, granted(ev), day)) return null;
     const onGrid = edge === "start" ? startsOnGrid : endsOnGrid;
     if (!onGrid(Date.parse(ev[edge]), day)) return null;
     return (
@@ -701,7 +712,7 @@ export default function CalendarEditLayer({
           onSave={(changes, notifyGuests) => saveEvent(open.event, changes, notifyGuests)}
           onRefresh={refresh}
           anchor={open.anchor}
-          accountCanEdit={accountCanEdit}
+          accountCanEdit={openGranted}
           onClose={closeCard}
           onDelete={() => removeEvent(open.event)}
           onReconnect={onReconnect}

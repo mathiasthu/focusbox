@@ -94,7 +94,7 @@ test("local daylight saving gaps and folds require unambiguous times", () => {
 });
 
 test("mock refuses stale events, invitations, read-only calendars and unconfirmed guest edits", async () => {
-  const events = (await mockBridge.events("", "")).events;
+  const events = (await mockBridge.events("", "", "google")).events;
   const update = (id: string, notify = false) => {
     const e = events.find(item => item.id === id)!;
     return mockBridge.calendarUpdate(e.calendarId!, id, e.etag!, { title: "Changed" }, notify);
@@ -107,7 +107,7 @@ test("mock refuses stale events, invitations, read-only calendars and unconfirme
 });
 
 test("mock persists only the changed fields and an explicit clear, with a new etag", async () => {
-  const read = async () => (await mockBridge.events("", "")).events.find(e => e.id === "e1")!;
+  const read = async () => (await mockBridge.events("", "", "google")).events.find(e => e.id === "e1")!;
   const original = await read();
   await mockBridge.calendarUpdate(original.calendarId!, original.id, original.etag!, { location: "", description: "<new>" }, false);
   const updated = await read();
@@ -119,7 +119,7 @@ test("a failed update leaves the original intact and retry moves it to the exact
   vi.stubGlobal("window", { location: { search: "?failUpdate=1" } });
   vi.resetModules();
   const { mockBridge: bridge } = await import("./todayMock");
-  const read = async () => (await bridge.events("", "")).events.find(e => e.id === "e2")!;
+  const read = async () => (await bridge.events("", "", "google")).events.find(e => e.id === "e2")!;
   const original = await read();
   const changes = {
     start: "2099-12-24T23:05:00+07:00", end: "2099-12-24T23:30:00+07:00", timeZone: "Asia/Bangkok",
@@ -128,8 +128,8 @@ test("a failed update leaves the original intact and retry moves it to the exact
   await expect(attempt()).rejects.toBe("offline");
   expect(await read()).toEqual(original);
   await attempt();
-  expect((await bridge.events(original.start, original.end)).events.some(e => e.id === original.id)).toBe(false);
-  expect((await bridge.events(changes.start, changes.end)).events.find(e => e.id === original.id)).toMatchObject({
+  expect((await bridge.events(original.start, original.end, "google")).events.some(e => e.id === original.id)).toBe(false);
+  expect((await bridge.events(changes.start, changes.end, "google")).events.find(e => e.id === original.id)).toMatchObject({
     title: original.title, start: changes.start, end: changes.end,
   });
 });
@@ -150,7 +150,7 @@ test("changing dates immediately updates only the right occurrence in each day",
 test("the editor passes its version when deleting and refuses to delete a changed event", async () => {
   await (await getBridge()).calendarDelete("cal", "id", '"rev1"');
   expect(invoke).toHaveBeenCalledWith("calendar_delete_event", { calendarId: "cal", eventId: "id", etag: '"rev1"' });
-  const read = async () => (await mockBridge.events("", "")).events.find(e => e.id === "e4");
+  const read = async () => (await mockBridge.events("", "", "google")).events.find(e => e.id === "e4");
   const before = (await read())!;
   await mockBridge.calendarUpdate(before.calendarId!, before.id, before.etag!, { location: "Elsewhere" }, false);
   await expect(mockBridge.calendarDelete(before.calendarId!, before.id, before.etag)).rejects.toBe("event_changed");
@@ -171,7 +171,7 @@ test("reconnecting refreshes edit eligibility even when the event version stays 
   vi.stubGlobal("window", { location: { search: "?canEdit=0" } });
   vi.resetModules();
   const { mockBridge: bridge } = await import("./todayMock");
-  const read = async () => (await bridge.events("", "")).events.find(e => e.id === "e1")!;
+  const read = async () => (await bridge.events("", "", "google")).events.find(e => e.id === "e1")!;
   const before = await read();
   expect(before.canUpdate).toBe(false);
   await bridge.googleConnect();

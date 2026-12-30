@@ -624,7 +624,7 @@ function SettingsDialog({
             )}
 
             {current === "connections" && today && !demo && (
-              <ConnectionsSettings onConnectionsChanged={today.onConnectionsChanged} />
+              <ConnectionsSettings onConnectionsChanged={today.onConnectionsChanged} atICloud={today.atICloud} />
             )}
 
             {current === "account" && !demo && <AccountSync sync={sync} />}

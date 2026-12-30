@@ -5,6 +5,7 @@ import { canEditEvent, draftFor, eventPatch, outsideCalendarHours, sameVersion, 
 import { parseClock } from "../lib/taskSchedule";
 import { errorText, getBridge, type CalendarChanges } from "../lib/todayBridge";
 import type { CalEvent } from "../lib/todayCalendar";
+import { CALENDAR_APP, SERVICE, sourceOf } from "../lib/calendarSources";
 import { Calendar, displayDay, SchedulePicker } from "./SchedulePicker";
 import { CalendarDaysIcon, ExternalLinkIcon, TrashIcon } from "./icons";
 import "./TaskSchedule.css";
@@ -57,6 +58,8 @@ export default function EventEditor({ event, latest, accountCanEdit, anchor, onC
   const blocked = stale || reconnect || readOnly;
   const link = isHttpUrl(event.htmlLink) ? event.htmlLink : null;
   const guests = guestsLabel(event.guests);
+  const account = sourceOf(event);
+  const elsewhere = CALENDAR_APP[account];
   const replacesFormatting = draft.description !== original.description && /<\/?[a-z!]/i.test(event.description ?? "");
 
   useLayoutEffect(() => {
@@ -172,11 +175,12 @@ export default function EventEditor({ event, latest, accountCanEdit, anchor, onC
     </div>;
   }
 
-  const problem = reconnect ? "Reconnect Google to edit this event."
+  const problem = reconnect ? account === "google" ? "Reconnect Google to edit this event."
+      : "iCloud signed Focusbox out. Copy any edits you want to keep, then sign in again in Settings, Connections."
     : stale ? messages[failure === "guests_changed" ? failure : "event_changed"]
     : readOnly ? messages.read_only
     : failure === "open_failed" ? "Couldn’t open Google Calendar."
-    : failure ? errorText(failure, "Google Calendar") + ". Try again." : "";
+    : failure ? errorText(failure, SERVICE[account]) + ". Try again." : "";
 
   return createPortal(
     <dialog ref={dialog} className="cal-card event-editor" aria-label={`Edit event: ${event.title}`}
@@ -221,17 +225,17 @@ export default function EventEditor({ event, latest, accountCanEdit, anchor, onC
             placeholder="Add notes" onChange={e => edit({ description: e.target.value })} {...invalid("description")} />
         </label>
         {isRepeatingInstance(event.id) && <p className="cal-card__hint">Only this occurrence will change.</p>}
-        {event.locationTruncated && <p className="cal-card__hint">Only part of the location is shown. Edit it in Google Calendar.</p>}
-        {event.descriptionTruncated && <p className="cal-card__hint">Only part of the notes is shown. Edit them in Google Calendar.</p>}
+        {event.locationTruncated && <p className="cal-card__hint">Only part of the location is shown. Edit it in {elsewhere}.</p>}
+        {event.descriptionTruncated && <p className="cal-card__hint">Only part of the notes is shown. Edit them in {elsewhere}.</p>}
       </fieldset>
       <footer>
         {result.changes && !confirm && !problem && outsideCalendarHours(result.changes) &&
-          <p role="status" className="cal-card__hint">This time is outside the 8 AM–10 PM view. The event will still appear in Google Calendar.</p>}
+          <p role="status" className="cal-card__hint">This time is outside the 8 AM–10 PM view. The event will still appear in {elsewhere}.</p>}
         {replacesFormatting && !confirm && !problem && !result.error &&
           <p className="cal-card__hint" role="status">Saving these notes will replace the original formatting and links with plain text.</p>}
         {problem && <p className="cal-card__error" role="alert">{problem}</p>}
         {submitted && result.error && <p className="cal-card__error" id="event-validation" role="alert">{result.error}</p>}
-        {reconnect && !confirm && <div>
+        {reconnect && account === "google" && !confirm && <div>
           <button type="button" className="btn btn--sm" onClick={() => {
             reconnectFrom.current = latest ?? event;
             onReconnect();

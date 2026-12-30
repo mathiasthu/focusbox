@@ -214,7 +214,14 @@ export default function App() {
   // Section Settings opens on; undefined = General. Set by call sites that open it for a reason.
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | undefined>(undefined);
   const [settingsUnavailable, setSettingsUnavailable] = useState(false);
+  // Opened from "Connect iCloud Calendar": straight to its fields, which are below the fold.
+  const [atICloud, setAtICloud] = useState(false);
+  const openICloud = () => {
+    void openSettings("connections");
+    setAtICloud(true);
+  };
   const openSettings = async (section?: SettingsSectionId) => {
+    setAtICloud(false);
     // An old phone tab can outlive its Settings chunk. Never make the list
     // inert before we know the dialog can open.
     if (mobileWeb && !await Settings.preload()) {
@@ -1461,6 +1468,7 @@ export default function App() {
       upNext={todayView.current}
       nowUntil={nowUntil}
       onConnectCalendar={() => void connectCalendar()}
+      onICloud={openICloud}
       connectNote={calConnect}
       onClose={o.onClose}
     />
@@ -1529,7 +1537,7 @@ export default function App() {
           whole={
             todayOn || showHabits
               ? {
-                  calendar: todayOn ? { today: todayView, onConnect: () => void connectCalendar(), connectNote: calConnect } : null,
+                  calendar: todayOn ? { today: todayView, onConnect: () => void connectCalendar(), onICloud: openICloud, connectNote: calConnect } : null,
                   tasks:
                     todayOn && todayView.status?.todoist
                       ? (open) => (
@@ -1588,6 +1596,7 @@ export default function App() {
           }
           onSettings={() => openSettings()}
           onConnections={() => openSettings("connections")}
+          onICloud={openICloud}
           onConnectCalendar={() => void connectCalendar()}
           connectNote={calConnect}
           notes={notesPane}
@@ -1828,11 +1837,12 @@ export default function App() {
                   onDayStyleChange: setDayStyle,
                   askOn,
                   onAskChange: setAskOn,
+                  atICloud,
                   onConnectionsChanged: (kind) => {
                     if (!todayOn) return;
-                    // A Google change only needs the calendar; a Todoist or Claude key
+                    // A calendar account only needs the calendar; a Todoist or Claude key
                     // change is the one case besides opening the view and a changed task list that re-ranks.
-                    void (kind === "google" ? todayView.refreshGoogle() : todayView.refresh());
+                    void (kind === "google" || kind === "icloud" ? todayView.refreshGoogle() : todayView.refresh());
                   },
                 }
               : null

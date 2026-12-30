@@ -66,7 +66,7 @@ export default function DeleteAccount({
         />
         <span>
           {isTauri
-            ? "Also erase what Focusbox saved on this computer: tasks, notes, habits, focus stats, parked tasks that weren't sent yet, and your Todoist, Claude and Google sign-ins"
+            ? "Also erase what Focusbox saved on this computer: tasks, notes, habits, focus stats, parked tasks that weren't sent yet, and your Todoist, Claude, Google and iCloud sign-ins"
             : "Also erase my tasks, notes and habits in this browser"}
           {sync.stashedOwners.length > 0 && ". This includes the data from other accounts on this device"}
         </span>

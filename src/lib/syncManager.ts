@@ -1129,7 +1129,7 @@ export class SyncManager {
    *
    * `alsoEraseLocal` is for the other intent — "remove me from this machine entirely" —
    * and wipes the working data plus every stash, and every other copy the app saved here.
-   * `includeKeys` also removes the saved Todoist, Claude and Google sign-ins.
+   * `includeKeys` also removes the saved Todoist, Claude, Google and iCloud sign-ins.
    *
    * Rejects with an AccountError "erase_incomplete" when the account is gone but something on
    * this device could not be removed.

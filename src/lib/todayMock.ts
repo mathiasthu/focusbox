@@ -8,6 +8,7 @@ import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
 import type { NudgePayload } from "./focusGuard";
 import type { ListTask, TaskPatch } from "./todoistTasks";
+import { canEditSource, sourceOf } from "./calendarSources";
 
 const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
 // ?google=0 (not connected), ?google=reconnect, ?google=unavailable (no client in the build).
@@ -15,6 +16,9 @@ const googleParam = params.get("google");
 // ?connect=partial: Google's sign-in comes back with one permission left unticked.
 // ?canEdit=0: Google is connected read-only (the reconnect message on the card and on a drag).
 const canEditParam = params.get("canEdit") !== "0";
+// ?icloud=1 (connected), ?icloud=reconnect, ?icloud=offline (connected, but its events fail),
+// ?slow=N: its events take N ms.
+const icloudParam = params.get("icloud");
 // ?fail=N: the first N task and event loads fail as "offline", to see the retry.
 let failsLeft = Math.max(0, Number(params.get("fail")) || 0);
 function maybeFail(): void {
@@ -58,7 +62,10 @@ const MOCK_CALENDARS: Record<number, { id: string; name: string; canEdit: boolea
   1: { id: "work@example.com", name: "Work", canEdit: true },
   2: { id: "family@example.com", name: "Family", canEdit: true },
   3: { id: "holidays@example.com", name: "Holidays", canEdit: false },
+  4: { id: "icloud:/1/calendars/home/", name: "Home", canEdit: true },
+  5: { id: "icloud:/1/calendars/family/", name: "Family", canEdit: false },
 };
+const hiddenICloud = new Set<string>();
 function ev(e: CalEvent): CalEvent {
   const c = MOCK_CALENDARS[e.calendar];
   return { calendarId: c.id, calendarName: c.name, canEdit: c.canEdit, canMove: true, etag: '"initial"', ...e };
@@ -102,6 +109,9 @@ const events = (): CalEvent[] =>
     ev({ id: "e8", title: "Free", start: at(20, 0), end: at(22, 0), allDay: false, busy: false, calendar: 3 }),
     // A calendar the user can only read: no Delete on its card.
     ev({ id: "h1", title: "Office closed for lunch", start: at(11, 30), end: at(12, 0), allDay: false, calendar: 3, description: "Offices are closed." }),
+    ev({ id: "icloud:/1/calendars/home/parcel.ics", title: "Pick up the parcel", start: at(11, 30), end: at(12, 0), allDay: false, calendar: 4, location: "Post office" }),
+    ev({ id: `icloud:/1/calendars/home/run.ics#_${day(0).replace(/-/g, "")}T000000Z`, title: "Run", start: at(20, 30), end: at(21, 0), allDay: false, calendar: 4 }),
+    ev({ id: "icloud:/1/calendars/family/film.ics", title: "Film night", start: at(21, 0), end: at(22, 0), allDay: false, calendar: 5 }),
     ...created,
   ].filter((e) => !deleted.has(`${e.calendarId}\u0000${e.id}`))
     .map(e => edited.get(`${e.calendarId}\u0000${e.id}`) ?? e);
@@ -114,6 +124,12 @@ const status: TodayStatus = {
   google: initialGoogle,
   googleEmail: initialGoogle === "connected" ? MOCK_EMAIL : null,
   canEdit: initialGoogle === "connected" && canEditParam,
+  icloud: icloudParam === "reconnect" ? "reconnect" : icloudParam ? "connected" : "disconnected",
+  icloudEmail: icloudParam && icloudParam !== "reconnect" ? MOCK_EMAIL : null,
+};
+/** The preview's version of `canEditSource`: may this calendar be changed? */
+const needEdit = (calendarId: string) => {
+  if (!canEditSource(status, sourceOf({ calendarId }))) throw calendarId.startsWith("icloud:") ? "reconnect" : "no_edit_scope";
 };
 
 // Tasks tab: in-memory Todoist. Priorities use Todoist's numbers (4 = P1).
@@ -299,13 +315,17 @@ export const mockBridge: TodayBridge = {
       }),
     };
   },
-  events: async (timeMin, timeMax) => {
+  events: async (timeMin, timeMax, source) => {
     maybeFail();
-    if (status.google !== "connected") throw status.google === "reconnect" ? "reconnect" : "not_connected";
+    if (source === "icloud") {
+      await wait(Number(params.get("slow")) || 0);
+      if (icloudParam === "offline") throw "offline";
+    }
     const visible = events().filter(e => e.allDay || !timeMin || !timeMax ||
       (Date.parse(e.start) < Date.parse(timeMax) && Date.parse(e.end) > Date.parse(timeMin)));
+    const shown = visible.filter((e) => sourceOf(e) === source && !hiddenICloud.has(e.calendarId ?? ""));
     return {
-      events: visible.map(e => ({ ...e, canUpdate: canEditEvent(e, !!status.canEdit) })),
+      events: shown.map(e => ({ ...e, canUpdate: canEditEvent(e, canEditSource(status, sourceOf(e))) })),
       unread: [],
     };
   },
@@ -368,19 +388,44 @@ export const mockBridge: TodayBridge = {
     status.googleEmail = null;
     status.canEdit = false;
   },
+  icloudConnect: async (email, password) => {
+    await wait(700);
+    const again = !email && !password && status.icloud === "reconnect";
+    if (again) email = MOCK_EMAIL;
+    if (!email.includes("@")) return "bad_email";
+    if (!again && !/^([a-z]{4}[- ]?){4}$/i.test(password.trim())) return "not_app_password";
+    if (/^wron/i.test(password)) return "auth";
+    status.icloud = "connected";
+    status.icloudEmail = email.trim();
+    return "ok";
+  },
+  icloudDisconnect: async () => {
+    status.icloud = "disconnected";
+    status.icloudEmail = null;
+  },
+  icloudCalendars: async () => {
+    await wait(300);
+    return [MOCK_CALENDARS[4], MOCK_CALENDARS[5]].map((c) => ({ id: c.id, name: c.name, shown: !hiddenICloud.has(c.id) }));
+  },
+  icloudShowCalendar: async (id, shown) => {
+    await wait(200);
+    if (shown) hiddenICloud.delete(id);
+    else hiddenICloud.add(id);
+  },
   calendarCreate: async (calendarId, title, start, end) => {
     await wait(500);
-    if (!status.canEdit) throw "no_edit_scope";
+    const only = status.google !== "connected" && status.icloud === "connected";
+    const cal = Object.values(MOCK_CALENDARS).find((c) => c.id === calendarId && !(only && calendarId === "primary")) ?? MOCK_CALENDARS[only ? 4 : 0];
+    needEdit(cal.id);
     if (title.toLowerCase().includes("fail")) throw "forbidden";
-    const id = `new${created.length + 1}`;
-    const cal = Object.values(MOCK_CALENDARS).find((c) => c.id === calendarId) ?? MOCK_CALENDARS[0];
+    const id = `${sourceOf({ calendarId: cal.id }) === "icloud" ? cal.id : ""}new${created.length + 1}`;
     const calendar = Number(Object.keys(MOCK_CALENDARS).find((k) => MOCK_CALENDARS[Number(k)] === cal));
     created = [...created, { id, etag: '"initial"', title, start: new Date(start).toISOString(), end: new Date(end).toISOString(), allDay: false, calendar, calendarId: cal.id, calendarName: cal.name, canEdit: true, canMove: true }];
     return id;
   },
   calendarMove: async (calendarId, eventId, start, end) => {
     await wait(400);
-    if (!status.canEdit) throw "no_edit_scope";
+    needEdit(calendarId);
     // ?failMove=1: Google refuses, so the block goes back.
     if (params.get("failMove")) throw "forbidden";
     const times = { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
@@ -390,7 +435,7 @@ export const mockBridge: TodayBridge = {
   },
   calendarUpdate: async (calendarId, eventId, etag, changes, notifyGuests) => {
     await wait(350);
-    if (!status.canEdit) throw "no_edit_scope";
+    needEdit(calendarId);
     const event = events().find(e => e.id === eventId && e.calendarId === calendarId);
     if (!event || event.etag !== etag) throw "event_changed";
     if (!canEditEvent(event, true)) throw "read_only";
@@ -404,7 +449,9 @@ export const mockBridge: TodayBridge = {
   },
   calendarDelete: async (calendarId, eventId, etag) => {
     await wait(400);
-    if (!status.canEdit) throw "no_edit_scope";
+    // Taking back a new event only knows "the main calendar".
+    if (calendarId === "primary" && sourceOf({ id: eventId }) === "icloud") calendarId = MOCK_CALENDARS[4].id;
+    needEdit(calendarId);
     if (etag !== undefined && !events().some(e => e.calendarId === calendarId && e.id === eventId && e.etag === etag)) {
       throw "event_changed";
     }
@@ -412,8 +459,8 @@ export const mockBridge: TodayBridge = {
   },
   calendarWritable: async (): Promise<WritableCalendar[]> =>
     Object.values(MOCK_CALENDARS)
-      .filter((c) => c.canEdit)
-      .map((c) => ({ id: c.id, name: c.name, primary: c.id === "primary" })),
+      .filter((c) => c.canEdit && canEditSource(status, sourceOf({ calendarId: c.id })) && !hiddenICloud.has(c.id))
+      .map((c, i) => ({ id: c.id, name: c.name, primary: c.id === "primary" || (i === 0 && status.google !== "connected"), source: sourceOf({ calendarId: c.id }) })),
   calendarOpen: async () => {},
 };
 

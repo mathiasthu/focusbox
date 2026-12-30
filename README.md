@@ -48,7 +48,7 @@ The clip shows the new look, and [you can switch](#two-looks) to the classic one
 
 | | What it adds | Where |
 |---|---|---|
-| **Todoist and Google Calendar** | Today's tasks and appointments beside the timer. Drag the suggested task to a time and it goes in your calendar. | Mac, Windows |
+| **Todoist, Google Calendar and iCloud Calendar** | Today's tasks and appointments beside the timer. Drag the suggested task to a time and it goes in your calendar. | Mac, Windows |
 | **A nudge when you drift** | If you've been in another app or site for 30 seconds, Focusbox asks whether it's part of the task. Quiet during Zoom and Google Meet calls. | Mac |
 | **Ask Claude** | Plan an afternoon or split a task into small steps. It needs your own Claude API key, which Anthropic charges for. Nothing changes in your calendar or Todoist until you press a button. | Mac, Windows |
 | **Habits** | A short daily list with a dot for each day. | Mac, Windows, browser |
@@ -87,15 +87,20 @@ After that it keeps itself up to date. Or skip the install and [use it in the br
   under **Settings → Account**. The app is fully usable without it, forever.
 
 <details>
-<summary><b>What Todoist, Google Calendar and Claude get when you connect them</b></summary>
+<summary><b>What Todoist, Google Calendar, iCloud and Claude get when you connect them</b></summary>
 
-In the desktop app you can also connect Todoist, Google Calendar and Claude. All
-three are off until you add them, and this is what each one gets:
+In the desktop app you can also connect Todoist, Google Calendar, iCloud Calendar (from
+v0.2.81) and Claude. All are off until you add them, and this is what each one gets:
 
 - **Todoist**: the tasks and comments you add, change, tick or delete in Focusbox,
   the small steps it adds as subtasks, and what you park for later.
 - **Google Calendar**: the events you add, move or delete in Focusbox. If you put the
   suggested task on the day, its title becomes the event's name.
+- **iCloud Calendar**: the same, with your Apple Account email and an app-specific
+  password that you make at account.apple.com. Focusbox keeps it in the Mac's Keychain or
+  the Windows Credential Manager, sends it only to Apple's calendar servers, and refuses
+  anything that looks like your normal Apple password. It shows iCloud calendars, not the
+  other accounts in the Mac's Calendar app.
 - **Claude** (with your own API key and the Today view on): your Todoist tasks with
   their project, labels, priority, dates and length, to sort them. In the classic look
   also the three tasks you confirm, to write their small steps, unless you turn that

@@ -15,7 +15,7 @@ function show(changes: Partial<CalEvent> = {}, accountCanEdit = true) {
   const events = [{ ...event, ...changes }];
   const now = Date.parse(at(12));
   return renderToStaticMarkup(createElement(CalendarEditLayer, {
-    events, now, accountCanEdit, placed: layoutEvents(events, now),
+    events, now, canEdit: () => accountCanEdit, target: () => ({ calendarId: "primary", source: "google" as const }), placed: layoutEvents(events, now),
     k: 1, suggestion: null, connectNote: null,
     onCardChange() {}, onReconnect() {}, applyEvent() {}, async refresh() {},
   }));

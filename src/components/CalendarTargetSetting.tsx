@@ -7,7 +7,7 @@ import { DEFAULT_CALENDAR, getCalendarTarget, setCalendarTarget } from "../lib/c
  * Settings row: which calendar new events (drawn on the day calendar) go into. Lists the
  * calendars the user can edit and saves the pick on this device only
  * (localStorage `focusbox-calendar-target`; never synced). Self-contained: put it in the
- * Today section of Settings, shown only while Google is connected.
+ * Today section of Settings, shown only while a calendar is connected.
  */
 export default function CalendarTargetSetting() {
   const id = useId();
@@ -20,7 +20,7 @@ export default function CalendarTargetSetting() {
     getBridge()
       .then((b) => b.calendarWritable())
       .then((list) => alive && setCalendars(list))
-      .catch((e) => alive && setError(errorText(e, "Google Calendar")));
+      .catch((e) => alive && setError(errorText(e, "your calendars")));
     return () => {
       alive = false;
     };
@@ -35,9 +35,11 @@ export default function CalendarTargetSetting() {
   // which is what new events then use.
   const known = calendars?.some((c) => c.id === value) ?? false;
   const shown = known ? value : DEFAULT_CALENDAR;
+  const two = new Set((calendars ?? []).map((c) => c.source ?? "google")).size > 1;
   const options: DropdownOption[] = (calendars ?? []).map((c) => ({
     value: c.primary ? DEFAULT_CALENDAR : c.id,
-    label: c.primary ? `${c.name} (main)` : c.name,
+    // With two accounts, say which one: both can have a "Home".
+    label: `${c.name}${c.primary ? " (main)" : ""}${two && c.source === "icloud" ? " · iCloud" : ""}`,
   }));
   if (calendars && !calendars.some((c) => c.primary)) options.unshift({ value: DEFAULT_CALENDAR, label: "Main calendar" });
 

@@ -11,7 +11,7 @@ use crate::todoist::{self, Todoist};
 
 /// Empty the focus guard's activity file (task titles, app and site names) and the queue of
 /// parked items that were not sent. With `include_keys` also remove the saved Todoist and
-/// Claude keys and the Google sign-in, the way their own buttons in Settings do.
+/// Claude keys and the Google and iCloud sign-ins, the way their own buttons in Settings do.
 #[tauri::command]
 pub async fn erase_device_data(
     guard: State<'_, Arc<GuardState>>,
@@ -28,6 +28,7 @@ async fn erase(guard: &GuardState, td: &Arc<Todoist>, t: &Arc<Today>, include_ke
         done.push(("Todoist key", todoist::clear_token(td).await));
         done.push(("Claude key", today::clear_claude_key(t).await));
         done.push(("Google sign-in", today::disconnect_google(t).await));
+        done.push(("iCloud sign-in", today::icloud::disconnect(t).await));
     }
     // Everything is tried first: one part that fails must not keep the others.
     let left: Vec<String> = done.into_iter().filter_map(|(what, r)| r.err().map(|e| format!("{what} ({e})"))).collect();

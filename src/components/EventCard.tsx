@@ -5,6 +5,7 @@ import { canEditEvent } from "../lib/eventEdit";
 import EventEditor from "./EventEditor";
 import { deleteConfirmText, eventActions, guestsLabel, htmlToText, isHttpUrl } from "../lib/calendarEdit";
 import { timeRange, type CalEvent } from "../lib/todayCalendar";
+import { SERVICE, sourceOf } from "../lib/calendarSources";
 
 export const RECONNECT_TEXT = "To add, edit or delete events, reconnect Google";
 
@@ -20,7 +21,7 @@ interface Props {
   onRefresh(): Promise<void>;
   /** Where the event is on screen: the card opens beside it. */
   anchor: DOMRect;
-  /** Google editing is granted (status.canEdit). */
+  /** Editing is allowed in the event's account. */
   accountCanEdit: boolean;
   onClose: () => void;
   /** Delete the event. Rejects with an error code when it fails. */
@@ -42,6 +43,7 @@ function EventDetails({ event, latest, anchor, accountCanEdit, onClose, onDelete
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { canDelete: editable, needsReconnect } = eventActions(event, accountCanEdit);
+  const account = sourceOf(event);
   const canDelete = editable && latest && latest.etag === event.etag && latest.canEdit && !!event.etag;
   const missingVersion = editable && !event.etag;
   const notes = htmlToText(event.description ?? "");
@@ -107,7 +109,7 @@ function EventDetails({ event, latest, anchor, accountCanEdit, onClose, onDelete
       if (String(e) === "event_changed") {
         setError("This event changed. Close and reopen it to review the latest details.");
         void onRefresh().catch(() => {});
-      } else setError(errorText(e, "Google Calendar"));
+      } else setError(errorText(e, SERVICE[account]));
       setConfirming(false);
       setBusy(false);
     }
@@ -155,7 +157,8 @@ function EventDetails({ event, latest, anchor, accountCanEdit, onClose, onDelete
           </button>
         </div>
       )}
-      {needsReconnect && (
+      {needsReconnect && account === "icloud" && <p className="cal-card__hint">{errorText("reconnect", "iCloud")}.</p>}
+      {needsReconnect && account === "google" && (
         <div className="cal-card__reconnect">
           <p className="cal-card__hint">{RECONNECT_TEXT}</p>
           <button type="button" className="btn btn--primary cal-card__btn" onClick={onReconnect}>

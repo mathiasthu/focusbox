@@ -24,9 +24,34 @@ describe("Google status after a calendar error", () => {
     expect(statusAfterEventsError(null, "reconnect")).toBeNull();
   });
 
+  it("an iCloud refusal signs out iCloud only, and Google's never touches iCloud", () => {
+    const both: TodayStatus = { ...connected, icloud: "connected", icloudEmail: "b@example.com" };
+    expect(statusAfterEventsError(both, "reconnect", "icloud")).toEqual({ ...both, icloud: "reconnect", icloudEmail: null });
+    expect(statusAfterEventsError(both, "reconnect")).toEqual({ ...both, google: "reconnect", googleEmail: null });
+    expect(statusAfterEventsError(both, "offline", "icloud")).toBe(both);
+    expect(statusAfterEventsError(connected, "reconnect", "icloud")).toBe(connected);
+  });
+
   it("explains the codes in plain words", () => {
     expect(errorText("no_client")).toBe(GOOGLE_UNAVAILABLE);
     expect(errorText("reconnect")).toMatch(/Reconnect/);
+  });
+});
+
+describe("a day from two accounts", () => {
+  it("asks each account with its own command", async () => {
+    vi.mocked(invoke).mockClear();
+    const bridge = await getBridge();
+    await bridge.events("a", "b", "google");
+    await bridge.events("a", "b", "icloud");
+    expect(vi.mocked(invoke).mock.calls).toEqual([["google_events", { timeMin: "a", timeMax: "b" }], ["icloud_events", { timeMin: "a", timeMax: "b" }]]);
+  });
+
+  it("names iCloud in its own messages, never Google", () => {
+    for (const code of ["reconnect", "not_connected", "forbidden", "not_found", "offline", "too_many"]) {
+      expect(errorText(code, "iCloud")).toMatch(/iCloud|15 calendars/);
+      expect(errorText(code, "iCloud")).not.toMatch(/Google/);
+    }
   });
 });
 

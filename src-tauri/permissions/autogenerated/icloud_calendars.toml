@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-icloud-calendars"
+description = "Enables the icloud_calendars command without any pre-configured scope."
+commands.allow = ["icloud_calendars"]
+
+[[permission]]
+identifier = "deny-icloud-calendars"
+description = "Denies the icloud_calendars command without any pre-configured scope."
+commands.deny = ["icloud_calendars"]
