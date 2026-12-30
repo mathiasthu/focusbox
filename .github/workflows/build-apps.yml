@@ -192,7 +192,7 @@ jobs:
           echo "APPLE_SIGNING_IDENTITY=Focusbox Self-Signed" >> "$GITHUB_ENV"
 
       - name: Build (+ publish Release on tag) with signed updater artifacts
-        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signing secrets come from the `release` Environment (required reviewers).
