@@ -1282,13 +1282,15 @@
 .dt-next > ul:empty {
   border: 0;
 }
+/* Flex, not grid: when the window is resized, WebKit keeps a grid row at its old height after a
+   title starts or stops wrapping. */
 .dt-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  display: flex;
   align-items: center;
   border-bottom: 1px solid var(--line);
 }
 .dt button.dt-row__tick {
+  flex: none;
   display: grid;
   align-items: center;
   width: 32px;
@@ -1311,6 +1313,8 @@
   color: var(--on-clay);
 }
 .dt button.dt-row__pick {
+  flex: 1 1 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
