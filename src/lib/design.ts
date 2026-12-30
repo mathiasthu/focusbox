@@ -1,4 +1,4 @@
-// Which Focusbox this is: the classic one, or the new one built around one round button.
+// Which Focusbox this is: the new one built around one round button, or the classic one.
 // Read once when the window loads, so a change takes effect when Focusbox restarts
 // (Settings > General). Device-local, never in the settings sync blob: the sync server
 // rejects unknown keys, and one computer may keep the classic look.
@@ -8,13 +8,13 @@ export type Design = "classic" | "dot";
 
 const KEY = "focusbox-design";
 
-/** The version picked for the next start. Classic unless the user chose otherwise. */
+/** The version picked for the next start. The new one unless the user chose otherwise. */
 export function storedDesign(): Design {
   if (isDemo()) return "classic";
   try {
-    return localStorage.getItem(KEY) === "dot" ? "dot" : "classic";
+    return localStorage.getItem(KEY) === "classic" ? "classic" : "dot";
   } catch {
-    return "classic";
+    return "dot";
   }
 }
 

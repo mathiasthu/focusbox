@@ -42,7 +42,7 @@ Focusbox shows how long you have. You pick something that fits and press Start. 
 
 It saves as you type, follows your light or dark theme and comes in twelve accent colours. There are eleven sounds for when the time is up, off by default. Markdown shortcuts work in the notes (`#`, `-`, `1.`, `[ ]`). On a Mac the countdown also shows in the menu bar.
 
-The clip shows the new look; the app opens in the classic look, and [you can switch](#two-looks). [Watch the whole film, with sound](https://focusbox.net/#film) or [download the MP4](media/focusbox-film.mp4).
+The clip shows the new look, and [you can switch](#two-looks) to the classic one. [Watch the whole film, with sound](https://focusbox.net/#film) or [download the MP4](media/focusbox-film.mp4).
 
 ## Extras, all off until you switch them on
 
@@ -60,7 +60,7 @@ The clip shows the new look; the app opens in the classic look, and [you can swi
 |---|---|
 | <img src="media/classic.png" width="430" alt="Classic: a ring timer and task list on the left, notes on the right" /> | <img src="media/new.png" width="430" alt="New: the next task with a round Start button, your day on the left, notes on the right" /> |
 
-Focusbox opens in the classic look. For the new one, with one task and a round Start button, go to **Settings → General → Focusbox version** and restart. Your notes, tasks and settings stay the same.
+The new look shows one task and a round Start button. From v0.2.81 Focusbox opens in it, unless you picked a look yourself; earlier versions open in the classic one. To switch, go to **Settings → General → Focusbox version** and restart. Your notes, tasks and settings stay the same.
 
 ## Download
 

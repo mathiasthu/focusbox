@@ -110,6 +110,7 @@ import {
   PHONE_QUERY,
   storePhoneMode,
   storeMode,
+  usesPhoneTheme,
   type ThemeMode,
 } from "./lib/theme";
 import {
@@ -189,9 +190,10 @@ import { SettingsIcon } from "./components/icons";
 const Settings = loadLater(() => import("./components/Settings"));
 const GuardStats = loadLater(() => import("./components/GuardStats"));
 const TasksTab = loadLater(() => import("./components/TasksPanel"));
-// The new look. Fetched at once when it is the one that shows, never otherwise.
+// The new look. Fetched at once when it is the one that shows, never otherwise: it is the default,
+// but the phone page draws its own screens.
 const DotView = loadLater(() => import("./components/dot/DotView"));
-if (runningDesign === "dot") void DotView.preload();
+if (runningDesign === "dot" && !usesPhoneTheme()) void DotView.preload();
 const PRELOAD_AFTER_MS = 3000;
 
 export default function App() {
