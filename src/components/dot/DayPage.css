@@ -108,6 +108,12 @@
 .dt-cal-wait { color: var(--day-muted); }
 .dt-page .today-cal { padding: 4px 0 28px; }
 .dt-page .today-cal__grid { margin-left: 46px; }
+/* Leave a strip of the drag surface beside work blocks for drawing a new appointment. */
+.dt-page .today-cal__grid:has(.today-cal__event--work) {
+  --draw-space: 24px;
+  margin-right: var(--draw-space);
+}
+.dt-page :is(.today-cal__surface, .today-cal__hour) { right: calc(-1 * var(--draw-space, 0px)); }
 .dt-page .today-cal__allday { margin-left: 50px; }
 .dt-page .today-cal__hour { border-color: var(--day-soft); }
 .dt-page .today-cal__hour-label {
@@ -118,7 +124,8 @@
 .dt-page .today-cal__error { background: var(--day-side); margin-right: 0; padding-inline: 4px; }
 .dt-page .today-cal__now {
   left: 4px;
-  right: 4px;
+  right: calc(4px - var(--draw-space, 0px));
+  z-index: 0; /* Keep the time line behind event names. */
   border-top-width: 1px;
 }
 .dt-page .today-cal__now::before {
@@ -151,18 +158,28 @@
   z-index: 1;
   border-radius: var(--radius-md);
   font: 600 var(--text-lg)/1.25 var(--font-ui);
-  padding: 3px 10px 3px 13px;
+  padding: 0;
+  container: day-event / size;
 }
 .dt-page .today-cal__event::before {
   content: "";
   position: absolute;
   inset: 6px auto 6px 0;
+  pointer-events: none;
   width: 3px;
   background: currentColor;
   border-radius: var(--radius-xs);
   opacity: .85;
 }
-.dt-page .today-cal__event-btn { justify-content: center; gap: 2px; }
+.dt-page .today-cal__event-btn {
+  justify-content: center;
+  padding: 2px 10px 5px 13px;
+  gap: 2px;
+}
+.dt-page .today-cal__event--work .today-cal__event-btn:has(.today-cal__event-time) {
+  justify-content: flex-start;
+  padding-top: 5px;
+}
 .dt-page .today-cal__event-title {
   max-width: 100%;
   flex: none;
@@ -184,19 +201,40 @@
   opacity: 1;
 }
 .dt-page .today-cal__event-title:has(svg) + .today-cal__event-time { padding-left: 22px; }
-.dt-page .today-cal__event--short { padding: 1px 7px; font-size: var(--text-sm); }
-/* A work block leaves empty space available for dragging a new appointment. */
-.dt-page .today-cal__event--behind {
-  z-index: 0;
-  pointer-events: none;
-  padding-block: 5px;
+.dt-page .today-cal__event--short .today-cal__event-btn { padding: 0 7px 4px; font-size: var(--text-sm); }
+.dt-page .today-cal__edge { height: min(11px, 30%); }
+.dt-page .today-cal__edge::after { width: min(24px, 45%); opacity: .45; }
+.dt-page .today-cal__event:hover > .today-cal__edge::after { opacity: .85; }
+.dt-page .today-cal__upnext {
+  container: day-suggestion / size;
+  right: auto;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 20px;
 }
-.dt-page .today-cal__event--behind .today-cal__event-btn {
-  height: auto;
-  max-height: 100%;
-  pointer-events: auto;
+@container day-suggestion (min-height: 35px) {
+  .dt-page .today-cal__upnext-tag { display: block; line-height: 14px; }
 }
-.dt-page .today-cal__event--behind.today-cal__event--short { padding-block: 1px; }
+@container day-suggestion (max-width: 155px) and (max-height: 34px) {
+  .dt-page .today-cal__upnext-tag { display: none; }
+}
+@container day-event (max-width: 145px) {
+  .dt-page .today-cal__event-btn { padding-inline: 9px 5px; font-size: var(--text-sm); }
+  .dt-page .today-cal__event-time { font-size: var(--text-xs); }
+  .dt-page .today-cal__event-title:has(svg) + .today-cal__event-time { padding-left: 0; }
+}
+@container day-event (max-width: 145px) and (min-height: 84px) {
+  .dt-page :is(.today-cal__event-title, .today-cal__event-time) {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+}
 @supports selector(:has(*)) {
   .dt-page .today-cal__event:has(.today-cal__event-btn:focus-visible) {
     outline: 2px solid var(--day-accent);

@@ -76,6 +76,16 @@ export interface DayEvents {
   unread: string[];
 }
 
+/** Only edited fields are sent. Empty strings clear location or notes. */
+export interface CalendarChanges {
+  title?: string;
+  location?: string;
+  description?: string;
+  start?: string;
+  end?: string;
+  timeZone?: string;
+}
+
 export interface TodayBridge {
   comments(id: string): Promise<TaskComment[]>;
   addComment(id: string, content: string, requestId: string): Promise<TaskComment>;
@@ -106,8 +116,9 @@ export interface TodayBridge {
   calendarCreate(calendarId: string, title: string, start: string, end: string, timeZone: string): Promise<string>;
   /** Changes only the times. For a repeating event only that occurrence moves; guests are emailed. */
   calendarMove(calendarId: string, eventId: string, start: string, end: string, timeZone: string): Promise<void>;
+  calendarUpdate(calendarId: string, eventId: string, etag: string, changes: CalendarChanges, notifyGuests: boolean): Promise<void>;
   /** For a repeating event, `eventId` is the occurrence's id: only that one is deleted. */
-  calendarDelete(calendarId: string, eventId: string): Promise<void>;
+  calendarDelete(calendarId: string, eventId: string, etag?: string): Promise<void>;
   calendarWritable(): Promise<WritableCalendar[]>;
   /** Opens an event's Google Calendar link in the browser (checked again in Rust). */
   calendarOpen(link: string): Promise<void>;
@@ -141,7 +152,9 @@ const real: TodayBridge = {
     invoke<string>("calendar_create_event", { calendarId, title, start, end, timeZone }),
   calendarMove: (calendarId, eventId, start, end, timeZone) =>
     invoke("calendar_move_event", { calendarId, eventId, start, end, timeZone }),
-  calendarDelete: (calendarId, eventId) => invoke("calendar_delete_event", { calendarId, eventId }),
+  calendarUpdate: (calendarId, eventId, etag, changes, notifyGuests) =>
+    invoke("calendar_update_event", { calendarId, eventId, etag, changes, notifyGuests }),
+  calendarDelete: (calendarId, eventId, etag) => invoke("calendar_delete_event", { calendarId, eventId, etag }),
   calendarWritable: () => invoke<WritableCalendar[]>("calendar_list_writable"),
   calendarOpen: (link) => invoke("calendar_open_event", { link }),
 };

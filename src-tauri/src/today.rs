@@ -1060,6 +1060,8 @@ async fn access_token(t: &Arc<Today>) -> Result<String, String> {
 #[serde(rename_all = "camelCase")]
 pub struct EventOut {
     pub id: String,
+    /// Exact Google version, including the quotes needed by If-Match.
+    pub etag: String,
     pub title: String,
     /// RFC 3339 for timed events, "YYYY-MM-DD" for all-day ones.
     pub start: String,
@@ -1079,8 +1081,10 @@ pub struct EventOut {
     pub can_edit: bool,
     pub html_link: String,
     pub location: String,
+    pub location_truncated: bool,
     /// As Google sends it (it may hold HTML): the webview turns it into plain text.
     pub description: String,
+    pub description_truncated: bool,
     /// People other than the user on an event the user runs: deleting it emails them a
     /// cancellation. Zero for rooms, and for an invitation from someone else (deleting that
     /// only removes it from this calendar).
@@ -1088,6 +1092,8 @@ pub struct EventOut {
     /// The event's time is the user's to change (see `can_move`); the calendar must be
     /// editable too (`can_edit`).
     pub can_move: bool,
+    /// A writable, versioned occurrence whose details can be saved from the card.
+    pub can_update: bool,
 }
 
 /// Longest description kept, so a huge invite can't bloat every refresh.
@@ -1109,13 +1115,27 @@ fn count_guests(e: &Value) -> usize {
     })
 }
 
+/// A card action must never target a whole series or rely on a partial guest list.
+fn safe_occurrence(e: &Value) -> bool {
+    e.get("recurrence").is_none()
+        && e.get("attendeesOmitted").is_none_or(|v| v == false)
+        && e.get("attendees").is_none_or(|v| v.as_array().is_some_and(|list| {
+            list.iter().all(Value::is_object)
+                && (list.is_empty() || e.get("organizer").is_some_and(Value::is_object))
+        }))
+}
+
 /// Whether the event's time is the user's to change: not someone else's invitation (Google
 /// leaves `organizer.self` out unless it is true, and leaves `organizer` out of some plain
 /// events), not locked, and not a kind whose times Google sets itself.
 pub fn can_move(e: &Value) -> bool {
     let theirs = e.get("organizer").is_some_and(|o| o.get("self").and_then(Value::as_bool) != Some(true));
     let fixed = matches!(e.get("eventType").and_then(Value::as_str), Some("fromGmail" | "birthday" | "workingLocation"));
-    !theirs && !fixed && e.get("locked").and_then(Value::as_bool) != Some(true)
+    safe_occurrence(e) && !theirs && !fixed && e.get("locked").and_then(Value::as_bool) != Some(true)
+}
+
+fn exceeds_limit(value: Option<&str>, limit: usize) -> bool {
+    value.is_some_and(|s| s.chars().nth(limit).is_some())
 }
 
 fn capped(v: Option<&str>, max: usize) -> String {
@@ -1123,7 +1143,7 @@ fn capped(v: Option<&str>, max: usize) -> String {
 }
 
 /// Events of one calendar page, minus cancelled ones and ones the user declined.
-pub fn parse_events(items: &[Value], calendar: usize) -> Vec<EventOut> {
+pub fn parse_events(items: &[Value], calendar: usize, editable: bool, has_scope: bool) -> Vec<EventOut> {
     items
         .iter()
         .filter_map(|e| {
@@ -1149,7 +1169,10 @@ pub fn parse_events(items: &[Value], calendar: usize) -> Vec<EventOut> {
             };
             let (start, all_day) = when("start")?;
             let (end, _) = when("end")?;
+            let location = e.get("location").and_then(Value::as_str);
+            let description = e.get("description").and_then(Value::as_str);
             Some(EventOut {
+                etag: e.get("etag").and_then(Value::as_str).unwrap_or("").to_string(),
                 id: e.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
                 title: e.get("summary").and_then(Value::as_str).unwrap_or("(busy)").to_string(),
                 start,
@@ -1160,10 +1183,13 @@ pub fn parse_events(items: &[Value], calendar: usize) -> Vec<EventOut> {
                 calendar,
                 calendar_id: String::new(),
                 calendar_name: String::new(),
-                can_edit: false,
+                can_edit: editable && safe_occurrence(e),
+                can_update: editable && has_scope && calendar_edit::editable_span(e).is_some(),
                 html_link: capped(e.get("htmlLink").and_then(Value::as_str), 1000),
-                location: capped(e.get("location").and_then(Value::as_str), MAX_LOCATION_CHARS),
-                description: capped(e.get("description").and_then(Value::as_str), MAX_DESCRIPTION_CHARS),
+                location: capped(location, MAX_LOCATION_CHARS),
+                location_truncated: exceeds_limit(location, MAX_LOCATION_CHARS),
+                description: capped(description, MAX_DESCRIPTION_CHARS),
+                description_truncated: exceeds_limit(description, MAX_DESCRIPTION_CHARS),
                 guests: count_guests(e),
                 can_move: can_move(e),
             })
@@ -1173,7 +1199,7 @@ pub fn parse_events(items: &[Value], calendar: usize) -> Vec<EventOut> {
 
 /// What `parse_events`, `can_move` and `count_guests` read, and nothing more. An invitation can
 /// carry extra properties under names its sender chose; asked like this, Google leaves them out.
-const EVENT_FIELDS: &str = "items(id,status,summary,start,end,transparency,eventType,locked,htmlLink,location,description,\
+const EVENT_FIELDS: &str = "items(id,etag,status,summary,start,end,endTimeUnspecified,recurrence,attendeesOmitted,transparency,eventType,locked,htmlLink,location,description,\
     organizer(email,self),attendees(email,self,resource,responseStatus))";
 
 /// The day's events, and the names of the calendars that could not be read this time, so the
@@ -1271,6 +1297,7 @@ pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Resul
         })
         .collect();
 
+    let has_scope = t.google.peek().is_some_and(|b| !b.refresh_token.is_empty() && scope_allows_edit(&b.scope));
     let mut day = DayEvents { events: Vec::new(), unread: Vec::new() };
     for (i, (id, name, editable)) in ids.iter().enumerate() {
         let mut u = url::Url::parse(&t.cal_url).map_err(|e| e.to_string())?;
@@ -1296,10 +1323,10 @@ pub async fn events_for(t: &Arc<Today>, time_min: &str, time_max: &str) -> Resul
             continue;
         };
         if let Some(items) = v.get("items").and_then(Value::as_array) {
-            for mut e in parse_events(items, i) {
+            let writable = *editable && calendar_edit::valid_calendar_id(id);
+            for mut e in parse_events(items, i, writable, has_scope) {
                 e.calendar_id = id.clone();
                 e.calendar_name = name.clone();
-                e.can_edit = *editable;
                 day.events.push(e);
             }
         }
@@ -1494,7 +1521,7 @@ pub(crate) mod tests {
             { "id": "e6", "summary": "Heads down", "eventType": "focusTime",
               "start": { "dateTime": "2026-12-11T13:00:00+07:00" }, "end": { "dateTime": "2026-12-11T15:00:00+07:00" } }
         ]);
-        let out = parse_events(raw.as_array().unwrap(), 2);
+        let out = parse_events(raw.as_array().unwrap(), 2, false, false);
         assert_eq!(out.len(), 4);
         assert!(!out[0].focus_time);
         assert!(out[3].focus_time);
@@ -1518,7 +1545,7 @@ pub(crate) mod tests {
             { "id": "d", "start": { "date": "2026-12-11" }, "end": { "date": "2026-12-12" },
               "organizer": { "self": true }, "attendees": [{ "email": "x@y.com" }] }
         ]);
-        let out = parse_events(raw.as_array().unwrap(), 0);
+        let out = parse_events(raw.as_array().unwrap(), 0, false, false);
         assert_eq!(out.iter().map(|e| e.guests).collect::<Vec<_>>(), vec![0, 2, 0, 1]);
     }
 
@@ -1767,7 +1794,8 @@ pub(crate) mod tests {
         assert_eq!(m.calls("&fields=items%28id%2C"), 2);
         assert!(!EVENT_FIELDS.contains("extendedProperties"));
         // Every key the readers look up is asked for.
-        for key in ["id", "status", "summary", "start", "end", "transparency", "eventType", "locked", "htmlLink", "location", "description"] {
+        for key in ["id", "etag", "status", "summary", "start", "end", "endTimeUnspecified", "recurrence",
+                    "attendeesOmitted", "transparency", "eventType", "locked", "htmlLink", "location", "description"] {
             assert!(EVENT_FIELDS.split(['(', ')', ',']).any(|f| f == key), "{key}");
         }
         assert!(EVENT_FIELDS.contains("organizer(email,self)") && EVENT_FIELDS.contains("attendees(email,self,resource,responseStatus)"));

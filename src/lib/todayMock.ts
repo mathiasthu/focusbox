@@ -3,6 +3,7 @@
 // Never part of a real build: todayBridge.ts imports this only when MODE === "mock".
 // Sentinel for the dist check: FOCUSBOX_TODAY_MOCK_BUILD
 import type { GoogleState, TaskComment, TodayBridge, TodayStatus, WritableCalendar } from "./todayBridge";
+import { canEditEvent, editedEvent } from "./eventEdit";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
 import type { NudgePayload } from "./focusGuard";
@@ -60,10 +61,15 @@ const MOCK_CALENDARS: Record<number, { id: string; name: string; canEdit: boolea
 };
 function ev(e: CalEvent): CalEvent {
   const c = MOCK_CALENDARS[e.calendar];
-  return { calendarId: c.id, calendarName: c.name, canEdit: c.canEdit, canMove: true, ...e, ...moved.get(`${c.id}\u0000${e.id}`) };
+  return { calendarId: c.id, calendarName: c.name, canEdit: c.canEdit, canMove: true, etag: '"initial"', ...e };
 }
 // Created, moved and deleted in memory, so the preview shows the whole flow.
-const moved = new Map<string, { start: string; end: string }>();
+const edited = new Map<string, CalEvent>();
+let revision = 0;
+let updateFails = Math.max(0, Number(params.get("failUpdate")) || 0);
+function rememberEdit(event: CalEvent) {
+  edited.set(`${event.calendarId}\u0000${event.id}`, { ...event, etag: `"edit-${++revision}"` });
+}
 let created: CalEvent[] = [];
 const deleted = new Set<string>();
 const events = (): CalEvent[] =>
@@ -95,7 +101,8 @@ const events = (): CalEvent[] =>
     // A calendar the user can only read: no Delete on its card.
     ev({ id: "h1", title: "Office closed for lunch", start: at(11, 30), end: at(12, 0), allDay: false, calendar: 3, description: "Offices are closed." }),
     ...created,
-  ].filter((e) => !deleted.has(`${e.calendarId}\u0000${e.id}`));
+  ].filter((e) => !deleted.has(`${e.calendarId}\u0000${e.id}`))
+    .map(e => edited.get(`${e.calendarId}\u0000${e.id}`) ?? e);
 
 // A placeholder account: this repo is public.
 const MOCK_EMAIL = "you@example.com";
@@ -290,11 +297,15 @@ export const mockBridge: TodayBridge = {
       }),
     };
   },
-  events: async () => {
+  events: async (timeMin, timeMax) => {
     maybeFail();
-    return status.google === "connected"
-      ? { events: events(), unread: [] }
-      : Promise.reject(status.google === "reconnect" ? "reconnect" : "not_connected");
+    if (status.google !== "connected") throw status.google === "reconnect" ? "reconnect" : "not_connected";
+    const visible = events().filter(e => e.allDay || !timeMin || !timeMax ||
+      (Date.parse(e.start) < Date.parse(timeMax) && Date.parse(e.end) > Date.parse(timeMin)));
+    return {
+      events: visible.map(e => ({ ...e, canUpdate: canEditEvent(e, !!status.canEdit) })),
+      unread: [],
+    };
   },
   listTasks: async () => {
     maybeFail();
@@ -362,7 +373,7 @@ export const mockBridge: TodayBridge = {
     const id = `new${created.length + 1}`;
     const cal = Object.values(MOCK_CALENDARS).find((c) => c.id === calendarId) ?? MOCK_CALENDARS[0];
     const calendar = Number(Object.keys(MOCK_CALENDARS).find((k) => MOCK_CALENDARS[Number(k)] === cal));
-    created = [...created, { id, title, start: new Date(start).toISOString(), end: new Date(end).toISOString(), allDay: false, calendar, calendarId: cal.id, calendarName: cal.name, canEdit: true, canMove: true }];
+    created = [...created, { id, etag: '"initial"', title, start: new Date(start).toISOString(), end: new Date(end).toISOString(), allDay: false, calendar, calendarId: cal.id, calendarName: cal.name, canEdit: true, canMove: true }];
     return id;
   },
   calendarMove: async (calendarId, eventId, start, end) => {
@@ -371,13 +382,29 @@ export const mockBridge: TodayBridge = {
     // ?failMove=1: Google refuses, so the block goes back.
     if (params.get("failMove")) throw "forbidden";
     const times = { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
-    const mine = created.find((e) => e.id === eventId && e.calendarId === calendarId);
-    if (mine) created = created.map((e) => (e === mine ? { ...e, ...times } : e));
-    else moved.set(`${calendarId}\u0000${eventId}`, times);
+    const event = events().find(e => e.id === eventId && e.calendarId === calendarId);
+    if (!event || !canEditEvent(event, true)) throw "read_only";
+    rememberEdit({ ...event, ...times });
   },
-  calendarDelete: async (calendarId, eventId) => {
+  calendarUpdate: async (calendarId, eventId, etag, changes, notifyGuests) => {
+    await wait(350);
+    if (!status.canEdit) throw "no_edit_scope";
+    const event = events().find(e => e.id === eventId && e.calendarId === calendarId);
+    if (!event || event.etag !== etag) throw "event_changed";
+    if (!canEditEvent(event, true)) throw "read_only";
+    if (event.guests && !notifyGuests) throw "guests_changed";
+    if (updateFails > 0) {
+      updateFails--;
+      throw "offline";
+    }
+    rememberEdit(editedEvent(event, changes));
+  },
+  calendarDelete: async (calendarId, eventId, etag) => {
     await wait(400);
     if (!status.canEdit) throw "no_edit_scope";
+    if (etag !== undefined && !events().some(e => e.calendarId === calendarId && e.id === eventId && e.etag === etag)) {
+      throw "event_changed";
+    }
     deleted.add(`${calendarId}\u0000${eventId}`);
   },
   calendarWritable: async (): Promise<WritableCalendar[]> =>

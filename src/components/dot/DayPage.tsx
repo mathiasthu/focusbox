@@ -70,8 +70,9 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits, 
   useLayoutEffect(() => {
     const prior = lastToday.current;
     lastToday.current = today;
-    const editing = !!page.current?.querySelector(ACTIVE_EVENT);
-    setDate(day => !shown || !connected ? today : plannerDate(day, prior, today, editing));
+    // The event editor is a portal outside the page. Keep its date through midnight.
+    const editing = !!page.current?.querySelector(ACTIVE_EVENT) || !!document.querySelector("dialog.event-editor[open]");
+    setDate(day => !shown || (!connected && !editing) ? today : plannerDate(day, prior, today, editing));
   }, [shown, connected, today]);
   useLayoutEffect(() => {
     if (open || !shown) return;
@@ -125,7 +126,7 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits, 
       </header>
       {calendar && (
         <section className="dt-page__cal" aria-label="Calendar">
-          {shown && <PageCalendar key={date} {...calendar} upNext={upNext} date={date} current={date === today} />}
+          {shown && <PageCalendar key={JSON.stringify([date, calendar.today.calendarOwner])} {...calendar} upNext={upNext} date={date} current={date === today} />}
         </section>
       )}
       {tasks && (

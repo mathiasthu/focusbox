@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { getBridge, errorText } from "../lib/todayBridge";
+import { getBridge, errorText, type CalendarChanges } from "../lib/todayBridge";
+import { canEditEvent } from "../lib/eventEdit";
+import EventEditor from "./EventEditor";
 import { deleteConfirmText, eventActions, guestsLabel, htmlToText, isHttpUrl } from "../lib/calendarEdit";
 import { timeRange, type CalEvent } from "../lib/todayCalendar";
 
-export const RECONNECT_TEXT = "To add, move or delete events, reconnect Google";
+export const RECONNECT_TEXT = "To add, edit or delete events, reconnect Google";
 
 const CARD_W = 288;
 const GAP = 8;
@@ -12,6 +14,10 @@ const EDGE = 8;
 
 interface Props {
   event: CalEvent;
+  editing: boolean;
+  latest: CalEvent | undefined;
+  onSave(changes: CalendarChanges, notifyGuests: boolean): Promise<void>;
+  onRefresh(): Promise<void>;
   /** Where the event is on screen: the card opens beside it. */
   anchor: DOMRect;
   /** Google editing is granted (status.canEdit). */
@@ -23,14 +29,21 @@ interface Props {
   connectNote: string | null;
 }
 
+export default function EventCard(props: Props) {
+  if (canEditEvent(props.event, props.editing)) return <EventEditor {...props} event={props.event} />;
+  return <EventDetails {...props} />;
+}
+
 /** A small card with an event's details. Plain text only: Google descriptions can hold HTML. */
-export default function EventCard({ event, anchor, accountCanEdit, onClose, onDelete, onReconnect, connectNote }: Props) {
+function EventDetails({ event, latest, anchor, accountCanEdit, onClose, onDelete, onReconnect, connectNote, onRefresh }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { canDelete, needsReconnect } = eventActions(event, accountCanEdit);
+  const { canDelete: editable, needsReconnect } = eventActions(event, accountCanEdit);
+  const canDelete = editable && latest && latest.etag === event.etag && latest.canEdit && !!event.etag;
+  const missingVersion = editable && !event.etag;
   const notes = htmlToText(event.description ?? "");
   const start = Date.parse(event.start);
   const end = Date.parse(event.end);
@@ -91,7 +104,10 @@ export default function EventCard({ event, anchor, accountCanEdit, onClose, onDe
     try {
       await onDelete();
     } catch (e) {
-      setError(errorText(e, "Google Calendar"));
+      if (String(e) === "event_changed") {
+        setError("This event changed. Close and reopen it to review the latest details.");
+        void onRefresh().catch(() => {});
+      } else setError(errorText(e, "Google Calendar"));
       setConfirming(false);
       setBusy(false);
     }
@@ -127,6 +143,17 @@ export default function EventCard({ event, anchor, accountCanEdit, onClose, onDe
         <button type="button" className="cal-card__link" onClick={() => void openLink()}>
           Open in Google Calendar
         </button>
+      )}
+      {!needsReconnect && !missingVersion && <p className="cal-card__hint">
+        {event.canEdit ? "You can’t edit this event’s details." : "This event is read-only."}
+      </p>}
+      {missingVersion && (
+        <div className="cal-card__reconnect">
+          <p className="cal-card__hint">Refresh this event before editing it.</p>
+          <button type="button" className="btn btn--sm" onClick={() => { onClose(); void onRefresh().catch(() => {}); }}>
+            Refresh calendar
+          </button>
+        </div>
       )}
       {needsReconnect && (
         <div className="cal-card__reconnect">

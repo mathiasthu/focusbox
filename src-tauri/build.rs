@@ -46,6 +46,7 @@ const COMMANDS: &[&str] = &[
     "calendar_create_event",
     "calendar_delete_event",
     "calendar_move_event",
+    "calendar_update_event",
     "calendar_list_writable",
     "calendar_open_event",
     "open_tasks_window",

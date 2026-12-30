@@ -1,6 +1,6 @@
 [package]
 name = "focusbox"
-version = "0.2.78"
+version = "0.2.79"
 description = "Minimal countdown timer + tasks + notes"
 authors = ["you"]
 edition = "2021"
@@ -40,6 +40,8 @@ url = "2"
 # Today view: PKCE (S256) for the Google Calendar loopback sign-in.
 sha2 = "0.10"
 base64 = "0.22"
+# Calendar edits compare instants across offsets, including daylight saving changes.
+chrono = { version = "0.4", default-features = false }
 
 # Focus guard (macOS only): frontmost-app sampling, re-activating the on-task app, and
 # raising the nudge window above the menu bar. Also emptying the clipboard after a recovery

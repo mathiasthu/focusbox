@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { SUGGESTION, useCalendarDrag, type Moving } from "../hooks/useCalendarDrag";
-import { errorText, getBridge } from "../lib/todayBridge";
+import { errorText, getBridge, type CalendarChanges } from "../lib/todayBridge";
+import { canEditEvent, editedEvent, sameVersion } from "../lib/eventEdit";
 import {
   dragRange,
   endsOnGrid,
@@ -34,12 +35,14 @@ export interface Suggestion {
   top: number;
   height: number;
   tight: boolean;
+  lane: Pick<Placed, "col" | "cols"> | null;
 }
 
 interface Props {
   addRef?: Ref<() => void>;
   current?: boolean;
   events: CalEvent[];
+  onCardChange(open: boolean): void;
   placed: Placed[];
   /** The grid is drawn this many times its natural size (useFillScale in TodayColumn). */
   k: number;
@@ -84,6 +87,7 @@ export default function CalendarEditLayer({
   addRef,
   current = true,
   events,
+  onCardChange,
   placed,
   k,
   now,
@@ -100,7 +104,7 @@ export default function CalendarEditLayer({
   const [sweep, setSweep] = useState<MinuteRange | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [note, setNote] = useState<Note | null>(null);
-  const [open, setOpen] = useState<{ key: string; event: CalEvent; anchor: DOMRect; opener: HTMLElement } | null>(null);
+  const [open, setOpen] = useState<{ key: string; event: CalEvent; editing: boolean; anchor: DOMRect; opener: HTMLElement } | null>(null);
   // Deleted this session: hidden at once, whatever the reload shows meanwhile.
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
   // The same for a placed suggestion taken back: by event id alone, because Google lists the
@@ -111,8 +115,21 @@ export default function CalendarEditLayer({
   const [undo, setUndo] = useState<{ message: string; run: () => void } | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
 
+  useLayoutEffect(() => { onCardChange(!!open); }, [open, onCardChange]);
   const byKey = new Map(events.map((e) => [eventKey(e), e]));
   const day = dayStartMs(now);
+  const latest = open ? byKey.get(open.key) : undefined;
+  const currentEvent = useRef<CalEvent | undefined>(undefined);
+  useLayoutEffect(() => {
+    currentEvent.current = latest;
+    // A reconnect or the first read after a move can make the details editable.
+    // Once editing starts, keep that snapshot through refreshes and sign-in failures.
+    if (open && !open.editing && latest && canEditEvent(latest, accountCanEdit) &&
+      (!open.event.etag || sameVersion(open.event, latest))) {
+      setOpen({ ...open, event: latest, editing: true });
+    }
+    return () => { currentEvent.current = undefined; };
+  }, [accountCanEdit, latest, open]);
   const topOf = (ms: number) => minToPx(minutesIntoDay(ms, now)) * k;
 
   const { moving, setMoving, bind, wasDrag } = useCalendarDrag({
@@ -137,7 +154,7 @@ export default function CalendarEditLayer({
                 why === "not_yours"
                   ? "Only the organiser can change this event."
                   : why === "other_day"
-                    ? "This event started on another day. Change it in Google Calendar."
+                    ? "This event started on another day. Click it to edit the dates and times."
                     : "This calendar is read-only, so the event can't be changed here.",
               top,
             },
@@ -191,7 +208,7 @@ export default function CalendarEditLayer({
     const start = toRfc3339(to.start);
     const end = toRfc3339(to.end);
     await (await getBridge()).calendarMove(ev.calendarId ?? "", ev.id, start, end, systemZone());
-    applyEvent({ ...ev, start, end });
+    applyEvent({ ...ev, start, end, etag: undefined });
   }
 
   async function move(m: Moving) {
@@ -394,11 +411,32 @@ export default function CalendarEditLayer({
     setDraft(null);
   }
 
+  async function saveEvent(ev: CalEvent, changes: CalendarChanges, notifyGuests: boolean) {
+    if (saving.current || !canEditEvent(ev, accountCanEdit)) throw "read_only";
+    saving.current = true;
+    try {
+      const bridge = await getBridge();
+      const latest = currentEvent.current;
+      if (!latest || !sameVersion(ev, latest)) throw "event_changed";
+      if (!canEditEvent(latest, accountCanEdit)) throw "read_only";
+      await bridge.calendarUpdate(ev.calendarId, ev.id, ev.etag, changes, notifyGuests);
+      setUndo(null);
+      if (sameVersion(ev, currentEvent.current)) applyEvent(editedEvent(ev, changes));
+      closeCard();
+      void refresh().catch(() => {});
+    } finally {
+      saving.current = false;
+    }
+  }
+
   async function removeEvent(ev: CalEvent) {
     const b = await getBridge();
-    await b.calendarDelete(ev.calendarId ?? "", ev.id);
+    if (!sameVersion(ev, currentEvent.current)) throw "event_changed";
+    if (!accountCanEdit || !currentEvent.current?.canEdit) throw "read_only";
+    await b.calendarDelete(ev.calendarId ?? "", ev.id, ev.etag);
+    setUndo(null);
     setGone((g) => new Set(g).add(eventKey(ev)));
-    setOpen(null);
+    closeCard();
     try {
       await refresh();
     } catch {
@@ -407,7 +445,7 @@ export default function CalendarEditLayer({
   }
 
   function toggleCard(p: Placed, btn: HTMLElement) {
-    if (wasDrag() || moving) return;
+    if (wasDrag() || moving || saving.current) return;
     const ev = byKey.get(eventKey(p));
     if (!ev) return;
     const key = eventKey(ev);
@@ -417,7 +455,7 @@ export default function CalendarEditLayer({
     }
     setNote(null);
     setDraft((d) => (d?.saving ? d : null));
-    setOpen({ key, event: ev, anchor: (btn.closest("li") ?? btn).getBoundingClientRect(), opener: btn });
+    setOpen({ key, event: ev, editing: canEditEvent(ev, accountCanEdit), anchor: (btn.closest("li") ?? btn).getBoundingClientRect(), opener: btn });
   }
 
   const visible = placed.filter((p) => !gone.has(eventKey(p)) && !goneIds.has(p.id));
@@ -457,7 +495,7 @@ export default function CalendarEditLayer({
             key={eventKey(p)}
             className={`today-cal__event today-tint-${p.tint}${p.height * k < 30 ? " today-cal__event--short" : ""}${
               moving?.key === eventKey(p) ? ` today-cal__event--${moving.edge ? "stretching" : "moving"}` : ""
-            }${p.behind ? " today-cal__event--behind" : ""}`}
+            }${p.work ? " today-cal__event--work" : ""}`}
             style={{
               top: p.top * k,
               height: p.height * k - 2,
@@ -468,11 +506,11 @@ export default function CalendarEditLayer({
               type="button"
               className="today-cal__event-btn"
               data-cal-event=""
+              aria-label={addRef ? [p.title, p.time, guestsLabel(p.guests)].filter(Boolean).join(" · ") : undefined}
               aria-haspopup="dialog"
               aria-expanded={open?.key === eventKey(p)}
               title={[p.title, p.time, guestsLabel(p.guests)].filter(Boolean).join(" · ")}
               onClick={(e) => toggleCard(p, e.currentTarget)}
-              style={p.behind ? { marginTop: p.behind.label * k } : undefined}
               {...bind(sourceOf(p))}
             >
               <span className="today-cal__event-title">
@@ -503,7 +541,11 @@ export default function CalendarEditLayer({
           className={`today-cal__upnext today-cal__upnext--drag${suggestion.tight ? " today-cal__upnext--tight" : ""}${
             moving?.key === SUGGESTION ? " today-cal__upnext--moving" : ""
           }`}
-          style={{ top: suggestion.top * k, [suggestion.tight ? "height" : "minHeight"]: suggestion.height * k - 2 }}
+          style={{
+            top: suggestion.top * k,
+            [suggestion.lane || suggestion.tight ? "height" : "minHeight"]: suggestion.height * k - 2,
+            ...(suggestion.lane && across(suggestion.lane)),
+          }}
           title={`Suggested slot for Up next: ${timeLabel(suggestion.start)} · ${suggestion.title}. Drag it to a time to put it in your calendar.`}
           {...bind({
             key: SUGGESTION,
@@ -597,6 +639,10 @@ export default function CalendarEditLayer({
         <EventCard
           key={open.key}
           event={open.event}
+          editing={open.editing}
+          latest={latest}
+          onSave={(changes, notifyGuests) => saveEvent(open.event, changes, notifyGuests)}
+          onRefresh={refresh}
           anchor={open.anchor}
           accountCanEdit={accountCanEdit}
           onClose={closeCard}
@@ -610,7 +656,7 @@ export default function CalendarEditLayer({
 }
 
 function EventIcon({ event }: { event: Placed }) {
-  const Icon = event.behind ? HeadphonesIcon
+  const Icon = event.work ? HeadphonesIcon
     : /\b(breakfast|coffee|break)\b/i.test(event.title) ? CoffeeIcon
     : /\b(lunch|dinner|meal)\b/i.test(event.title) ? UtensilsIcon
     : /\b(walk|run|gym|workout)\b/i.test(event.title) ? FootprintsIcon
@@ -619,7 +665,10 @@ function EventIcon({ event }: { event: Placed }) {
 }
 
 /** The column a block takes among the ones it overlaps with. */
-const across = (p: Placed) => ({ left: `calc(${(p.col / p.cols) * 100}% + 4px)`, width: `calc(${100 / p.cols}% - 8px)` });
+const across = (p: Pick<Placed, "col" | "cols">) => ({
+  left: `calc(${(p.col / p.cols) * 100}% + 4px)`,
+  width: `calc(${100 / p.cols}% - 8px)`,
+});
 
 function timeRangeLabel(r: MinuteRange, now: number): string {
   const day = dayStartMs(now);

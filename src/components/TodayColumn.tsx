@@ -4,10 +4,9 @@ import type { TodayState } from "../hooks/useToday";
 import {
   DAY_PX,
   allDayEvents,
-  clearSpot,
+  layoutWholeDay,
   dayHeading,
   hourLabels,
-  isWorkBlock,
   layoutEvents,
   nowLine,
   upNextBlock,
@@ -44,7 +43,7 @@ interface Props {
 
 // Left column of the Today view (wide windows only, like the habits column it shares a
 // slot with): a day calendar from 8 AM to 10 PM with today's Google Calendar events, the
-// "now" line and the Up next task as a clay block. Events open a card (details, delete),
+// "now" line and the Up next task as a clay block. Events open a card to edit details,
 // blocks drag to other times and dragging on empty time draws a new event: that lives in
 // CalendarEditLayer.tsx.
 export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, onTab, habits, tasks, upNext, nowUntil, onConnectCalendar, connectNote, onClose }: Props) {
@@ -102,7 +101,7 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
       >
         {tasksOn && tasks}
         {tab === "today" ? (
-          <DayCalendar today={today} upNext={upNext} nowUntil={nowUntil} onConnect={onConnectCalendar} connectNote={connectNote} />
+          <DayCalendar key={today.calendarOwner} today={today} upNext={upNext} nowUntil={nowUntil} onConnect={onConnectCalendar} connectNote={connectNote} />
         ) : tab === "tasks" ? (
           null
         ) : (
@@ -115,10 +114,6 @@ export default function TodayColumn({ today, habitsOn, tasksOn, tab: storedTab, 
 
 // Shortest "Now" block in pixels, so its label keeps a line of room.
 const NOW_BLOCK_MIN_PX = 24;
-// Room a short appointment keeps on the page with the whole day, in minutes.
-const SHORT_EVENT_MIN = 24;
-// The name and time of a work block behind them need this much height.
-const WORK_LABEL_PX = 32;
 // Space kept under the grid (the calendar's bottom padding).
 const GRID_BOTTOM_PX = 28;
 
@@ -155,7 +150,7 @@ export function DayCalendar({
   nowUntil,
   onConnect,
   connectNote,
-  workBehind = false,
+  wholeDay = false,
   current = true,
   addRef,
 }: {
@@ -164,8 +159,8 @@ export function DayCalendar({
   nowUntil: number | null;
   onConnect: () => void;
   connectNote: string | null;
-  /** The page with the whole day: work blocks lie behind, so appointments get the width. */
-  workBehind?: boolean;
+  /** Your whole day uses a taller grid and shares the width with the suggested task. */
+  wholeDay?: boolean;
   current?: boolean;
   addRef?: React.Ref<() => void>;
 }) {
@@ -173,9 +168,11 @@ export function DayCalendar({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrolled = useRef(false);
   const connected = today.status?.google === "connected";
+  // A temporary loss of access must not unmount the editor and discard its draft.
+  const [cardOpen, setCardOpen] = useState(false);
   // Every pixel value below is drawn times k (the layout functions work in the 44 px hour).
   const fill = useFillScale(gridRef, connected);
-  const k = workBehind ? Math.max(fill, 1.4) : fill;
+  const k = wholeDay ? Math.max(fill, 1.4) : fill;
 
   // Bring the now line into view once, when the calendar first shows.
   useEffect(() => {
@@ -184,9 +181,8 @@ export function DayCalendar({
     nowRef.current.scrollIntoView({ block: "center" });
   }, [connected, today.events]);
 
-  if (!today.status) return null;
-
-  if (!connected) {
+  if (!connected && !cardOpen) {
+    if (!today.status) return null;
     const state = today.status.google;
     const reconnect = state === "reconnect";
     if (state === "unavailable") {
@@ -214,7 +210,7 @@ export function DayCalendar({
             {connectNote}
           </span>
         )}
-        <span className="setting__hint">Focusbox only changes your calendar when you add, move or delete an event here.</span>
+        <span className="setting__hint">Focusbox only changes your calendar when you add, edit or delete an event here.</span>
       </div>
     );
   }
@@ -234,13 +230,9 @@ export function DayCalendar({
     nowUntil === null && upNext && !alreadyPlanned(upNext.title, events, today.now)
       ? upNextBlock(today.now, upNext.task.minutes, events, labelSlotMinutes(upNext.title))
       : null;
-  const front = workBehind ? layoutEvents(events.filter((e) => !isWorkBlock(e)), today.now, SHORT_EVENT_MIN) : layoutEvents(events, today.now);
-  const placed = workBehind
-    ? [
-        ...layoutEvents(events.filter(isWorkBlock), today.now).map((p) => ({ ...p, behind: { label: clearSpot(p, slot ? [...front, slot] : front, WORK_LABEL_PX) } })),
-        ...front,
-      ]
-    : front;
+  const { placed, suggestion } = wholeDay
+    ? layoutWholeDay(events, today.now, slot)
+    : { placed: layoutEvents(events, today.now), suggestion: null };
 
   return (
     <div className="today-cal">
@@ -285,8 +277,9 @@ export function DayCalendar({
           addRef={addRef}
           k={k}
           now={today.now}
-          accountCanEdit={today.status.canEdit === true}
-          suggestion={slot && upNext ? { ...slot, title: upNext.title, minutes: upNext.task.minutes } : null}
+          onCardChange={setCardOpen}
+          accountCanEdit={connected && today.status?.canEdit === true}
+          suggestion={slot && upNext ? { ...slot, lane: suggestion, title: upNext.title, minutes: upNext.task.minutes } : null}
           applyEvent={today.applyEvent}
           refresh={today.refreshGoogle}
           onReconnect={onConnect}
@@ -303,7 +296,7 @@ export function DayCalendar({
         )}
         {now !== null && (
           <div ref={nowRef} className="today-cal__now" style={{ top: now * k }}>
-            <span className="today-cal__now-label">{workBehind ? timeLabel(today.now).split(" ")[0] : timeLabel(today.now)}</span>
+            <span className="today-cal__now-label">{wholeDay ? timeLabel(today.now).split(" ")[0] : timeLabel(today.now)}</span>
           </div>
         )}
       </div>

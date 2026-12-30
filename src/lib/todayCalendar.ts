@@ -12,6 +12,8 @@ export const HOUR_PX = 44;
 export const DAY_MINUTES = (DAY_END_HOUR - DAY_START_HOUR) * 60;
 export const DAY_PX = (DAY_END_HOUR - DAY_START_HOUR) * HOUR_PX;
 const MIN_BLOCK_PX = 18;
+// At the whole-day grid's minimum 1.4 scale, leave 24px for a clickable event plus its 2px gap.
+const WHOLE_DAY_MIN_PX = 19;
 
 export interface CalEvent {
   id: string;
@@ -39,6 +41,12 @@ export interface CalEvent {
   guests?: number;
   /** The event's time is the user's to change (today.rs `can_move`): not someone else's invitation. */
   canMove?: boolean;
+  /** Google returned a complete, writable timed occurrence. */
+  canUpdate?: boolean;
+  /** The version of this occurrence. Older and optimistic results may lack it. */
+  etag?: string;
+  descriptionTruncated?: boolean;
+  locationTruncated?: boolean;
 }
 
 export interface Placed {
@@ -55,9 +63,7 @@ export interface Placed {
   time: string;
   /** Other people on it: moving or deleting emails them. */
   guests?: number;
-  /** A work block that lies behind the appointments (the page with the whole day), with the place of
-   *  its name: the first spot in it that nothing covers. */
-  behind?: { label: number };
+  work?: boolean;
 }
 
 export const TINTS = 4;
@@ -126,71 +132,73 @@ export function hourLabels(): { label: string; top: number }[] {
   return out;
 }
 
-/** Where in a block of this place a label of `need` px can stand clear of what lies over it; 0 when
- *  there is no such spot. */
-export function clearSpot(block: { top: number; height: number }, over: { top: number; height: number }[], need: number): number {
-  let y = block.top;
-  for (const o of [...over].sort((a, b) => a.top - b.top)) {
-    if (o.top < y + need && o.top + o.height > y) y = o.top + o.height;
-  }
-  return y + need <= block.top + block.height ? y - block.top : 0;
+type Box = Pick<Placed, "top" | "height" | "col" | "cols">;
+
+/** Classic uses event times for columns and draws the suggestion separately. */
+export function layoutEvents(events: CalEvent[], now: number): Placed[] {
+  return layoutGrid(events, now, false, null).placed;
 }
 
-/**
- * Timed events placed in the 8 AM–10 PM column. Events outside the window are dropped,
- * events that cross its edges are clipped, and overlapping events share the width
- * (each cluster of overlaps gets as many columns as it needs). An event shorter than `least`
- * minutes keeps that much room, so the next one doesn't cover its name.
- */
-export function layoutEvents(events: CalEvent[], now: number, least = 0): Placed[] {
-  const items = events
-    .filter((e) => !e.allDay)
-    .map((e) => {
-      const s = Date.parse(e.start);
-      const en = Date.parse(e.end);
-      return { e, s, en, a: minutesIntoDay(s, now), b: minutesIntoDay(en, now) };
-    })
-    .filter((x) => Number.isFinite(x.s) && Number.isFinite(x.en) && x.en > x.s)
-    .filter((x) => x.b > 0 && x.a < DAY_MINUTES)
-    .map((x) => ({ ...x, a: Math.max(0, x.a), b: Math.min(DAY_MINUTES, x.b) }))
-    .sort((p, q) => p.a - q.a || q.b - p.b);
+/** Every card on the whole-day page needs its own clickable space, including the suggested task. */
+export function layoutWholeDay(events: CalEvent[], now: number, slot: Pick<Box, "top" | "height"> | null) {
+  const suggestion = slot && { top: slot.top, height: slot.height, col: 0, cols: 1 };
+  return layoutGrid(events, now, true, suggestion);
+}
 
+function layoutGrid(events: CalEvent[], now: number, wholeDay: boolean, suggestion: Box | null) {
   const placed: Placed[] = [];
-  let cluster: { item: (typeof items)[number]; col: number }[] = [];
-  let clusterEnd = -Infinity;
-  const flush = () => {
-    const cols = cluster.reduce((m, c) => Math.max(m, c.col + 1), 1);
-    for (const { item, col } of cluster) {
-      const top = minToPx(item.a);
-      placed.push({
-        id: item.e.id,
-        calendarId: item.e.calendarId,
-        ...(item.e.guests ? { guests: item.e.guests } : {}),
-        title: item.e.title,
-        top,
-        height: Math.max(MIN_BLOCK_PX, minToPx(item.b - item.a)),
-        col,
-        cols,
-        tint: ((item.e.calendar % TINTS) + TINTS) % TINTS,
-        time: timeRange(item.s, item.en),
-      });
-    }
-    cluster = [];
-  };
-  for (const item of items) {
-    if (cluster.length && item.a >= clusterEnd) {
-      flush();
-      clusterEnd = -Infinity;
-    }
-    // First column whose last event has ended.
-    const used = new Set(cluster.filter((c) => Math.max(c.item.b, c.item.a + least) > item.a).map((c) => c.col));
-    let col = 0;
-    while (used.has(col)) col++;
-    cluster.push({ item, col });
-    clusterEnd = Math.max(clusterEnd, item.b, item.a + least);
+  const items: { box: Box | Placed; end: number }[] = [];
+  for (const e of events) {
+    if (e.allDay) continue;
+    const s = Date.parse(e.start);
+    const en = Date.parse(e.end);
+    if (!(en > s)) continue;
+    const a = Math.max(0, minutesIntoDay(s, now));
+    const b = Math.min(DAY_MINUTES, minutesIntoDay(en, now));
+    if (b <= a) continue;
+
+    // Keep even a last-minute event and its resize handle inside the grid.
+    const height = Math.max(wholeDay ? WHOLE_DAY_MIN_PX : MIN_BLOCK_PX, minToPx(b - a));
+    const top = wholeDay ? Math.min(minToPx(a), DAY_PX - height) : minToPx(a);
+    const box: Placed = {
+      id: e.id,
+      calendarId: e.calendarId,
+      ...(e.guests ? { guests: e.guests } : {}),
+      ...(wholeDay && isWorkBlock(e) ? { work: true } : {}),
+      title: e.title,
+      top,
+      height,
+      col: 0,
+      cols: 1,
+      tint: ((e.calendar % TINTS) + TINTS) % TINTS,
+      time: timeRange(s, en),
+    };
+    items.push({ box, end: wholeDay ? top + height : minToPx(b) });
   }
-  if (cluster.length) flush();
-  return placed;
+  if (suggestion) items.push({ box: suggestion, end: suggestion.top + suggestion.height });
+  items.sort((a, b) => a.box.top - b.box.top || b.end - a.end);
+
+  // A group of intersecting cards shares a column count. Reuse each column as soon as it clears.
+  const ends: number[] = [];
+  let first = 0;
+  let groupEnd = -Infinity;
+  const finishGroup = (until: number) => {
+    for (; first < until; first++) items[first].box.cols = ends.length;
+    ends.length = 0;
+  };
+  for (const [i, { box, end }] of items.entries()) {
+    // Allow for rounding when two adjoining times are converted to pixels independently.
+    const start = box.top + 1e-6;
+    if (start >= groupEnd) finishGroup(i);
+    let col = 0;
+    while (ends[col] > start) col++;
+    ends[col] = end;
+    box.col = col;
+    groupEnd = Math.max(groupEnd, end);
+    if ("id" in box) placed.push(box);
+  }
+  finishGroup(items.length);
+  return { placed, suggestion };
 }
 
 /** All-day events, shown as chips above the grid. */

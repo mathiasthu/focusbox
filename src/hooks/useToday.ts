@@ -20,7 +20,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dayKey } from "../lib/habits";
 import { errorText, getBridge, isRetryable, newRequestId, statusAfterEventsError, type TodayStatus } from "../lib/todayBridge";
-import { eventKey } from "../lib/calendarEdit";
+import { eventsAfterEdit } from "../lib/eventEdit";
 import { dayWindow, type CalEvent } from "../lib/todayCalendar";
 import { RANK_SCHEMA, rankSystemPrompt, rankUserPrompt, rankWithFallback, tasksForAi } from "../lib/todayAi";
 import { hiddenToday, localRank, skipTask, type RankedTask, type TodayTask } from "../lib/todayRank";
@@ -140,10 +140,15 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   const [ranking, setRanking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [aiNote, setAiNote] = useState<string | null>(null);
-  const [events, setEvents] = useState<CalEvent[] | null>(null);
+  const eventsRequest = useRef(0);
+  // Keep the last known owner through a lapse in credentials. A different
+  // account must not inherit these events, a browsed day or an open editor.
+  const [calendar, setCalendar] = useState<{
+    owner: string | null;
+    events: CalEvent[] | null;
+    unread: string[];
+  }>({ owner: null, events: null, unread: [] });
   const [eventsError, setEventsError] = useState<string | null>(null);
-  /** Calendars left out of `events` because they couldn't be read. Not an error: the rest loaded. */
-  const [unreadCalendars, setUnreadCalendars] = useState<string[]>([]);
   const [pendingDone, setPendingDone] = useState<PendingDone | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   /** Done tasks whose close is on its way to Todoist: hidden until the list is re-fetched. */
@@ -349,21 +354,26 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   );
 
   const refreshEvents = useCallback(async (st: TodayStatus | null): Promise<string | null> => {
+    const id = ++eventsRequest.current;
+    const date = dayKey(new Date());
+    const current = () => id === eventsRequest.current && enabledRef.current && date === dayKey(new Date());
     if (st?.google !== "connected") {
-      setEvents(null);
-      setUnreadCalendars([]);
+      setCalendar(prev => ({ owner: prev.owner, events: null, unread: [] }));
       setEventsError(null);
       return null;
     }
+    const owner = st.googleEmail;
+    setCalendar(prev => prev.owner === owner ? prev : { owner, events: null, unread: [] });
     try {
       const b = await getBridge();
       const { timeMin, timeMax } = dayWindow(Date.now());
       const day = await b.events(timeMin, timeMax);
-      setEvents(day.events);
-      setUnreadCalendars(day.unread);
+      if (!current()) return null;
+      setCalendar({ owner, events: day.events, unread: day.unread });
       setEventsError(null);
       return null;
     } catch (e) {
+      if (!current()) return null;
       setEventsError(String(e));
       // Google refused the stored sign-in: show Reconnect. Other errors (offline, an
       // outage) keep the connection.
@@ -374,12 +384,13 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
 
   /** Show an event the user just created or moved at once; the next load brings Google's copy. */
   const applyEvent = useCallback((ev: CalEvent) => {
-    const key = eventKey(ev);
-    setEvents((list) => {
-      const all = list ?? [];
-      return all.some((e) => eventKey(e) === key) ? all.map((e) => (eventKey(e) === key ? ev : e)) : [...all, ev];
+    // A read started before the edit cannot replace the acknowledged change.
+    eventsRequest.current++;
+    const now = Date.now();
+    setCalendar(prev => prev.owner !== calendar.owner ? prev : {
+      ...prev, events: eventsAfterEdit(prev.events ?? [], ev, now),
     });
-  }, []);
+  }, [calendar.owner]);
 
   /** Google connected or disconnected: re-read the status and the events, no re-rank. */
   const refreshGoogle = useCallback(async () => {
@@ -499,6 +510,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     void refresh();
     return () => {
       seq.current++;
+      eventsRequest.current++;
       // Switched off: no retry may reach the network.
       clearRetry();
       retryAttempt.current = 0;
@@ -675,9 +687,10 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     /** Due-today tasks left out by the parked / claude-done / Ideas rules. */
     hidden: hiddenToday(tasksRef.current, today),
     aiNote,
-    events,
+    calendarOwner: calendar.owner,
+    events: calendar.events,
     eventsError,
-    unreadCalendars,
+    unreadCalendars: calendar.unread,
     pendingDone,
     completingIds: hide,
     activeId,

@@ -55,6 +55,7 @@ macro_rules! app_commands {
             crate::today::calendar_edit::calendar_create_event,
             crate::today::calendar_edit::calendar_delete_event,
             crate::today::calendar_edit::calendar_move_event,
+            crate::today::calendar_edit::calendar_update_event,
             crate::today::calendar_edit::calendar_list_writable,
             crate::today::calendar_edit::calendar_open_event,
             crate::tasks_window::open_tasks_window,
@@ -343,6 +344,7 @@ mod acl_tests {
             "calendar_create_event",
             "calendar_delete_event",
             "calendar_move_event",
+            "calendar_update_event",
             "calendar_list_writable",
             "calendar_open_event",
             "erase_device_data",
@@ -351,6 +353,17 @@ mod acl_tests {
             let r = call(&main, cmd);
             assert!(r.is_err() && !denied(r.clone()), "main must reach {cmd}: {r:?}");
         }
+        // Exercise the camelCase payload without accessing a keychain or account.
+        let edit = serde_json::json!({
+            "calendarId":"me@example.com", "eventId":"abc", "etag":"\"12345\"",
+            "changes":{"title":" "}, "notifyGuests":false
+        });
+        assert_eq!(call_with(&main, "calendar_update_event", edit), Err("\"bad_request\"".into()));
+        // Undo still sends just the two ids. Invalid input stops both paths before sign-in.
+        let undo = serde_json::json!({"calendarId":"primary", "eventId":"../bad"});
+        assert_eq!(call_with(&main, "calendar_delete_event", undo), Err("\"bad_request\"".into()));
+        let stale = serde_json::json!({"calendarId":"primary", "eventId":"abc", "etag":"*"});
+        assert_eq!(call_with(&main, "calendar_delete_event", stale), Err("\"event_changed\"".into()));
         // Read-only, no arguments: safe to actually run here.
         assert!(call(&main, "guard_running_apps").is_ok());
         let one = crate::device_data::CLIPBOARD_TEST.lock();
@@ -368,7 +381,7 @@ mod acl_tests {
             assert!(r.is_err() && !denied(r.clone()), "tasks must reach {cmd}: {r:?}");
         }
         for cmd in ["app_store_read", "app_store_write", "today_status", "google_events",
-                    "claude_set_key", "todoist_set_token", "app_relaunch",
+                    "calendar_update_event", "claude_set_key", "todoist_set_token", "app_relaunch",
                     "erase_device_data", "clear_copied_text", "copied_text_mark",
                     "open_tasks_window", "close_tasks_window"] {
             assert!(denied(call(&tasks, cmd)), "tasks must not reach {cmd}");
@@ -414,6 +427,7 @@ mod acl_tests {
             "calendar_create_event",
             "calendar_delete_event",
             "calendar_move_event",
+            "calendar_update_event",
             "calendar_list_writable",
             "calendar_open_event",
             "open_tasks_window",
@@ -469,6 +483,7 @@ mod acl_tests {
             "calendar_create_event",
             "calendar_delete_event",
             "calendar_move_event",
+            "calendar_update_event",
             "calendar_list_writable",
             "calendar_open_event",
             "open_tasks_window",

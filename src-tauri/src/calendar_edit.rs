@@ -1,14 +1,10 @@
-//! Day calendar editing: create, move and delete one Google Calendar event, list the calendars
+//! Day calendar editing: create, edit, move and delete one Google Calendar event, list the calendars
 //! new events can go into, and open an event in Google Calendar. Declared as a child of
 //! today.rs (it shares the Google sign-in, the access token and its 401 retry).
 //!
-//! Every write needs the user's hand (a drawn block plus Enter, an event or the suggested
-//! block dragged to a time, or Delete plus its confirm step; moving an event with guests
-//! asks first). All need the calendar.events scope: `GoogleBundle.scope` holds what Google
-//! granted, and without it these commands stop at "no_edit_scope" before any request, so
-//! the webview shows its "reconnect Google" message. The only edit is an event's start and
-//! end. A repeating event arrives as single instances (singleEvents=true in events_for), so
-//! moving or deleting an event's id changes that one occurrence only.
+//! Every write needs an explicit action and the calendar.events scope. Repeating events
+//! arrive as single instances (singleEvents=true in events_for). Saving card edits checks
+//! the current occurrence, version and guests before writing only the fields edited.
 
 use std::sync::Arc;
 
@@ -205,23 +201,199 @@ pub async fn move_event(
     Err(write_error(r.status().as_u16()))
 }
 
-/// Delete one event (for a repeating event, the one occurrence whose id it is), telling the
-/// guests (`sendUpdates=all`). An event
-/// that is already gone (404, 410) counts as deleted.
-pub async fn delete_event(t: &Arc<Today>, calendar_id: &str, event_id: &str) -> Result<(), String> {
+/// The event card supplies the version it showed. Undoing a new event has only its id.
+/// A missing event already meets the delete request.
+pub async fn delete_event(t: &Arc<Today>, calendar_id: &str, event_id: &str, etag: Option<&str>) -> Result<(), String> {
     if !valid_calendar_id(calendar_id) || !valid_event_id(event_id) {
         return Err("bad_request".into());
+    }
+    if etag.is_some_and(|tag| !valid_etag(tag)) {
+        return Err("event_changed".into());
     }
     require_edit(t).await?;
     let mut url = event_url(t, calendar_id, Some(event_id))?;
     // Guests of an event the user runs get Google's cancellation email.
     url.query_pairs_mut().append_pair("sendUpdates", "all");
-    let r = send_authed(t, |c, token| c.delete(url.clone()).bearer_auth(token)).await?;
+    let r = send_authed(t, |c, token| {
+        let request = c.delete(url.clone()).bearer_auth(token);
+        match etag {
+            Some(tag) => request.header("If-Match", tag),
+            None => request,
+        }
+    }).await?;
     let status = r.status().as_u16();
     if r.status().is_success() || status == 404 || status == 410 {
         return Ok(());
     }
+    if status == 412 && etag.is_some() {
+        return Err("event_changed".into());
+    }
     Err(write_error(status))
+}
+
+/// Google issues a quoted entity tag. Never allow a wildcard, a list or a weak tag.
+fn valid_etag(tag: &str) -> bool {
+    (3..=256).contains(&tag.len())
+        && tag.starts_with('"') && tag.ends_with('"')
+        && tag[1..tag.len() - 1].bytes().all(|b| b.is_ascii_graphic() && b != b'"')
+}
+
+type EventTime = chrono::DateTime<chrono::FixedOffset>;
+
+fn instant(text: &str) -> Option<EventTime> {
+    if !valid_datetime(text) {
+        return None;
+    }
+    chrono::DateTime::parse_from_rfc3339(text).ok()
+}
+
+/// Build the Google patch from an explicit set of edited fields. An absent field is left
+/// alone. Empty strings clear the location or description. Nulls never clear anything.
+fn update_body(changes: &Value) -> Result<Value, String> {
+    let fields = changes.as_object().ok_or("bad_request")?;
+    if fields.is_empty() || fields.iter().any(|(k, v)| {
+        !v.is_string() || !matches!(k.as_str(), "title" | "location" | "description" | "start" | "end" | "timeZone")
+    }) {
+        return Err("bad_request".into());
+    }
+    let field = |k: &str| fields.get(k).and_then(Value::as_str);
+    let mut body = match (field("start"), field("end"), field("timeZone")) {
+        (None, None, None) => json!({}),
+        (Some(start), Some(end), Some(zone))
+            if valid_zone(zone) && zone.split('/').all(|part| part.starts_with(|c: char| c.is_ascii_alphabetic()))
+                && instant(start).zip(instant(end)).is_some_and(|(s, e)| s < e) => move_body(start, end, zone),
+        _ => return Err("bad_request".into()),
+    };
+    if let Some(title) = field("title") {
+        if title.trim().is_empty() || super::exceeds_limit(Some(title), MAX_TITLE_CHARS) || title.chars().any(char::is_control) {
+            return Err("bad_request".into());
+        }
+        body["summary"] = json!(title);
+    }
+    if let Some(location) = field("location") {
+        if super::exceeds_limit(Some(location), super::MAX_LOCATION_CHARS) || location.chars().any(char::is_control) {
+            return Err("bad_request".into());
+        }
+        body["location"] = json!(location);
+    }
+    if let Some(text) = field("description") {
+        if super::exceeds_limit(Some(text), super::MAX_DESCRIPTION_CHARS)
+            || text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        {
+            return Err("bad_request".into());
+        }
+        // Google treats this one field as HTML. Bound the escaped form too so the next
+        // read never loses the tail of a description the user just saved.
+        let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        if super::exceeds_limit(Some(&escaped), super::MAX_DESCRIPTION_CHARS) {
+            return Err("bad_request".into());
+        }
+        body["description"] = json!(escaped);
+    }
+    Ok(body)
+}
+
+/// Listing and saving must agree about which individual timed events can be edited.
+pub(super) fn editable_span(event: &Value) -> Option<(EventTime, EventTime)> {
+    if !super::can_move(event)
+        || !valid_event_id(event["id"].as_str()?)
+        || !valid_etag(event["etag"].as_str()?)
+        || !matches!(event["status"].as_str(), Some("confirmed" | "tentative"))
+        || event["start"].get("date").is_some()
+        || event["end"].get("date").is_some()
+        || ["locked", "endTimeUnspecified"].iter().any(|k| event.get(*k).is_some_and(|v| v != false))
+        || ["summary", "location", "description", "eventType"].iter().any(|k| event.get(*k).is_some_and(|v| !v.is_string()))
+    {
+        return None;
+    }
+    let start = instant(event["start"]["dateTime"].as_str()?)?;
+    let end = instant(event["end"]["dateTime"].as_str()?)?;
+    (start < end).then_some((start, end))
+}
+
+/// Check the exact occurrence and current guest list even if the card was left open.
+fn check_current(event: &Value, event_id: &str, etag: &str, body: &mut Value, notify_guests: bool) -> Result<bool, String> {
+    if event["id"] != event_id || event["etag"] != etag {
+        return Err("event_changed".into());
+    }
+    let (start, end) = editable_span(event).ok_or("read_only")?;
+    let guests = super::count_guests(event) > 0;
+    if guests && !notify_guests {
+        return Err("guests_changed".into());
+    }
+    let patch = body.as_object_mut().ok_or("bad_request")?;
+    // The title is displayed in full, even if it exceeds the limit for a new title.
+    for (key, limit) in [("location", super::MAX_LOCATION_CHARS), ("description", super::MAX_DESCRIPTION_CHARS)] {
+        if patch.contains_key(key) && super::exceeds_limit(event[key].as_str(), limit) {
+            return Err("read_only".into());
+        }
+    }
+    for key in ["summary", "location", "description"] {
+        if patch.get(key).and_then(Value::as_str) == Some(event[key].as_str().unwrap_or("")) {
+            patch.remove(key);
+        }
+    }
+    if patch.get("start").and_then(|v| v["dateTime"].as_str()).and_then(instant) == Some(start)
+        && patch.get("end").and_then(|v| v["dateTime"].as_str()).and_then(instant) == Some(end)
+    {
+        patch.remove("start");
+        patch.remove("end");
+    }
+    Ok(guests)
+}
+
+const EDIT_FIELDS: &str = "id,etag,status,summary,location,description,start,end,endTimeUnspecified,recurrence,\
+    eventType,locked,organizer(email,self),attendeesOmitted,attendees(email,self,resource)";
+
+async fn update_event(
+    t: &Arc<Today>,
+    calendar_id: &str,
+    event_id: &str,
+    etag: &str,
+    changes: &Value,
+    notify_guests: bool,
+) -> Result<(), String> {
+    if !valid_calendar_id(calendar_id) || !valid_event_id(event_id) {
+        return Err("bad_request".into());
+    }
+    if !valid_etag(etag) {
+        return Err("event_changed".into());
+    }
+    let mut body = update_body(changes)?;
+    require_edit(t).await?;
+    if !writable_calendars(t).await?.iter().any(|c| c.id == calendar_id) {
+        return Err("read_only".into());
+    }
+    let mut url = event_url(t, calendar_id, Some(event_id))?;
+    let mut read = url.clone();
+    read.query_pairs_mut().append_pair("fields", EDIT_FIELDS);
+    let r = send_authed(t, |c, token| c.get(read.clone()).bearer_auth(token)).await?;
+    if !r.status().is_success() {
+        return Err(update_error(r.status().as_u16()));
+    }
+    let event: Value = serde_json::from_str(&r.text().await.map_err(net_error)?).map_err(|_| "bad_response")?;
+    let guests = check_current(&event, event_id, etag, &mut body, notify_guests)?;
+    if body == json!({}) {
+        return Ok(());
+    }
+    url.query_pairs_mut().append_pair("sendUpdates", if guests { "all" } else { "none" });
+    let data = body.to_string();
+    let r = send_authed(t, |c, token| {
+        c.patch(url.clone()).bearer_auth(token).header("If-Match", etag)
+            .header("Content-Type", "application/json").body(data.clone())
+    }).await?;
+    if !r.status().is_success() {
+        return Err(update_error(r.status().as_u16()));
+    }
+    Ok(())
+}
+
+fn update_error(status: u16) -> String {
+    match status {
+        404 | 410 | 412 => "event_changed".into(),
+        403 => "read_only".into(),
+        _ => write_error(status),
+    }
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -310,8 +482,25 @@ pub async fn calendar_move_event(
 }
 
 #[tauri::command]
-pub async fn calendar_delete_event(t: State<'_, Arc<Today>>, calendar_id: String, event_id: String) -> Result<(), String> {
-    delete_event(t.inner(), &calendar_id, &event_id).await
+pub async fn calendar_update_event(
+    t: State<'_, Arc<Today>>,
+    calendar_id: String,
+    event_id: String,
+    etag: String,
+    changes: Value,
+    notify_guests: bool,
+) -> Result<(), String> {
+    update_event(t.inner(), &calendar_id, &event_id, &etag, &changes, notify_guests).await
+}
+
+#[tauri::command]
+pub async fn calendar_delete_event(
+    t: State<'_, Arc<Today>>,
+    calendar_id: String,
+    event_id: String,
+    etag: Option<String>,
+) -> Result<(), String> {
+    delete_event(t.inner(), &calendar_id, &event_id, etag.as_deref()).await
 }
 
 #[tauri::command]
@@ -404,7 +593,7 @@ mod tests {
                 tauri::async_runtime::block_on(create_event(&t, "primary", "x", START, END, "Asia/Bangkok")),
                 Err("no_edit_scope".into())
             );
-            assert_eq!(tauri::async_runtime::block_on(delete_event(&t, "primary", "abc")), Err("no_edit_scope".into()));
+            assert_eq!(tauri::async_runtime::block_on(delete_event(&t, "primary", "abc", None)), Err("no_edit_scope".into()));
             assert_eq!(
                 tauri::async_runtime::block_on(move_event(&t, "primary", "abc", START, END, "Asia/Bangkok")),
                 Err("no_edit_scope".into())
@@ -426,7 +615,7 @@ mod tests {
         assert_eq!(go("primary", "x", "tomorrow", END, "Asia/Bangkok"), Err("bad_request".into()));
         assert_eq!(go("primary", "x", START, START, "Asia/Bangkok"), Err("bad_request".into()));
         assert_eq!(go("primary", "x", START, END, "a b"), Err("bad_request".into()));
-        assert_eq!(tauri::async_runtime::block_on(delete_event(&t, "primary", "../x")), Err("bad_request".into()));
+        assert_eq!(tauri::async_runtime::block_on(delete_event(&t, "primary", "../x", None)), Err("bad_request".into()));
         assert_eq!(m.calls("/cal/") + m.calls("/token"), 0);
     }
 
@@ -436,12 +625,37 @@ mod tests {
             let m = mock(move |head, _| token_ok(head).unwrap_or((status, "{}".into())));
             let t = connected(&m);
             with_scope(&t, EDIT);
-            let r = tauri::async_runtime::block_on(delete_event(&t, "person@example.com", "abc_20261215T023000Z"));
+            let r = tauri::async_runtime::block_on(delete_event(&t, "person@example.com", "abc_20261215T023000Z", None));
             assert_eq!(r.is_ok(), ok, "status {status}: {r:?}");
             assert_eq!(m.calls("DELETE /cal/calendars/person@example.com/events/abc_20261215T023000Z?sendUpdates=all "), 1);
             if status == 403 {
                 assert_eq!(r, Err("forbidden".into()));
             }
+        }
+    }
+
+    #[test]
+    fn delete_uses_the_card_version_and_refuses_conflicts_without_retry() {
+        for status in [204, 412] {
+            let m = mock(move |head, _| {
+                if let Some(ok) = token_ok(head) {
+                    return ok;
+                }
+                if head.to_ascii_lowercase().contains("if-match: \"12345\"\r\n") {
+                    (status, String::new())
+                } else {
+                    (400, "{}".into())
+                }
+            });
+            let t = connected(&m);
+            with_scope(&t, EDIT);
+            let go = |etag| tauri::async_runtime::block_on(delete_event(&t, CALENDAR, EVENT, Some(etag)));
+            for bad in ["", "*", "\"one\",\"two\"", "\"a\"\r\nx: 1"] {
+                assert_eq!(go(bad), Err("event_changed".into()));
+            }
+            assert!(m.log.lock().unwrap().is_empty());
+            assert_eq!(go(VERSION), if status == 204 { Ok(()) } else { Err("event_changed".into()) });
+            assert_eq!(m.calls(&format!("DELETE /cal/calendars/{CALENDAR}/events/{EVENT}?sendUpdates=all ")), 1);
         }
     }
 
@@ -502,7 +716,7 @@ mod tests {
         let t = connected(&m);
         with_scope(&t, EDIT);
         *t.access.lock().unwrap() = Some(("stale".into(), std::time::Instant::now() + std::time::Duration::from_secs(600)));
-        assert_eq!(tauri::async_runtime::block_on(delete_event(&t, "primary", "abc")), Ok(()));
+        assert_eq!(tauri::async_runtime::block_on(delete_event(&t, "primary", "abc", None)), Ok(()));
         assert_eq!(m.calls("DELETE "), 2);
         assert_eq!(m.calls("POST /token"), 1);
     }
@@ -567,6 +781,276 @@ mod tests {
         ] {
             assert!(!ok(bad), "{bad}");
         }
+    }
+
+    const EVENT: &str = "abc_20261215T023000Z";
+    const CALENDAR: &str = "team@group.calendar.google.com";
+    const VERSION: &str = "\"12345\"";
+
+    fn current() -> Value {
+        json!({
+            "id":EVENT, "etag":VERSION, "status":"confirmed", "summary":"Original",
+            "recurringEventId":"abc", "organizer":{"self":true},
+            "start":{"dateTime":START}, "end":{"dateTime":END}, "location":"Room 1",
+            "description":"<b>Keep formatting</b>", "extendedProperties":{"private":{"keep":"me"}}
+        })
+    }
+
+    fn edit_mock(event: Value, patch_status: u16) -> super::super::tests::Mock {
+        mock(move |head, _| {
+            if let Some(token) = token_ok(head) {
+                return token;
+            }
+            if !head.to_ascii_lowercase().contains("authorization: bearer tok\r\n") {
+                return (401, "{}".into());
+            }
+            if head.starts_with("GET /cal/users/me/calendarList?") {
+                return (200, json!({"items":[{"id":CALENDAR, "selected":true, "accessRole":"writer"}]}).to_string());
+            }
+            let base = format!("/cal/calendars/{CALENDAR}/events/{EVENT}?");
+            if head.starts_with(&format!("GET {base}fields=")) {
+                return (200, event.to_string());
+            }
+            if head.starts_with(&format!("PATCH {base}sendUpdates="))
+                && head.to_ascii_lowercase().contains(&format!("if-match: {VERSION}\r\n"))
+            {
+                return (patch_status, "{}".into());
+            }
+            (400, "{}".into())
+        })
+    }
+
+    fn edit(m: &super::super::tests::Mock, changes: Value, notify: bool) -> Result<(), String> {
+        let t = connected(m);
+        with_scope(&t, &format!("{} {}", super::super::GOOGLE_SCOPE_LIST, super::super::GOOGLE_SCOPE_EVENTS));
+        tauri::async_runtime::block_on(update_event(&t, CALENDAR, EVENT, VERSION, &changes, notify))
+    }
+
+    #[test]
+    fn event_update_rights_follow_the_same_rules_at_listing_and_save() {
+        let mut cases = vec![current()];
+        for (key, value) in [
+            ("etag", Value::Null), ("etag", json!("*")), ("status", json!("unknown")),
+            ("eventType", json!("birthday")), ("endTimeUnspecified", json!(true)),
+            ("attendeesOmitted", json!(true)), ("recurrence", json!(["RRULE:FREQ=DAILY"])),
+            ("attendees", json!([null])), ("locked", json!(true)), ("organizer", json!({"self":false})),
+            ("end", json!({"dateTime":START})), ("start", json!({"date":"2026-12-15"})),
+            ("summary", json!(false)), ("location", json!(1)), ("description", json!({})),
+        ] {
+            let mut e = current();
+            e[key] = value;
+            cases.push(e);
+        }
+        let m = mock(move |head, _| {
+            if let Some(token) = token_ok(head) {
+                return token;
+            }
+            if head.starts_with("GET /cal/users/me/calendarList?") {
+                return (200, json!({"items":[
+                    {"id":CALENDAR,"selected":true,"accessRole":"owner"},
+                    {"id":"read@example.com","selected":true,"accessRole":"reader"}
+                ]}).to_string());
+            }
+            (200, json!({"items":cases}).to_string())
+        });
+        for scope in [EDIT, ""] {
+            let t = connected(&m);
+            with_scope(&t, scope);
+            let day = tauri::async_runtime::block_on(super::super::events_for(&t, START, END)).unwrap();
+            assert_eq!(day.events.len(), 32);
+            for (i, entry) in day.events.iter().enumerate() {
+                let dto = serde_json::to_value(entry).unwrap();
+                assert_eq!(dto["canUpdate"], i == 0 && scope == EDIT, "event {i}");
+            }
+            assert!(day.events[1].can_move, "missing version should not change legacy drag eligibility");
+            for index in [6, 7, 8] {
+                assert!(!day.events[index].can_edit, "unsafe action on event {index}");
+            }
+            assert!(day.events[10].can_edit, "declining an invitation remains possible");
+        }
+    }
+
+    #[test]
+    fn save_can_replace_an_uncapped_title_and_detect_a_deleted_event_on_refresh() {
+        let mut event = current();
+        event["summary"] = json!("🟠".repeat(501));
+        let m = edit_mock(event, 200);
+        assert_eq!(edit(&m, json!({"title":"Shorter"}), false), Ok(()));
+        assert_eq!(m.calls("PATCH "), 1);
+        for status in [404, 410] {
+            let m = mock(move |head, _| {
+                if let Some(token) = token_ok(head) {
+                    return token;
+                }
+                if head.starts_with("GET /cal/users/me/calendarList?") {
+                    return (200, json!({"items":[{"id":CALENDAR,"selected":true,"accessRole":"writer"}]}).to_string());
+                }
+                (status, "{}".into())
+            });
+            assert_eq!(edit(&m, json!({"title":"New"}), false), Err("event_changed".into()));
+            assert_eq!(m.calls("PATCH "), 0);
+        }
+    }
+
+    #[test]
+    fn save_only_patches_the_changed_fields_on_that_version_of_that_occurrence() {
+        let m = edit_mock(current(), 200);
+        assert_eq!(edit(&m, json!({"title":"New", "location":""}), false), Ok(()));
+        let calls = m.log.lock().unwrap();
+        assert_eq!(calls.len(), 4);
+        assert!(calls[1].0.starts_with("GET /cal/users/me/calendarList?"));
+        assert!(calls[2].0.starts_with(&format!("GET /cal/calendars/{CALENDAR}/events/{EVENT}?fields=")));
+        assert!(calls[2].0.contains("attendeesOmitted") && calls[2].0.contains("recurrence"));
+        assert_eq!(calls[3].0, format!("PATCH /cal/calendars/{CALENDAR}/events/{EVENT}?sendUpdates=none HTTP/1.1"));
+        assert_eq!(serde_json::from_str::<Value>(&calls[3].1).unwrap(), json!({"summary":"New", "location":""}));
+    }
+
+    #[test]
+    fn save_escapes_plain_text_and_keeps_a_time_pair_together() {
+        let m = edit_mock(current(), 200);
+        let later = "2026-12-15T10:30:00+07:00";
+        assert_eq!(edit(&m, json!({
+            "title":"Original", "description":"A & B\n<em>2 > 1</em> 🧭", "location":"Dock & Pier",
+            "start":START, "end":later, "timeZone":"Asia/Bangkok",
+        }), false), Ok(()));
+        let calls = m.log.lock().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&calls.last().unwrap().1).unwrap(), json!({
+            "description":"A &amp; B\n&lt;em&gt;2 &gt; 1&lt;/em&gt; 🧭", "location":"Dock & Pier",
+            "start":{"dateTime":START,"timeZone":"Asia/Bangkok"}, "end":{"dateTime":later,"timeZone":"Asia/Bangkok"},
+        }));
+        assert_eq!(update_body(&json!({"description":""})), Ok(json!({"description":""})));
+    }
+
+    #[test]
+    fn save_rechecks_the_guest_list_and_requires_confirmation_even_if_it_looks_empty_on_screen() {
+        let mut event = current();
+        event["attendees"] = json!([{"self":true}, {"email":"guest@example.com"}, {"resource":true}]);
+        let m = edit_mock(event.clone(), 200);
+        assert_eq!(edit(&m, json!({"title":"Edited"}), false), Err("guests_changed".into()));
+        assert_eq!(m.calls("PATCH "), 0);
+        assert_eq!(edit(&m, json!({"title":"Edited"}), true), Ok(()));
+        assert_eq!(m.calls("?sendUpdates=all "), 1);
+        assert_eq!(m.calls("PATCH "), 1);
+        event["attendeesOmitted"] = json!(true);
+        let hidden = edit_mock(event, 200);
+        assert_eq!(edit(&hidden, json!({"title":"Edited"}), true), Err("read_only".into()));
+        assert_eq!(hidden.calls("PATCH "), 0);
+        let mut unknown = current();
+        unknown.as_object_mut().unwrap().remove("organizer");
+        unknown["attendees"] = json!([{"self":true}]);
+        let m = edit_mock(unknown, 200);
+        assert_eq!(edit(&m, json!({"title":"Edited"}), true), Err("read_only".into()));
+        assert_eq!(m.calls("PATCH "), 0);
+    }
+
+    #[test]
+    fn save_refuses_stale_events_and_never_retries_conflicts_or_ambiguous_failures() {
+        for (field, value) in [("id", json!("abc")), ("etag", json!("\"new\"")), ("etag", Value::Null)] {
+            let mut event = current();
+            event[field] = value;
+            let m = edit_mock(event, 200);
+            assert_eq!(edit(&m, json!({"title":"Edit"}), false), Err("event_changed".into()));
+            assert_eq!(m.calls("PATCH "), 0);
+        }
+        for (status, code) in [(412, "event_changed"), (403, "read_only"), (404, "event_changed"), (410, "event_changed"), (429, "rate_limited"), (500, "offline")] {
+            let m = edit_mock(current(), status);
+            assert_eq!(edit(&m, json!({"title":"Edit"}), false), Err(code.into()));
+            assert_eq!(m.calls("PATCH "), 1);
+        }
+        let m = edit_mock(current(), 401);
+        assert_eq!(edit(&m, json!({"title":"Edit"}), false), Err("forbidden".into()));
+        assert_eq!(m.calls("POST /token"), 2);
+        assert_eq!(m.calls("PATCH "), 2);
+    }
+
+    #[test]
+    fn save_refuses_invitations_series_masters_and_uneditable_or_invalid_events() {
+        for (field, value) in [
+            ("organizer", json!({"email":"organizer@example.com"})), ("eventType", json!("fromGmail")),
+            ("locked", json!(true)), ("status", json!("cancelled")), ("recurrence", json!(["RRULE:FREQ=DAILY"])),
+            ("start", json!({"date":"2026-12-15"})), ("end", json!({"dateTime":START})), ("endTimeUnspecified", json!(true)),
+        ] {
+            let mut event = current();
+            event[field] = value;
+            let m = edit_mock(event, 200);
+            assert_eq!(edit(&m, json!({"title":"Edited"}), true), Err("read_only".into()), "{field}");
+            assert_eq!(m.calls("PATCH "), 0);
+        }
+        let m = edit_mock(current(), 200);
+        let t = connected(&m);
+        with_scope(&t, EDIT);
+        assert_eq!(
+            tauri::async_runtime::block_on(update_event(&t, "other@example.com", EVENT, VERSION, &json!({"title":"Edit"}), false)),
+            Err("read_only".into())
+        );
+        assert_eq!(m.calls("/events/"), 0);
+    }
+
+    #[test]
+    fn save_leaves_oversized_original_fields_alone_and_skips_a_no_op() {
+        let mut event = current();
+        event["description"] = json!("🕯".repeat(2001));
+        event["location"] = json!("a".repeat(301));
+        let m = edit_mock(event, 200);
+        for changes in [json!({"description":""}), json!({"location":"Room 3"})] {
+            assert_eq!(edit(&m, changes, false), Err("read_only".into()));
+        }
+        assert_eq!(edit(&m, json!({
+            "title":"Original", "start":"2026-12-15T02:30:00Z", "end":"2026-12-15T03:00:00Z", "timeZone":"UTC"
+        }), false), Ok(()));
+        assert_eq!(m.calls("PATCH "), 0);
+        assert_eq!(edit(&m, json!({"title":"Just the title"}), false), Ok(()));
+        assert_eq!(m.calls("PATCH "), 1);
+    }
+
+    #[test]
+    fn save_rejects_unsafe_versions_fields_and_times_before_authentication() {
+        let m = mock(|_, _| (500, "{}".into()));
+        let t = connected(&m);
+        let go = |cal: &str, id: &str, tag: &str, changes: Value| {
+            tauri::async_runtime::block_on(update_event(&t, cal, id, tag, &changes, false))
+        };
+        for tag in ["", "*", "W/\"123\"", "\"one\",\"two\"", "\"x\r\nInjected: 1\""] {
+            assert_eq!(go(CALENDAR, EVENT, tag, json!({"title":"Edit"})), Err("event_changed".into()));
+        }
+        assert_eq!(go("../bad", EVENT, VERSION, json!({"title":"Edit"})), Err("bad_request".into()));
+        assert_eq!(go(CALENDAR, "../bad", VERSION, json!({"title":"Edit"})), Err("bad_request".into()));
+        for changes in [
+            json!({}), json!([]), json!({"location":null}), json!({"title":"  "}), json!({"title":"x\nx"}),
+            json!({"title":"x".repeat(501)}), json!({"location":"x".repeat(301)}), json!({"location":"x\t"}),
+            json!({"description":"x".repeat(2001)}), json!({"description":"<".repeat(501)}), json!({"description":"\0"}),
+            json!({"title":"abc","attendees":[]}), json!({"timeZone":"UTC"}), json!({"start":START,"end":END}),
+            json!({"start":END,"end":START,"timeZone":"UTC"}), json!({"start":START,"end":END,"timeZone":"a b"}),
+            json!({"start":START,"end":END,"timeZone":"Asia//Bangkok"}),
+            json!({"start":START,"end":"2026-12-15T10:00:00+08:00","timeZone":"UTC"}),
+            json!({"start":"2026-02-30T03:00:00Z","end":END,"timeZone":"UTC"}),
+        ] {
+            assert_eq!(go(CALENDAR, EVENT, VERSION, changes), Err("bad_request".into()));
+        }
+        assert!(update_body(&json!({
+            "title":"🎯".repeat(500), "location":"🌊".repeat(300), "description":"&".repeat(400),
+            "start":"2026-11-01T01:45:00-04:00", "end":"2026-11-01T01:15:00-05:00", "timeZone":"America/New_York",
+        })).is_ok());
+        assert_eq!(go(CALENDAR, EVENT, VERSION, json!({"title":"Valid"})), Err("no_edit_scope".into()));
+        assert!(m.log.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn event_details_include_the_original_version_and_field_limits() {
+        let raw = json!([
+            { "id":"a", "etag": "\"235\"", "description":"🐘".repeat(2001), "location":"中".repeat(300),
+              "start":{"dateTime":START}, "end":{"dateTime":END} },
+            { "id":"b", "location":"🗺".repeat(301), "description":"a".repeat(2000),
+              "start":{"dateTime":START}, "end":{"dateTime":END} }
+        ]);
+        let out = serde_json::to_value(super::super::parse_events(raw.as_array().unwrap(), 0, false, false)).unwrap();
+        assert_eq!(out[0]["etag"], "\"235\"");
+        assert_eq!(out[0]["descriptionTruncated"], true);
+        assert_eq!(out[0]["description"].as_str().unwrap().chars().count(), 2000);
+        assert_eq!(out[0]["locationTruncated"], false);
+        assert_eq!(out[1]["etag"], "");
+        assert_eq!(out[1]["descriptionTruncated"], false);
+        assert_eq!(out[1]["locationTruncated"], true);
     }
 
     #[test]

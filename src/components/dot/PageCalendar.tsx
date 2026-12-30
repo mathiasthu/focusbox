@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TodayState } from "../../hooks/useToday";
-import { eventKey } from "../../lib/calendarEdit";
+import { eventsAfterEdit } from "../../lib/eventEdit";
 import { dayWindow } from "../../lib/todayCalendar";
 import { getBridge, type DayEvents } from "../../lib/todayBridge";
 import type { RankedTask } from "../../lib/todayRank";
@@ -38,10 +38,12 @@ export default function PageCalendar({ date, current, today, upNext, onConnect, 
       return String(e);
     }
   }, [date]);
+  // A reconnect renews the status even when its fields look unchanged.
+  // Refresh this date's permissions and version along with today's events.
   useEffect(() => {
     if (!current && connected) void read();
     return () => { request.current++; };
-  }, [current, connected, read]);
+  }, [current, connected, today.status, read]);
 
   const refresh = async () => { await read(); };
   const displayed: TodayState = current ? today : {
@@ -53,11 +55,13 @@ export default function PageCalendar({ date, current, today, upNext, onConnect, 
     retrying: false,
     reload: refresh,
     refreshEvents: read,
-    refreshGoogle: refresh,
-    applyEvent: ev => setOther(prev => prev && {
-      ...prev,
-      events: [...prev.events.filter(e => eventKey(e) !== eventKey(ev)), ev],
-    }),
+    // An edit here can also add, change or remove an event on today's calendar.
+    refreshGoogle: async () => { await Promise.all([read(), today.refreshEvents()]); },
+    applyEvent: ev => {
+      request.current++;
+      setOther(prev => prev && { ...prev, events: eventsAfterEdit(prev.events, ev, date) });
+      today.applyEvent(ev);
+    },
   };
   // Keep the grid mounted across midnight while the original day's events reload.
   const startedToday = useRef(current);
@@ -80,7 +84,7 @@ export default function PageCalendar({ date, current, today, upNext, onConnect, 
         ) : (
           <div className="today-col">
             <DayCalendar today={displayed} upNext={current ? upNext : null} nowUntil={null}
-              onConnect={onConnect} connectNote={connectNote} workBehind current={current} addRef={add} />
+              onConnect={onConnect} connectNote={connectNote} wholeDay current={current} addRef={add} />
           </div>
         )}
       </div>

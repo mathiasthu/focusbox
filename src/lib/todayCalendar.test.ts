@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  clearSpot,
+  layoutWholeDay,
   DAY_PX,
   HOUR_PX,
   dayHeading,
@@ -78,20 +78,6 @@ describe("layoutEvents", () => {
     expect(by.d).toMatchObject({ col: 0, cols: 1 });
   });
 
-  it("only when asked: a short event keeps room for its name", () => {
-    const day = [ev("short", 12, 0, 12, 10), ev("next", 12, 10, 13, 0)];
-    expect(layoutEvents(day, NOW).map((p) => p.cols)).toEqual([1, 1]);
-    expect(layoutEvents(day, NOW, 24).map((p) => [p.col, p.cols])).toEqual([[0, 2], [1, 2]]);
-  });
-
-  it("the name of a block behind them stands at the first free spot", () => {
-    const block = { top: 100, height: 200 };
-    expect(clearSpot(block, [], 30)).toBe(0);
-    expect(clearSpot(block, [{ top: 160, height: 40 }], 30)).toBe(0);
-    expect(clearSpot(block, [{ top: 130, height: 40 }, { top: 90, height: 40 }], 30)).toBe(70);
-    expect(clearSpot(block, [{ top: 100, height: 190 }], 30)).toBe(0);
-  });
-
   it("ignores all-day and broken events, and tints by calendar", () => {
     const out = layoutEvents(
       [
@@ -103,6 +89,60 @@ describe("layoutEvents", () => {
     );
     expect(out.map((p) => p.id)).toEqual(["t"]);
     expect(out[0].tint).toBe(1);
+  });
+});
+
+describe("layoutWholeDay", () => {
+  it("keeps both ends of work blocks clear of a suggestion and a late appointment", () => {
+    const day = [
+      ev("Work / Focus", 11, 30, 15, 30),
+      ev("Gym", 16, 0, 18, 0),
+      ev("Dinner", 18, 0, 18, 45),
+      ev("Work session", 18, 45, 20, 15),
+      ev("Free", 20, 0, 23, 0),
+    ];
+    const slot = upNextBlock(at(11, 41), 30, day);
+    const { placed, suggestion } = layoutWholeDay(day, NOW, slot);
+    expect(placed.map((p) => [p.col, p.cols])).toEqual([[0, 2], [0, 1], [0, 1], [0, 2], [1, 2]]);
+    expect(suggestion).toMatchObject({ col: 1, cols: 2 });
+    expect(placed[0].work).toBe(true);
+    expect(placed[4]).toMatchObject({ height: HOUR_PX * 2, time: "8:00–11:00 PM" });
+  });
+
+  it("uses the drawn suggestion, including a wrapped label, even over events marked Free", () => {
+    const day = [
+      ev("Work", 10, 0, 13, 0),
+      { ...ev("Other", 10, 0, 13, 0), focusTime: true },
+      { ...ev("Free", 10, 40, 11, 0), busy: false },
+      ev("Review", 11, 0, 12, 0),
+    ];
+    const slot = upNextBlock(at(10), 30, day, 60);
+    const { placed, suggestion } = layoutWholeDay(day, NOW, slot);
+    expect(placed.map((p) => p.col)).toEqual([0, 1, 3, 2]);
+    expect(placed.every((p) => p.cols === 4)).toBe(true);
+    expect(suggestion).toMatchObject({ col: 2, cols: 4 });
+    expect(placed[1].work).toBe(true);
+  });
+
+  it("reserves the visible height of short events and keeps the last grip on the grid", () => {
+    const day = [ev("Work", 12, 0, 12, 10), ev("Next", 12, 10, 13, 0), ev("Late", 21, 0, 21, 55), ev("Last", 21, 55, 22, 0)];
+    expect(layoutEvents(day, NOW).map((p) => p.cols)).toEqual([1, 1, 1, 1]);
+    const { placed, suggestion } = layoutWholeDay(day, NOW, null);
+    expect(suggestion).toBeNull();
+    expect(placed.map((p) => p.col)).toEqual([0, 1, 0, 1]);
+    expect(placed[3].top + placed[3].height).toBeCloseTo(DAY_PX);
+    expect(placed[3].height).toBeGreaterThanOrEqual(18);
+  });
+
+  it("allows touching cards the full width and keeps duplicate ids on distinct calendars", () => {
+    const day = [
+      { ...ev("Work", 7, 30, 8, 35), calendarId: "one" },
+      { ...ev("Work", 8, 35, 9, 10), calendarId: "two" },
+      ev("Next", 9, 10, 10, 0),
+    ];
+    const { placed } = layoutWholeDay(day, NOW, null);
+    expect(placed.map((p) => [p.calendarId, p.cols])).toEqual([["one", 1], ["two", 1], [undefined, 1]]);
+    expect(placed[0].top).toBe(0);
   });
 });
 

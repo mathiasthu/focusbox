@@ -60,6 +60,7 @@
     "allow-calendar-create-event",
     "allow-calendar-delete-event",
     "allow-calendar-move-event",
+    "allow-calendar-update-event",
     "allow-calendar-list-writable",
     "allow-calendar-open-event",
     "allow-open-tasks-window",
