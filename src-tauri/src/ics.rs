@@ -279,7 +279,7 @@ fn settle<Z: TimeZone>(tz: &Z, local: NaiveDateTime) -> Option<DateTime<Utc>> {
     if let Some(t) = tz.from_local_datetime(&local).earliest() {
         return Some(t.with_timezone(&Utc));
     }
-    let before = tz.from_local_datetime(&(local - Duration::hours(3))).earliest()?;
+    let before = tz.from_local_datetime(&local.checked_sub_signed(Duration::hours(3))?).earliest()?;
     let offset = before.offset().fix();
     Some(offset.from_local_datetime(&local).single()?.with_timezone(&Utc))
 }
@@ -357,7 +357,10 @@ fn timed(name: &str, like: Option<&Line>, at: DateTime<Utc>) -> Line {
     }
 }
 
-/// "P1DT2H30M", "PT45M", "P2W". None for a negative or malformed one.
+/// Longer than any real event. Anyone can send an invitation, so its numbers are checked.
+const LONGEST_DAYS: i64 = 3660;
+
+/// "P1DT2H30M", "PT45M", "P2W". None for a negative, malformed or absurdly long one.
 fn duration(value: &str) -> Option<Duration> {
     let rest = value.trim().trim_start_matches('+').strip_prefix('P')?;
     let mut total = Duration::zero();
@@ -369,13 +372,14 @@ fn duration(value: &str) -> Option<Duration> {
             'T' if digits.is_empty() => {}
             'W' | 'D' | 'H' | 'M' | 'S' => {
                 let n: i64 = std::mem::take(&mut digits).parse().ok()?;
-                total += match c {
+                let part = match c {
                     'W' => Duration::weeks(n),
                     'D' => Duration::days(n),
                     'H' => Duration::hours(n),
                     'M' => Duration::minutes(n),
                     _ => Duration::seconds(n),
                 };
+                total = total.checked_add(&part).filter(|t| t.num_days() <= LONGEST_DAYS)?;
                 any = true;
             }
             _ => return None,
@@ -405,8 +409,8 @@ pub fn span(ev: &Comp) -> Option<Span> {
     if let When::Date(first) = start {
         let last = match (end, lasts) {
             (Some(When::Date(d)), _) if d > first => d,
-            (None, Some(d)) if d.num_days() > 0 => first + Duration::days(d.num_days()),
-            (Some(When::Date(_)) | None, _) => first + Duration::days(1),
+            (None, Some(d)) if d.num_days() > 0 => first.checked_add_signed(Duration::days(d.num_days()))?,
+            (Some(When::Date(_)) | None, _) => first.succ_opt()?,
             _ => return None,
         };
         return Some(Span::Days(first, last));
@@ -414,7 +418,7 @@ pub fn span(ev: &Comp) -> Option<Span> {
     let from = start.instant()?;
     let to = match (end, lasts) {
         (Some(w), _) => w.instant()?,
-        (None, Some(d)) => from + d,
+        (None, Some(d)) => from.checked_add_signed(d)?,
         (None, None) => from,
     };
     Some(Span::Timed(from, to))
@@ -503,7 +507,7 @@ fn split_off(m: &Comp, at: &When) -> Result<Comp, String> {
     one.remove(&REPEATS);
     one.put(occurrence_line("DTSTART", m, at)?);
     if m.line("DTEND").is_some() {
-        one.put(timed("DTEND", m.line("DTEND"), from + (last - first)));
+        one.put(timed("DTEND", m.line("DTEND"), from.checked_add_signed(last - first).ok_or("read_only")?));
     }
     one.put(occurrence_line("RECURRENCE-ID", m, at)?);
     // An alarm's own id and "already shown" mark belong to the original.
@@ -849,6 +853,16 @@ DTEND;TZID=Europe/Oslo:20261019T120000\r\nSUMMARY:Swim late\r\nEND:VEVENT\r\nEND
         assert_eq!(read("DTSTART;TZID=Office time:20261224T100000\r\nDTEND:20261224T120000Z\r\n"), None);
         assert_eq!(read("DTSTART:20261224T100000Z\r\nDURATION:-PT5M\r\n"), None);
         assert_eq!(read("SUMMARY:No start\r\n"), None);
+        // Numbers nobody means: unreadable, never a crash.
+        for silly in ["P9999999W", &"P9999999W".repeat(3), &format!("P{}", "9999999W".repeat(4000)), "PT9999999H", "P99999999D"] {
+            assert_eq!(read(&format!("DTSTART:20261224T100000Z\r\nDURATION:{silly}\r\n")), None);
+            assert_eq!(read(&format!("DTSTART;VALUE=DATE:20261224\r\nDURATION:{silly}\r\n")), None);
+        }
+        for edge in ["00000101T000000", "99991231T235959"] {
+            read(&format!("DTSTART;TZID=America/New_York:{edge}\r\nDURATION:P3000D\r\n"));
+            read(&format!("DTSTART:{edge}\r\nDTEND:{edge}Z\r\n"));
+            read(&format!("DTSTART;VALUE=DATE:{}\r\n", &edge[..8]));
+        }
     }
 
     #[test]

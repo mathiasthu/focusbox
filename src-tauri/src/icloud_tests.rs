@@ -305,6 +305,7 @@ fn a_calendar_that_can_only_be_read_offers_no_edits_and_a_broken_one_is_named() 
             // A series the server didn't work out, and a zone nobody knows.
             _ => report(&[
                 ("/123/calendars/home/s.ics", "\"v1\"", file(&event("s", SERIES))),
+                ("/123/calendars/home/huge.ics", "\"v1\"", file(&event("huge", "DTSTART:20261215T100000Z\r\nDURATION:P9999999W9999999W\r\n"))),
                 ("/123/calendars/home/z.ics", "\"v1\"", file(&event("z", "DTSTART;TZID=Office time:20261215T100000\r\n"))),
                 ("/123/calendars/home/ok.ics", "W/\"weak\"", file(&event("ok", PLAN))),
             ]),

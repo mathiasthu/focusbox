@@ -670,17 +670,15 @@ async fn day(t: &Arc<Today>, who: &Login, w: Window) -> Result<DayEvents, String
         .into_iter()
         .enumerate()
         .map(|(i, cal)| {
+            let label = cal.name.clone();
             let (t, who, home, w) = (t.clone(), who.clone(), home.clone(), w.clone());
-            tauri::async_runtime::spawn(async move {
-                let r = calendar_day(&t, &who, &home, &cal, FIRST_TINT + i, &w).await;
-                (cal.name, r)
-            })
+            (label, tauri::async_runtime::spawn(async move { calendar_day(&t, &who, &home, &cal, FIRST_TINT + i, &w).await }))
         })
         .collect();
     let (mut read, mut failed) = (0, None);
-    for job in jobs {
-        let (name, r) = job.await.map_err(|e| e.to_string())?;
-        match r {
+    for (name, job) in jobs {
+        // One calendar that can't be read, whatever the reason, doesn't take the others along.
+        match job.await.unwrap_or_else(|_| Err("bad_response".into())) {
             Ok((events, missing)) => {
                 read += 1;
                 out.events.extend(events);
