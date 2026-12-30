@@ -12,6 +12,12 @@ describe("phone swipe", () => {
     expect(noteGesture(swipe, 4, 19)).toBe("swipe");
   });
 
+  it("tracks a short filter swipe without making checklist taps more sensitive", () => {
+    expect(noteGesture("tap", 4, 1, 4)).toBe("swipe");
+    expect(noteGesture("tap", 4, 1)).toBe("tap");
+    expect(noteGesture("tap", 2, 4, 4)).toBe("scroll");
+  });
+
   it("accepts either direction and lets the user pull back before releasing", () => {
     for (const direction of [-1, 1]) {
       expect(crossesNote(direction * 68, 250)).toBe(true);

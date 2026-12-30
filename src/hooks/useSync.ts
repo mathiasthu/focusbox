@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { usesPhoneTheme } from "../lib/theme";
 import { initCrypto } from "../lib/crypto";
 import { createHttpApi, type FetchImpl } from "../lib/api";
 import { SYNC_API_URL } from "../lib/config";
@@ -51,7 +52,7 @@ export interface SyncController extends SyncSnapshot {
   notifyTasksChanged: () => void;
   notifyHabitsChanged: () => void;
   notifyNotesChanged: (at: number, quick?: boolean) => NoteEdit | undefined;
-  notifySettingsChanged: (at: number) => void;
+  notifySettingsChanged: (at: number, themeChanged?: boolean) => void;
   startCheckout: (plan: Plan) => Promise<string>;
   openPortal: () => Promise<string>;
   listConflicts: () => Promise<ConflictMeta[]>;
@@ -130,6 +131,7 @@ export function useSync(args: {
         const mgr = new SyncManager({
           api,
           now: () => Date.now(),
+          preserveRemoteTheme: usesPhoneTheme,
           persist: { load: loadSync, save: saveSync, clear: clearSync, newDeviceId, shared: !isTauri },
           owner: { load: loadOwner, save: saveOwner },
           getLocal: () => getLocalRef.current(),
@@ -226,7 +228,7 @@ export function useSync(args: {
     notifyTasksChanged: () => mgrRef.current?.notifyTasksChanged(),
     notifyHabitsChanged: () => mgrRef.current?.notifyHabitsChanged(),
     notifyNotesChanged: (at, quick) => mgrRef.current?.notifyNotesChanged(at, quick),
-    notifySettingsChanged: (at) => mgrRef.current?.notifySettingsChanged(at),
+    notifySettingsChanged: (at, themeChanged) => mgrRef.current?.notifySettingsChanged(at, themeChanged),
     startCheckout: (plan) =>
       mgrRef.current?.startCheckout(plan) ?? Promise.reject(new Error("sync not ready")),
     openPortal: () =>

@@ -1,7 +1,7 @@
 import React, { type ComponentType } from "react";
 import ReactDOM from "react-dom/client";
 import "./styles.css";
-import { applyTheme, getStoredMode } from "./lib/theme";
+import { applyTheme, getPhoneMode, getStoredMode, usesPhoneTheme } from "./lib/theme";
 import { applyAccent, getStoredAccent } from "./lib/accent";
 import { applyZoom, getStoredZoom, ZOOM_DEFAULT } from "./lib/zoom";
 import { installScrollbarFade } from "./lib/scrollbars";
@@ -9,7 +9,7 @@ import { installTextSelection } from "./lib/textSelection";
 import { Rescue } from "./components/ErrorScreen";
 
 // Apply the saved theme + accent before first paint to avoid a flash.
-applyTheme(getStoredMode());
+applyTheme(usesPhoneTheme() ? getPhoneMode() : getStoredMode());
 applyAccent(getStoredAccent());
 
 // The focus guard's full-screen nudge is a second window onto the same bundle

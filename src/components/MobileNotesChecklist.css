@@ -11,8 +11,8 @@ body:has(.mobile-notes-app)::after {
   --phone-ring: color-mix(in srgb, var(--ink) 84%, transparent);
   --phone-line: color-mix(in srgb, var(--ink) 15%, transparent);
   --phone-bottom: max(12px, env(safe-area-inset-bottom));
-  --phone-button: 66px;
-  --bottom-gap: max(3.8cqh, var(--phone-bottom));
+  --phone-button: 50px;
+  --bottom-gap: max(16px, var(--phone-bottom));
   position: fixed;
   inset: 0 0 auto;
   display: flex;
@@ -300,8 +300,8 @@ body:has(.mobile-notes-app)::after {
 }
 .mobile-notes__dock {
   position: relative;
-  gap: 12px;
-  padding: 12px calc(var(--phone-pad) - 7px) var(--bottom-gap);
+  gap: 10px;
+  padding: 12px max(15px, (100% - 306px) / 2) var(--bottom-gap);
   --glass-edge: #fff;
   --glass-tail: #fff9;
   --glass-ink: var(--ink);
@@ -317,13 +317,17 @@ body:has(.mobile-notes-app)::after {
   --glass-shadow: #0806037a;
   --glass-tint: color-mix(in srgb, var(--bg) 65%, #ffffff2e);
   --lens-color: #ffffff1a;
-  --selected: color-mix(in srgb, var(--accent) 71%, white);
+  --selected: color-mix(in srgb, var(--accent) 58%, white);
+}
+form.mobile-notes__dock {
+  --phone-button: 56px;
+  padding-inline: calc(var(--phone-pad) - 7px);
 }
 .mobile-notes__dock > .mobile-notes__glass {
   height: var(--phone-button);
   background: linear-gradient(150deg, #fff5, transparent 38%, #fff1), var(--glass-tint);
-  -webkit-backdrop-filter: blur(18px) saturate(170%);
-  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(8px) saturate(150%);
+  backdrop-filter: blur(8px) saturate(150%);
   box-shadow: 0 8px 25px -5px var(--glass-shadow), 0 2px 6px -2px var(--glass-shadow),
     inset 0 0 1px .6px #41362826, inset 0 -1px 4px .3px #fffb, inset 0 0 8px 2px #fff5;
 }
@@ -373,7 +377,7 @@ body:has(.mobile-notes-app)::after {
   padding: 6px;
 }
 .mobile-notes__filters {
-  --inset: 5px;
+  --inset: 3px;
   padding: var(--inset);
   touch-action: pan-y pinch-zoom;
   -webkit-touch-callout: none;
@@ -416,38 +420,39 @@ body:has(.mobile-notes-app)::after {
   z-index: 2;
   flex: 1;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
   align-self: stretch;
   border-radius: inherit;
   color: var(--glass-ink);
-  font: 590 .71875rem/1.16 var(--phone-font);
+  font: 610 .6875rem/1.15 var(--phone-font);
   letter-spacing: -.15px;
   touch-action: pan-y pinch-zoom;
 }
 .mobile-notes__filters button svg { flex: none; }
+/* Paint the caption with the very same color as the icon in WebKit. */
+.mobile-notes__filters button span { -webkit-text-fill-color: currentColor; }
 .mobile-notes__filters:not([data-over]) button[aria-pressed="true"],
 .mobile-notes__filters[data-over="0"] button:nth-of-type(1),
 .mobile-notes__filters[data-over="1"] button:nth-of-type(2),
 .mobile-notes__filters[data-over="2"] button:nth-of-type(3) {
   color: var(--selected);
-  font-weight: 670;
 }
 .mobile-notes__filters[data-held] button { cursor: grabbing; }
 @media (prefers-reduced-motion: no-preference) {
   .phone-lens::before, .phone-lens > i {
-    transition: transform 150ms var(--ease-out);
+    transition: transform 100ms var(--ease-out);
   }
   .mobile-notes__filters[data-held] .phone-lens::before,
   .mobile-notes__filters[data-held] .phone-lens > i {
-    transform: scale(1.15, 1.36);
+    transform: scale(1.1, 1.22);
   }
   .mobile-notes__filters button {
-    transition: transform 150ms var(--ease-out), color 120ms ease;
+    transition: transform 100ms var(--ease-out);
   }
   .mobile-notes__filters[data-held][data-over="0"] button:nth-of-type(1),
   .mobile-notes__filters[data-held][data-over="1"] button:nth-of-type(2),
   .mobile-notes__filters[data-held][data-over="2"] button:nth-of-type(3) {
-    transform: scale(1.1);
+    transform: scale(1.06);
   }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
@@ -513,22 +518,17 @@ body:has(.mobile-notes-app)::after {
 @container phone (max-height: 690px) {
   .mobile-notes__header { padding-top: 5px; }
   .mobile-notes__heading { margin: 18px 0 12px; }
-  .mobile-notes__body, .mobile-notes__dock { --phone-button: 56px; --bottom-gap: max(24px, var(--phone-bottom)); }
 }
 @container phone (max-width: 350px) {
   .mobile-notes__actions { gap: 3px; }
   .mobile-notes__row { --gap: 12px; font-size: 17px; }
-  .mobile-notes__body, .mobile-notes__dock { --phone-button: 56px; }
-  .mobile-notes__dock { gap: 10px; }
-  .mobile-notes__filters button { font-size: .6875rem; }
-  .mobile-notes__filters button svg { width: 20px; height: 20px; }
 }
 @container phone (max-height: 495px) {
   .mobile-notes__header { padding-top: 2px; }
   .mobile-notes__heading { margin: 4px 0 6px; }
   .mobile-notes__heading h1 { font-size: 30px; }
   .mobile-notes__row { min-height: 48px; }
-  .mobile-notes__body, .mobile-notes__dock { --phone-button: 56px; --bottom-gap: var(--phone-bottom); }
+  .mobile-notes__body, .mobile-notes__dock { --bottom-gap: var(--phone-bottom); }
 }
 @container phone (max-height: 405px) {
   .mobile-notes__header {

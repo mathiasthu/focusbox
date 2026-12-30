@@ -28,6 +28,13 @@ describe("dragging the phone filter", () => {
     expect(releaseFilter(1, 0, 15)).toBe(1);
   });
 
+  it("covers most of the distance in 80 ms and settles in under 200 ms", () => {
+    expect(settleFilter(0, 0, 1, .08).x).toBeGreaterThan(.9);
+    const end = settleFilter(0, 0, 2, .2);
+    expect(2 - end.x).toBeLessThan(.002);
+    expect(end.speed).toBeLessThan(.09);
+  });
+
   it("turns smoothly when redirected and settles even after a paused frame", () => {
     const first = settleFilter(0, 0, 2, .05);
     expect(first.x).toBeGreaterThan(0);

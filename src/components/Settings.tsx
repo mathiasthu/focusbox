@@ -73,6 +73,7 @@ interface Props {
   onInstallUpdate: () => void;
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
+  themeUnsaved?: boolean;
   accent: AccentId;
   onAccentChange: (id: AccentId) => void;
   /** Interface zoom (desktop app only); null hides the row. */
@@ -171,6 +172,7 @@ function SettingsDialog({
   onInstallUpdate,
   themeMode,
   onThemeChange,
+  themeUnsaved,
   accent,
   onAccentChange,
   zoom,
@@ -297,6 +299,10 @@ function SettingsDialog({
                 ))}
               </div>
             </div>
+
+            {themeUnsaved && <p role="alert" className="setting__hint">
+              This phone couldn’t save your appearance. It’ll last until you reload. Tap the mode again to retry.
+            </p>}
 
             <div className="setting">
               <span className="setting__label">Accent</span>

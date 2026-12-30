@@ -18,7 +18,7 @@ export function releaseFilter(position: number, start: number, velocity: number)
 
 /** Critical damping retains velocity when a user changes direction during a glide. */
 export function settleFilter(x: number, speed: number, target: number, seconds: number) {
-  const rate = 2 * Math.PI / .2;
+  const rate = 2 * Math.PI / .12;
   const decay = Math.exp(-rate * seconds);
   const offset = x - target;
   const travel = (speed + rate * offset) * seconds;

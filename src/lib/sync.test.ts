@@ -391,3 +391,45 @@ describe("syncOnce habits", () => {
     expect(server.pushes).toBe(before); // nothing left to repair, so C pushes nothing
   });
 });
+
+describe("a phone never writes a theme to the shared settings", () => {
+  const phone = (api: SyncApi, local: LocalData, state = emptySyncState()) =>
+    syncOnce({ api, token: "t", adk, local, state, now: NOW, preserveRemoteTheme: true });
+  const settings = (theme: string, accent: string, updated_at: number) =>
+    device({ settings: { ...device().settings, theme, accent, updated_at } });
+
+  it("uses System for the first sync, then leaves other devices' choices intact", async () => {
+    const api = new FakeServer();
+    const a = await phone(api, settings("light", "blue", 1));
+    expect(a.local.settings).toMatchObject({ theme: "system", accent: "blue" });
+    await run(api, settings("dark", "blue", 4), emptySyncState(), "desktop");
+    const b = await phone(api, settings("light", "teal", 7), a.state);
+    expect(b.local.settings).toMatchObject({ theme: "dark", accent: "teal" });
+    const pushes = api.pushes;
+    await phone(api, settings("light", "teal", 7), b.state);
+    expect(api.pushes).toBe(pushes);
+    const c = await run(api, device(), emptySyncState(), "second desktop");
+    expect(c.local.settings).toMatchObject({ theme: "dark", accent: "teal" });
+  });
+
+  it("keeps the newer desktop theme when a concurrent accent write has to retry", async () => {
+    const api = new FakeServer();
+    const a = await run(api, settings("dark", "clay", 1), emptySyncState(), "desktop");
+    const original = api.pushBlob.bind(api);
+    let raced = false;
+    api.pushBlob = async (token, body) => {
+      if (!raced && body.key === "settings") {
+        raced = true;
+        const fresh = settings("light", "clay", 2).settings;
+        const payload = encryptBlob(JSON.stringify(fresh), adk, body.key);
+        await original(token, { ...body, ...payload });
+      }
+      return original(token, body);
+    };
+    const b = await phone(api, settings("dark", "red", 3), a.state);
+    expect(raced).toBe(true);
+    expect(b.local.settings).toMatchObject({ theme: "light", accent: "red" });
+    const c = await run(api, settings("dark", "moss", 4), emptySyncState(), "desktop");
+    expect(c.local.settings).toMatchObject({ theme: "dark", accent: "moss" });
+  });
+});

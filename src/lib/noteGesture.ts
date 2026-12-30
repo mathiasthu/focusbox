@@ -1,8 +1,8 @@
 /** Once a gesture picks an axis, a diagonal scroll cannot turn into a checkoff. */
 export type NoteGesture = "tap" | "scroll" | "swipe";
 
-export function noteGesture(current: NoteGesture, dx: number, dy: number): NoteGesture {
-  if (current !== "tap" || Math.max(Math.abs(dx), Math.abs(dy)) < 9) return current;
+export function noteGesture(current: NoteGesture, dx: number, dy: number, threshold = 9): NoteGesture {
+  if (current !== "tap" || Math.max(Math.abs(dx), Math.abs(dy)) < threshold) return current;
   return Math.abs(dy) > Math.abs(dx) * 0.8 ? "scroll" : "swipe";
 }
 

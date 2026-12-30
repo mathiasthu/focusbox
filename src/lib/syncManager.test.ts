@@ -325,6 +325,7 @@ function makeDevice(
   /** browser tabs: the saved session they all share */
   sharedSession?: { value: SyncPersist | null },
   debounceMs = 0,
+  preserveRemoteTheme = () => false,
 ): Device {
   const shared = install ?? makeInstall(local);
   const state: LocalSnapshot = shared.state;
@@ -335,6 +336,7 @@ function makeDevice(
     api,
     now,
     debounceMs,
+    preserveRemoteTheme,
     persist: {
       load: async () => persist.value,
       save: async (p) => {
@@ -3332,5 +3334,54 @@ describe("SyncManager: updates while both screens stay open", () => {
     clock += 1000;
     a.mgr.notifyHabitsChanged();
     expect(fk.lastMs()).toBeLessThanOrEqual(180);
+  });
+});
+
+describe("SyncManager: switching between phone and desktop", () => {
+  it("uses the settings editor's layout even after resizing and retrying", async () => {
+    const api = new FakeBackend();
+    const { scheduler } = makeFakeScheduler();
+    let phone = false;
+    const browser = makeDevice(api, "A", undefined, scheduler, undefined, undefined, 800, () => phone);
+    const desktop = makeDevice(api, "B", undefined, scheduler);
+    await browser.mgr.signup("size@example.com", "pw");
+    await desktop.mgr.login("size@example.com", "pw");
+    browser.local.settings.theme = "dark";
+    browser.mgr.notifySettingsChanged(now(), true);
+    phone = true;
+    browser.local.settings.accent = "teal";
+    browser.mgr.notifySettingsChanged(now());
+    await browser.mgr.flushPending();
+    await desktop.mgr.syncNow();
+    expect(desktop.local.settings).toMatchObject({ theme: "dark", accent: "teal" });
+
+    desktop.local.settings.theme = "light";
+    desktop.mgr.notifySettingsChanged(now(), true);
+    await desktop.mgr.syncNow();
+    // The phone still has an old copy of the shared record.
+    browser.local.settings.accent = "clay";
+    browser.mgr.notifySettingsChanged(now());
+    phone = false;
+    api.transientFail = 1;
+    await browser.mgr.flushPending();
+    await browser.mgr.syncNow();
+    await desktop.mgr.syncNow();
+    expect(desktop.local.settings).toMatchObject({ theme: "light", accent: "clay" });
+  });
+
+  it("a desktop choice takes precedence over an earlier phone accent edit", async () => {
+    const api = new FakeBackend();
+    const { scheduler } = makeFakeScheduler();
+    let phone = true;
+    const a = makeDevice(api, "A", undefined, scheduler, undefined, undefined, 800, () => phone);
+    await a.mgr.signup("both@example.com", "pw");
+    a.local.settings.accent = "teal";
+    a.mgr.notifySettingsChanged(now());
+    phone = false;
+    a.local.settings.theme = "light";
+    a.mgr.notifySettingsChanged(now(), true);
+    phone = true;
+    await a.mgr.flushPending();
+    expect(a.local.settings).toMatchObject({ theme: "light", accent: "teal" });
   });
 });

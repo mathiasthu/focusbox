@@ -23,7 +23,7 @@ describe("phone Notes", () => {
       expect(html).toContain('aria-label="' + label + '"');
     }
     const group = html.split('aria-label="Show items"')[1].split("</div>")[0];
-    const buttons = [...group.matchAll(/<button [^>]*aria-pressed="(true|false)"[^>]*><svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg>(\w+)<\/button>/g)];
+    const buttons = [...group.matchAll(/<button [^>]*aria-pressed="(true|false)"[^>]*><svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg><span>(\w+)<\/span><\/button>/g)];
     expect(buttons.map(([, pressed, name]) => [name, pressed])).toEqual([
       ["All", "true"], ["Open", "false"], ["Done", "false"],
     ]);

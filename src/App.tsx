@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadLater } from "./lib/loadLater";
 import { applyZoom, getStoredZoom, storeZoom, zoomForKey, zoomSupported } from "./lib/zoom";
 import { isReloadKey, reloadApp, restartApp } from "./lib/reload";
@@ -103,7 +103,10 @@ import { addLinesToNotes } from "./lib/notesAsk";
 import { useSync } from "./hooks/useSync";
 import {
   applyTheme,
+  getPhoneMode,
   getStoredMode,
+  PHONE_QUERY,
+  storePhoneMode,
   storeMode,
   type ThemeMode,
 } from "./lib/theme";
@@ -196,8 +199,7 @@ export default function App() {
   const [notesDamaged, setNotesDamaged] = useState(false);
   const [saveFailing, setSaveFailing] = useState(false);
   const [habitSaveIssue, setHabitSaveIssue] = useState<HabitSaveIssue>(null);
-  // A phone turned sideways can be wider than the compact layout's breakpoint.
-  const phoneSize = useMedia("(max-width: 700px), (pointer: coarse) and (max-width: 960px) and (max-height: 500px)");
+  const phoneSize = useMedia(PHONE_QUERY);
   const mobileWeb = !isTauri && phoneSize;
   // The new look (Settings > General, after a restart). Same data and same plumbing; only what is
   // drawn differs. The phone page and the demo keep the classic one.
@@ -211,7 +213,10 @@ export default function App() {
     setSettingsSection(section);
     setSettingsOpen(true);
   };
-  const [themeMode, setThemeMode] = useState<ThemeMode>(getStoredMode);
+  const [desktopMode, setDesktopMode] = useState<ThemeMode>(getStoredMode);
+  const [phoneMode, setPhoneMode] = useState<ThemeMode>(getPhoneMode);
+  const [phoneModeUnsaved, setPhoneModeUnsaved] = useState(false);
+  const themeMode = mobileWeb ? phoneMode : desktopMode;
   const [accent, setAccent] = useState<AccentId>(getStoredAccent);
   // Interface zoom, device-local (zoom.ts). main.tsx applied the saved value at startup.
   const [zoom, setZoom] = useState<number>(getStoredZoom);
@@ -325,7 +330,7 @@ export default function App() {
       noteEdit: noteEdit.current,
       editingNotes: !!editorRef.current?.isFocused,
       habits: habitsNow.current,
-      settings: { theme: themeMode, accent, spotifyEnabled: playerVisible, showTasks, menubarTimer, chime, chimeSound },
+      settings: { theme: desktopMode, accent, spotifyEnabled: playerVisible, showTasks, menubarTimer, chime, chimeSound },
     }),
     onMerged: (m) => {
       // Only touch state that actually changed, so a no-op sync (e.g. window focus)
@@ -353,7 +358,7 @@ export default function App() {
         saveHabits(m.habits);
       }
       // Apply merged settings via the RAW setters (no notify → no sync loop).
-      if (m.settings.theme !== themeMode) setThemeMode(m.settings.theme as ThemeMode);
+      if (m.settings.theme !== desktopMode) setDesktopMode(m.settings.theme as ThemeMode);
       if (m.settings.accent !== accent) setAccent(m.settings.accent as AccentId);
       if (m.settings.spotifyEnabled !== playerVisible) setPlayerVisible(m.settings.spotifyEnabled);
       if (m.settings.showTasks !== showTasks) setShowTasks(m.settings.showTasks);
@@ -519,11 +524,11 @@ export default function App() {
     return version;
   }, [runUpdateCheck]);
 
-  // Apply + persist the theme whenever it changes, and follow the OS when on
-  // "system". (Applying is idempotent for both user and merged-remote changes.)
-  useEffect(() => {
+  // Keep the synced desktop choice separate, including when a browser resizes.
+  useEffect(() => storeMode(desktopMode), [desktopMode]);
+
+  useLayoutEffect(() => {
     applyTheme(themeMode);
-    storeMode(themeMode);
     const mql = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => {
       if (themeMode === "system") applyTheme("system");
@@ -867,8 +872,13 @@ export default function App() {
   // Settings changes from the UI: set state AND tell sync (merged-remote changes use
   // the raw setters in onMerged, which don't notify).
   function changeTheme(mode: ThemeMode) {
-    setThemeMode(mode);
-    sync.notifySettingsChanged(Date.now());
+    if (mobileWeb) {
+      setPhoneMode(mode);
+      setPhoneModeUnsaved(!storePhoneMode(mode));
+      return;
+    }
+    setDesktopMode(mode);
+    sync.notifySettingsChanged(Date.now(), true);
   }
   const changeZoom = useCallback((z: number) => {
     setZoom(z);
@@ -1723,6 +1733,7 @@ export default function App() {
           onClose={() => setSettingsOpen(false)}
           themeMode={themeMode}
           onThemeChange={changeTheme}
+          themeUnsaved={mobileWeb && phoneModeUnsaved}
           accent={accent}
           onAccentChange={changeAccent}
           zoom={zoomSupported() && !demo ? zoom : null}

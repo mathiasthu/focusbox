@@ -312,7 +312,7 @@ export default function MobileNotesChecklist({
           <PhoneFilter value={active} onSelect={(name) => { setQuery(null); setFilter(name); }} />
           <button type="button" ref={addButton} className="mobile-notes__glass mobile-notes__primary"
             aria-label="New item" onClick={() => { setQuery(null); setAdding(true); }}>
-            <PlusIcon size={31} strokeWidth={2.1} />
+            <PlusIcon size={24} strokeWidth={2.15} />
           </button>
         </div>
       )}

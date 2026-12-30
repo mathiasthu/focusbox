@@ -322,6 +322,8 @@ export async function syncOnce(opts: {
   state: SyncState;
   /** Only for a clean, idle device. Its poll already checked these versions. */
   manifest?: readonly ManifestEntry[];
+  /** Phone appearance is local. Other settings still use the shared record. */
+  preserveRemoteTheme?: boolean;
   /** A single kind of local edit on a previously synced device. */
   editedKey?: typeof KEY_HABITS | typeof KEY_NOTES;
   /** this device's clock, for the remote-timestamp skew clamp */
@@ -424,6 +426,9 @@ export async function syncOnce(opts: {
         else mine = { ...mine, updated_at: Math.max(mine.updated_at, stamp + 1) }; // not settings at all: put ours there
         baseV = pr.version;
       }
+      // Carry the latest desktop theme through phone changes to other settings.
+      // Read it again on every conflict retry, even if our accent change is newer.
+      if (opts.preserveRemoteTheme) mine = { ...mine, theme: remote?.theme ?? "system" };
       const merged = remote ? mergeSettings(mine, remote) : mine;
       if (serverV > 0 && !norm.rewrote && stableEq(merged, remote)) {
         local.settings = merged;

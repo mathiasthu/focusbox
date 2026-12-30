@@ -6,7 +6,7 @@
 
 :root {
   /* Anything the system still draws (scroll bars, spell-check marks) follows the theme. */
-  color-scheme: light;
+  color-scheme: light dark;
   --font-display: "Fraunces", Georgia, "Times New Roman", serif;
   --font-ui: "Hanken Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
   /* Todoist's priority colours (Tasks tab check circles and the priority picker). */
@@ -67,8 +67,12 @@
   --grain-opacity: 0.04;
 }
 
+:root[data-theme="light"] {
+  color-scheme: only light;
+}
+
 :root[data-theme="dark"] {
-  color-scheme: dark;
+  color-scheme: only dark;
   --prio-1: #ff7066;
   --prio-2: #ff9a14;
   --prio-3: #5297ff;

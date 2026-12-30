@@ -118,7 +118,7 @@ export default function PhoneFilter({ value, onSelect }: Props) {
     const p = press.current;
     if (!p || p.id !== e.pointerId) return;
     const dx = e.clientX - p.x;
-    p.gesture = noteGesture(p.gesture, dx, e.clientY - p.y);
+    p.gesture = noteGesture(p.gesture, dx, e.clientY - p.y, 4);
     if (p.gesture === "scroll") return cancel();
     if (p.gesture !== "swipe") return;
     stop();
@@ -181,7 +181,7 @@ export default function PhoneFilter({ value, onSelect }: Props) {
               if (e.detail === 0 || !suppressClick.current) select(i);
             }}
             onKeyDown={(e) => navigate(e, i)}>
-            <Glyph size={23} strokeWidth={2.05} />{name}
+            <Glyph size={18} strokeWidth={2.15} /><span>{name}</span>
           </button>
         );
       })}

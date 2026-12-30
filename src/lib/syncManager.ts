@@ -241,6 +241,7 @@ export interface SyncManagerDeps {
   eraseDevice?: (opts: { includeKeys: boolean; allAccounts: boolean }) => Promise<void>;
   /** Start the window again from what is saved: the only way to drop every copy in memory. */
   restart?: () => void;
+  preserveRemoteTheme?: () => boolean;
   debounceMs?: number;
   scheduler?: Scheduler;
 }
@@ -295,6 +296,8 @@ export class SyncManager {
   private deviceId = "";
   private state: SyncState = emptySyncState();
   private settingsUpdatedAt = 0;
+  // Resizing a tab while changes are queued must not change which mode it may upload.
+  private pendingTheme?: "preserve" | "edited";
   private notesUpdatedAt = 0;
   /** the notes were changed since the app started; until then their time can be a guess (init) */
   private notesTouched = false;
@@ -372,6 +375,7 @@ export class SyncManager {
 
   constructor(deps: SyncManagerDeps) {
     this.d = {
+      preserveRemoteTheme: () => false,
       debounceMs: 800,
       scheduler: defaultScheduler,
       flushLocal: async () => true,
@@ -669,6 +673,7 @@ export class SyncManager {
   /** End what belongs to the sign-in so far: timers, a running sync, answers still to come. */
   private newSession(): void {
     this.session++;
+    this.pendingTheme = undefined;
     this.appliedNoteEdit = undefined;
     this.singleEdit = undefined;
     this.lastTapAt = -Infinity;
@@ -878,7 +883,9 @@ export class SyncManager {
     this.localChange(quick ? KEY_NOTES : undefined);
     if (this.appliedNoteEdit) return { base: this.appliedNoteEdit, at: this.notesUpdatedAt };
   }
-  notifySettingsChanged(at: number): void {
+  notifySettingsChanged(at: number, themeChanged = false): void {
+    if (themeChanged) this.pendingTheme = "edited";
+    else if (this.d.preserveRemoteTheme()) this.pendingTheme ??= "preserve";
     this.settingsUpdatedAt = Math.max(at, this.settingsUpdatedAt + 1);
     this.localChange();
   }
@@ -1698,6 +1705,7 @@ export class SyncManager {
       return syncOnce({
         api: this.d.api,
         manifest: poll,
+        preserveRemoteTheme: this.pendingTheme ? this.pendingTheme === "preserve" : this.d.preserveRemoteTheme(),
         editedKey,
         token,
         adk,
@@ -1775,6 +1783,7 @@ export class SyncManager {
     // staleness, keep the newer timestamp, and leave that blob's UI value alone (the local
     // value the user just set stays authoritative; the already-scheduled re-sync pushes it).
     settingsStale ||= this.settingsUpdatedAt !== settingsAt;
+    if (!settingsStale) this.pendingTheme = undefined;
     const typedDuringSave = this.notesUpdatedAt !== notesAt;
     const saveAgain = typedDuringSave && !notesStale && otherNote;
     if (saveAgain) keepBaseline();
