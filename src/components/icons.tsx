@@ -2,7 +2,7 @@ import {
   ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Coffee, Crosshair,
   ExternalLink, List, ListChecks, ListOrdered, MessageSquare, NotebookText, PanelLeftOpen, Pause, Pencil, Play, Plus,
   Search, SendHorizontal, Settings, Shield, Trash, Undo2, Users, X,
-  Moon, Leaf, Footprints, BookOpen, CircleCheck, Ellipsis, Flag, Paperclip, ChevronUp, Utensils, Headphones, CalendarDays,
+  Moon, Leaf, Footprints, BookOpen, Circle, CircleCheck, Ellipsis, Flag, Paperclip, ChevronUp, Utensils, Headphones, CalendarDays,
   type LucideIcon, type LucideProps,
 } from "lucide-react";
 
@@ -49,6 +49,7 @@ export const MoonIcon = icon(Moon);
 export const LeafIcon = icon(Leaf);
 export const FootprintsIcon = icon(Footprints);
 export const BookOpenIcon = icon(BookOpen);
+export const CircleIcon = icon(Circle);
 export const CircleCheckIcon = icon(CircleCheck);
 export const EllipsisIcon = icon(Ellipsis);
 export const FlagIcon = icon(Flag);

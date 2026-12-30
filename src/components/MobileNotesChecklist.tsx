@@ -6,6 +6,7 @@ import { appendNoteItem, noteChecklistItems, noteForUndo, setNoteItemDone } from
 import { isDone, liveHabits, sortHabits, streak, type Habit } from "../lib/habits";
 import type { NotesDoc } from "../lib/store";
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, PlusIcon, SearchIcon, SettingsIcon, UndoIcon, XIcon } from "./icons";
+import PhoneFilter, { type Filter } from "./PhoneFilter";
 import MobileNoteRow from "./MobileNoteRow";
 import "./MobileNotesChecklist.css";
 
@@ -62,9 +63,6 @@ interface Edit {
   after: NotesDoc;
   added?: string;
 }
-
-const filters = ["All", "Open", "Done"] as const;
-type Filter = (typeof filters)[number];
 
 export default function MobileNotesChecklist({
   doc, onChange, onOpenSettings, settingsOpen, draftCache, notice, saveNotice, tracker,
@@ -301,7 +299,7 @@ export default function MobileNotesChecklist({
           {draft.trim() ? (
             <button type="submit" className="mobile-notes__glass mobile-notes__primary" aria-label="Add item"
               onPointerDown={(e) => e.preventDefault()}>
-              <ArrowUpIcon size={26} strokeWidth={2.2} />
+              <ArrowUpIcon size={31} strokeWidth={2.2} />
             </button>
           ) : (
             <button type="button" className="mobile-notes__glass" aria-label="Close input" onClick={closeInput}>
@@ -311,16 +309,10 @@ export default function MobileNotesChecklist({
         </form>
       ) : (
         <div className="mobile-notes__dock">
-          <div className="mobile-notes__glass mobile-notes__filters" role="group" aria-label="Show items">
-            <span aria-hidden="true" style={{ transform: "translateX(" + filters.indexOf(active) * 100 + "%)" }} />
-            {filters.map((name) => (
-              <button key={name} type="button" aria-pressed={active === name}
-                onClick={() => { setQuery(null); setFilter(name); }}>{name}</button>
-            ))}
-          </div>
+          <PhoneFilter value={active} onSelect={(name) => { setQuery(null); setFilter(name); }} />
           <button type="button" ref={addButton} className="mobile-notes__glass mobile-notes__primary"
             aria-label="New item" onClick={() => { setQuery(null); setAdding(true); }}>
-            <PlusIcon size={29} strokeWidth={2.1} />
+            <PlusIcon size={31} strokeWidth={2.1} />
           </button>
         </div>
       )}

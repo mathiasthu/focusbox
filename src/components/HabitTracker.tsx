@@ -35,6 +35,7 @@ interface Props {
    * full list back, so a delete stays as a tombstone and syncs to the other devices. */
   habits: Habit[];
   onChange: (habits: Habit[]) => void;
+  onToggleDay: (shown: Habit, day: string) => void;
   /** Today's day key ("YYYY-MM-DD"); App keeps it current across midnight. */
   today: string;
   /** Habits whose delete is waiting out the undo window: hidden here and left out of the
@@ -47,7 +48,7 @@ interface Props {
 const MAX_NAME = 80;
 
 /** The contents of the habits column (App.tsx supplies the <section> around it). */
-export default function HabitTracker({ habits, onChange, today, pendingIds, onRequestDelete, wholeDay = false }: Props) {
+export default function HabitTracker({ habits, onChange, onToggleDay, today, pendingIds, onRequestDelete, wholeDay = false }: Props) {
   const [weeksBack, setWeeksBack] = useState(0);
   const [draft, setDraft] = useState("");
 
@@ -125,6 +126,7 @@ export default function HabitTracker({ habits, onChange, today, pendingIds, onRe
             week={week}
             wholeDay={wholeDay}
             onUpdate={update}
+            onToggleDay={onToggleDay}
             onDelete={() => onRequestDelete(habit)}
           />
         ))}
@@ -172,6 +174,8 @@ interface RowProps {
   today: string;
   week: { key: string; initial: string }[];
   onUpdate: (next: Habit) => void;
+  /** Only the whole-day grid has dated buttons. */
+  onToggleDay?: Props["onToggleDay"];
   /** Absent in the compact row: no "…" menu, no rename, no history. */
   onDelete?: () => void;
   /** The narrow-window popover's row: check, name, streak on one line. */
@@ -236,7 +240,7 @@ function HabitSymbol({ name }: { name: string }) {
 
 const HISTORY_HEADS = ["M", "T", "W", "T", "F", "S", "S"];
 
-export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = false, wholeDay = false }: RowProps) {
+export function HabitRow({ habit, today, week, onUpdate, onToggleDay, onDelete, compact = false, wholeDay = false }: RowProps) {
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   // "Show history" flips this row's dots to a 5-week calendar. Per row, not persisted.
@@ -349,12 +353,36 @@ export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = fal
   const streakText = current === 0 ? "no streak" : `${current} ${current === 1 ? "day" : "days"}`;
   const streakClass = `habit__streak${current === 0 ? " habit__streak--none" : ""}`;
 
+  function onToggleKeyDown(e: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (e.repeat && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "F2") {
+      e.preventDefault();
+      setEditing(true);
+    }
+  }
+
+  function dayButtonProps(key: string, done: boolean) {
+    const date = `${dayLabel(key)} ${key.slice(0, 4)}`;
+    return {
+      type: "button" as const,
+      "aria-label": `${habit.name}, ${date}`,
+      "aria-pressed": done,
+      "aria-current": key === today ? "date" as const : undefined,
+      title: `${done ? "Undo" : "Mark done"} · ${date}`,
+      onKeyDown: onToggleKeyDown,
+      onClick: () => onToggleDay?.(habit, key),
+    };
+  }
+
   const history = historyOpen && (
     <span className="habit__meta habit__meta--history" aria-hidden={wholeDay ? undefined : true}>
       {wholeDay && <span className="habit__best">Five weeks through today</span>}
-      <span className="habit__history" aria-hidden={wholeDay ? true : undefined}>
+      <span className="habit__history">
         {HISTORY_HEADS.map((h, i) => (
-          <span key={i} className="habit__cell-head">
+          <span key={i} className="habit__cell-head" aria-hidden="true">
             {h}
           </span>
         ))}
@@ -366,8 +394,10 @@ export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = fal
               (dayDone ? " habit__cell--done" : "") +
               (cell.isFuture ? " habit__cell--future" : "") +
               (cell.isToday && !dayDone ? " habit__cell--today" : "");
-            const status = cell.isFuture ? "upcoming" : dayDone ? "done" : "not done";
-            return <span key={cell.key} className={cls} title={wholeDay ? `${dayLabel(cell.key)}, ${status}` : undefined} />;
+            if (wholeDay && !cell.isFuture) {
+              return <button key={cell.key} className={cls} {...dayButtonProps(cell.key, dayDone)} />;
+            }
+            return <span key={cell.key} className={cls} title={wholeDay ? `${dayLabel(cell.key)}, upcoming` : undefined} />;
           }),
         )}
       </span>
@@ -382,17 +412,7 @@ export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = fal
     ? {}
     : {
         onDoubleClick: onToggleDoubleClick,
-        onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => {
-          if (e.repeat && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault();
-            return;
-          }
-          // Double-click is mouse-only; F2 is the keyboard route to rename.
-          if (e.key === "F2") {
-            e.preventDefault();
-            setEditing(true);
-          }
-        },
+        onKeyDown: onToggleKeyDown,
       };
 
   return (
@@ -456,12 +476,11 @@ export function HabitRow({ habit, today, week, onUpdate, onDelete, compact = fal
           <div className="habit-ticks">
             {week.map(({ key }) => {
               const done = isDone(habit, key);
-              const text = `${dayLabel(key)}, ${done ? "done" : "not done"}`;
               return (
-                <span key={key} className={done ? "habit-tick habit-tick--done" : "habit-tick"}
-                  title={text} role="img" aria-label={text} aria-current={key === today ? "date" : undefined}>
+                <button key={key} className={done ? "habit-tick habit-tick--done" : "habit-tick"}
+                  {...dayButtonProps(key, done)}>
                   {done ? <CheckIcon size={12} strokeWidth={2.5} /> : <i />}
-                </span>
+                </button>
               );
             })}
           </div>

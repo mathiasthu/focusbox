@@ -104,6 +104,17 @@ export function toggleDay(h: Habit, key: string, now: number): Habit {
   };
 }
 
+/** A sync can replace the list between paint and click. Apply the requested
+ * change to the latest list only if this day's check still matches the screen. */
+export function toggleDisplayedDay(
+  habits: Habit[], shown: Habit, key: string, now: number, shownKey = key,
+): Habit[] {
+  if (shown.deleted || key > dayKey(new Date(now))) return habits;
+  const current = habits.find((h) => h.id === shown.id);
+  if (!current || current.deleted || isDone(current, key) !== isDone(shown, shownKey)) return habits;
+  return habits.map((h) => h === current ? toggleDay(h, key, now) : h);
+}
+
 export function newHabit(name: string, order: number, now: number): Habit {
   const id =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"

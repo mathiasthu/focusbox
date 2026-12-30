@@ -117,7 +117,7 @@ import { getPlayerVisible, storePlayerVisible } from "./lib/spotify";
 import { getShowTasks, storeShowTasks } from "./lib/tasksVisibility";
 import { getHabitsEnabled, getPhoneHabitsEnabled, storeHabitsEnabled, storePhoneHabitsEnabled } from "./lib/habitsVisibility";
 import { flushHabits, loadHabits, saveHabits, watchHabitSaving, type HabitSaveIssue } from "./lib/habitsStore";
-import { dayKey, isDone, toggleDay, type Habit } from "./lib/habits";
+import { dayKey, toggleDisplayedDay, type Habit } from "./lib/habits";
 import { getMenubarTimer, storeMenubarTimer } from "./lib/trayVisibility";
 import {
   getChime,
@@ -928,16 +928,15 @@ export default function App() {
     saveHabits(next);
     sync.notifyHabitsChanged();
   }
-  function togglePhoneHabit(expected: Habit) {
-    const current = habitsNow.current;
+  // Dated buttons edit the day they show. The phone's undated row follows
+  // the local clock if the page has just come back after midnight.
+  function toggleHabitDate(expected: Habit, date?: string) {
     const now = Date.now();
-    const day = dayKey(new Date(now));
-    // A sync may have replaced the list between painting the button and the tap.
-    // Never put back an older list, undo that same tick or resurrect a deletion.
-    const habit = current.find((h) => h.id === expected.id);
-    if (!habit || habit.deleted || isDone(habit, day) !== isDone(expected, today)) return;
-    if (day !== today) setToday(day);
-    updateHabits(current.map((h) => h === habit ? toggleDay(h, day, now) : h));
+    const day = date ?? dayKey(new Date(now));
+    if (!date && day !== today) setToday(day);
+    const current = habitsNow.current;
+    const next = toggleDisplayedDay(current, expected, day, now, date ?? today);
+    if (next !== current) updateHabits(next);
   }
 
   // Undoable habit delete: the tombstone is only written once the 5s Undo window passes
@@ -1397,6 +1396,7 @@ export default function App() {
   const habitTracker = (
     <HabitTracker
       wholeDay={dot}
+      onToggleDay={toggleHabitDate}
       habits={habits}
       onChange={updateHabits}
       today={today}
@@ -1591,7 +1591,7 @@ export default function App() {
         <MobileNotesChecklist
           key={sync.email}
           tracker={habitsEnabled && !demo
-            ? { habits, today, pendingIds: habitDelete.pendingIds, onToggle: togglePhoneHabit }
+            ? { habits, today, pendingIds: habitDelete.pendingIds, onToggle: toggleHabitDate }
             : undefined}
           draftCache={phoneDraft}
           settingsOpen={settingsOpen}

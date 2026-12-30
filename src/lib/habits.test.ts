@@ -16,6 +16,7 @@ import {
   streak,
   todayProgress,
   toggleDay,
+  toggleDisplayedDay,
   weekRate,
   type Habit,
 } from "./habits";
@@ -85,6 +86,39 @@ describe("addDays", () => {
 
   it("n = 0 is the same day", () => {
     expect(addDays(TODAY, 0)).toBe(TODAY);
+  });
+});
+
+describe("correcting a displayed habit day", () => {
+  const yesterday = ago(1);
+  const displayed = habit("walk");
+
+  it("edits just the selected day on top of a newer list, even across a clock change", () => {
+    const fresh = toggleDay({ ...displayed, name: "Walk outside" }, TODAY, NOW + 500);
+    const other = habit("read");
+    const list = [other, fresh];
+    const changed = toggleDisplayedDay(list, displayed, yesterday, NOW);
+    expect(changed[0]).toBe(other);
+    expect(changed[1].name).toBe("Walk outside");
+    expect(isDone(changed[1], yesterday)).toBe(true);
+    expect(isDone(changed[1], TODAY)).toBe(true);
+    expect(isDone(fresh, yesterday)).toBe(false);
+    const undo = toggleDisplayedDay(changed, changed[1], yesterday, NOW - 1);
+    expect(undo[1].days[yesterday]).toEqual({ done: false, at: NOW + 1 });
+    expect(isDone(undo[1], TODAY)).toBe(true);
+  });
+
+  it("never undoes the same change received from another device or revives a deletion", () => {
+    for (const list of [[], [deleteHabit(displayed, NOW)], [toggleDay(displayed, yesterday, NOW)]]) {
+      expect(toggleDisplayedDay(list, displayed, yesterday, NOW + 1)).toBe(list);
+    }
+  });
+
+  it("rejects a future day and respects what the phone showed over midnight", () => {
+    const list = [displayed];
+    expect(toggleDisplayedDay(list, displayed, addDays(TODAY, 1), NOW)).toBe(list);
+    const oldScreen = toggleDay(displayed, yesterday, NOW - 1);
+    expect(toggleDisplayedDay(list, oldScreen, TODAY, NOW, yesterday)).toBe(list);
   });
 });
 

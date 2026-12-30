@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { deleteHabit, newHabit, toggleDay } from "../lib/habits";
-import HabitTracker, { habitWeek } from "./HabitTracker";
+import HabitTracker, { HabitRow, habitWeek } from "./HabitTracker";
 
 describe("rolling habit weeks", () => {
   it("moves by seven local dates and stops at today", () => {
@@ -24,7 +24,7 @@ describe("rolling habit weeks", () => {
   const deleted = deleteHabit(newHabit("Deleted", 2, built), built);
   const props = {
     habits: [done, pending, deleted, newHabit("Practice scales", 3, built)],
-    today, pendingIds: new Set([pending.id]), onChange: () => {}, onRequestDelete: () => {},
+    today, pendingIds: new Set([pending.id]), onChange: () => {}, onToggleDay: () => {}, onRequestDelete: () => {},
   };
 
   it("shows only live habits and distinguishes today from earlier checks", () => {
@@ -35,10 +35,29 @@ describe("rolling habit weeks", () => {
     expect(html).toContain("streak 2 days");
     expect(html).toContain("More actions for Practice scales");
     expect(html).not.toMatch(/Pending|Deleted/);
-    expect(html.match(/role="img"/g)).toHaveLength(14);
+    const buttons = html.match(/<button [^>]*class="habit-tick[^"]*"[^>]*>/g) ?? [];
+    expect(buttons).toHaveLength(14);
+    expect(buttons[5]).toContain('aria-label="Study, SAT 2 JAN 2027"');
+    expect(buttons[5]).toContain('aria-pressed="true"');
+    expect(buttons[12]).toContain('aria-label="Practice scales, SAT 2 JAN 2027"');
+    expect(buttons[12]).toContain('aria-pressed="false"');
     expect(html.match(/habit-tick--done/g)).toHaveLength(2);
     expect(html.match(/aria-current="date"/g)).toHaveLength(3);
     expect(html).toMatch(/aria-label="Next habit week" disabled/);
+  });
+
+  it("offers toggles for the displayed week even before the habit was created", () => {
+    const habit = toggleDay(newHabit("Study", 0, new Date(2027, 0, 3).getTime()), "2026-12-25", built);
+    const html = renderToStaticMarkup(createElement(HabitRow, {
+      wholeDay: true, habit, today, week: habitWeek(today, 1).week, onUpdate: () => {}, onToggleDay: () => {},
+    }));
+    const buttons = html.match(/<button [^>]*class="habit-tick[^"]*"[^>]*>/g) ?? [];
+    expect(buttons).toHaveLength(7);
+    expect(buttons[4]).toContain('aria-label="Study, FRI 25 DEC 2026"');
+    expect(buttons[4]).toContain('aria-pressed="true"');
+    expect(buttons[6]).toContain('aria-label="Study, SUN 27 DEC 2026"');
+    expect(html).not.toContain('aria-current="date"');
+    expect(html).toContain('aria-label="Study, today, done 1 of 7 days ending SUN 27 DEC, no streak"');
   });
 
   it("keeps classic progress and the original compact week without navigation", () => {

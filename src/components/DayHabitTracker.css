@@ -152,7 +152,22 @@
 .dt-page__habits .habit__meta--history {
   margin-top: 13px;
 }
+.dt-page__habits :is(button.habit-tick, button.habit__cell) {
+  appearance: none;
+  padding: 0;
+  min-width: 0;
+  cursor: pointer;
+}
+.dt-page__habits :is(button.habit-tick, button.habit__cell):hover {
+  outline: 1px solid var(--day-green);
+  outline-offset: 1px;
+}
+.dt-page__habits :is(button.habit-tick, button.habit__cell):focus-visible {
+  outline: 2px solid var(--day-accent);
+  outline-offset: 1px;
+}
 .dt-page__habits .habit-tick {
+  border: 0;
   display: grid;
   place-items: center;
   height: 26px;
@@ -174,7 +189,7 @@
 .dt-page__habits .habit-tick[aria-current] {
   box-shadow: inset 0 0 0 1px var(--day-accent);
 }
-.dt-page__habits .habit__cell { width: auto; }
+.dt-page__habits .habit__cell { width: auto; height: 24px; }
 .dt-page__habits .habit__meta-foot { flex-wrap: wrap; }
 .dt-page__habits .habit__streak { color: var(--day-accent); }
 .dt-page__habits .habits__empty {
