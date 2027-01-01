@@ -13,7 +13,7 @@
 //   1. deadline or money at risk
 //   2. someone else is waiting on it
 //   3. priority P1 > P2 > P3 > P4
-//   4. inside one priority: makes money (Luxvps, Momentum Minds) first
+//   4. inside one priority: the user's "Projects that go first", if there are any
 //   5. overdue longest
 // Ties keep Todoist's own order (the order the tasks arrived in).
 
@@ -46,7 +46,12 @@ export interface RankedTask {
 
 export const SKIP_LABELS = ["parked", "claude-done"];
 export const SKIP_PROJECTS = ["ideas"];
-export const MONEY_PROJECTS = ["luxvps", "momentum minds"];
+/** Projects whose tasks go first inside one priority (Settings > Today), and how the card says it. */
+export interface FirstProjects {
+  names: string[];
+  why: string;
+}
+export const NO_FIRST: FirstProjects = { names: [], why: "Goes first" };
 export const TOP_N = 5;
 export const REASON_MAX_WORDS = 12;
 export const FIRST_STEP_MAX_WORDS = 10;
@@ -132,7 +137,8 @@ export interface Signals {
   deadlineIn: number | null;
   waiting: boolean;
   person: string | null;
-  money: boolean;
+  /** In one of the projects that go first. */
+  first: boolean;
   /** 1 = P1 … 4 = P4. */
   p: number;
   /** Days past due (0 if not overdue or no due date). */
@@ -141,7 +147,8 @@ export interface Signals {
   dueIn: number | null;
 }
 
-export function signals(t: TodayTask, today: string, notNames?: Set<string>): Signals {
+/** `first` only breaks ties inside a level, so `tier` is the same without it. */
+export function signals(t: TodayTask, today: string, notNames?: Set<string>, first: FirstProjects = NO_FIRST): Signals {
   const deadlineIn = t.deadline ? daysBetween(today, t.deadline) : null;
   const dueIn = t.due ? daysBetween(today, t.due) : null;
   const moneyDue = dueIn !== null && dueIn <= 1 && MONEY_RISK_RE.test(t.content);
@@ -149,11 +156,11 @@ export function signals(t: TodayTask, today: string, notNames?: Set<string>): Si
   const person = waitingPerson(t.content, notNames ?? new Set([t.project.trim().toLowerCase()]));
   const waiting =
     person !== null || WAITING_RE.test(t.content) || t.labels.some((l) => WAITING_LABEL_RE.test(l));
-  const money = MONEY_PROJECTS.includes(t.project.trim().toLowerCase());
+  const project = t.project.trim().toLowerCase();
   const pr = Number.isFinite(t.priority) ? Math.min(4, Math.max(1, Math.round(t.priority))) : 1;
   const p = 5 - pr;
   const overdue = t.due ? Math.max(0, daysBetween(t.due, today)) : 0;
-  return { risk, deadlineIn, waiting, person, money, p, overdue, dueIn };
+  return { risk, deadlineIn, waiting, person, first: first.names.some((n) => n.toLowerCase() === project), p, overdue, dueIn };
 }
 
 /**
@@ -171,7 +178,7 @@ export function compare(a: Signals, b: Signals): number {
   if (a.risk !== b.risk) return a.risk ? -1 : 1;
   if (a.waiting !== b.waiting) return a.waiting ? -1 : 1;
   if (a.p !== b.p) return a.p - b.p;
-  if (a.money !== b.money) return a.money ? -1 : 1;
+  if (a.first !== b.first) return a.first ? -1 : 1;
   if (a.overdue !== b.overdue) return b.overdue - a.overdue;
   return 0;
 }
@@ -201,7 +208,7 @@ export function clipWords(s: string, max = REASON_MAX_WORDS): string {
 }
 
 /** "Sam is waiting on it · 1 day overdue · 5 min" */
-export function localReason(t: TodayTask, s: Signals): string {
+export function localReason(t: TodayTask, s: Signals, why: string = NO_FIRST.why): string {
   const parts: string[] = [];
   if (s.deadlineIn !== null && s.deadlineIn <= 3) {
     parts.push(
@@ -213,7 +220,7 @@ export function localReason(t: TodayTask, s: Signals): string {
   if (s.person) parts.push(`${s.person} is waiting on it`);
   else if (s.waiting) parts.push("Someone is waiting");
   if (s.p <= 3 && parts.length < 2) parts.push(`P${s.p}`);
-  if (s.money && parts.length < 2) parts.push(`Makes money (${t.project.trim()})`);
+  if (s.first && parts.length < 2) parts.push(`${why} (${t.project.trim()})`);
   if (s.overdue > 0) parts.push(`${plural(s.overdue, "day")} overdue`);
   if (t.minutes && t.minutes > 0) parts.push(`${t.minutes} min`);
   if (s.overdue === 0 && s.dueIn === 0) parts.push("Due today");
@@ -230,10 +237,10 @@ export function projectNames(tasks: TodayTask[]): Set<string> {
  * The plain local sort over `todaySource`. `skipped` ids (tapped Skip today) go to the
  * end, in skip order. Returns every task in the source, ranked.
  */
-export function localRank(tasks: TodayTask[], today: string, skipped: string[] = []): RankedTask[] {
+export function localRank(tasks: TodayTask[], today: string, skipped: string[] = [], first: FirstProjects = NO_FIRST): RankedTask[] {
   const elig = todaySource(tasks, today);
   const notNames = projectNames(eligible(tasks));
-  const list = elig.map((task, i) => ({ task, i, s: signals(task, today, notNames) }));
+  const list = elig.map((task, i) => ({ task, i, s: signals(task, today, notNames, first) }));
   const skipAt = new Map(skipped.map((id, i) => [id, i]));
   list.sort((a, b) => {
     const sa = skipAt.get(a.task.id);
@@ -242,7 +249,7 @@ export function localRank(tasks: TodayTask[], today: string, skipped: string[] =
     if (sa !== undefined && sb !== undefined && sa !== sb) return sa - sb;
     return compare(a.s, b.s) || a.i - b.i;
   });
-  return list.map(({ task, s }) => ({ task, title: task.content.trim(), reason: localReason(task, s) }));
+  return list.map(({ task, s }) => ({ task, title: task.content.trim(), reason: localReason(task, s, first.why) }));
 }
 
 /** Move `id` behind every other task (Skip). Never touches Todoist. */

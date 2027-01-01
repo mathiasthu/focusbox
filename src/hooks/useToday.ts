@@ -24,7 +24,7 @@ import { connectedSources, failedSources, NO_DAYS, onlyFrom, ownerAfter, readAcc
 import { eventsAfterEdit } from "../lib/eventEdit";
 import { dayWindow, type CalEvent } from "../lib/todayCalendar";
 import { RANK_SCHEMA, rankSystemPrompt, rankUserPrompt, rankWithFallback, tasksForAi } from "../lib/todayAi";
-import { hiddenToday, localRank, skipTask, type RankedTask, type TodayTask } from "../lib/todayRank";
+import { hiddenToday, localRank, NO_FIRST, skipTask, type FirstProjects, type RankedTask, type TodayTask } from "../lib/todayRank";
 import {
   confirmPick,
   dropOut,
@@ -39,7 +39,7 @@ import {
   view,
   type Pick as DayPick,
 } from "../lib/todayThree";
-import { MODEL_IDS, type TodayModel } from "../lib/todaySettings";
+import { firstProjectsFor, MODEL_IDS, type TodayModel } from "../lib/todaySettings";
 
 // v3: rankings cached before Today's 3 have no first steps; don't show them.
 const K_CACHE = "focusbox-today-cache-v3";
@@ -159,6 +159,8 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   const [tasksDay, setTasksDay] = useState<string | null>(null);
 
   const tasksRef = useRef<TodayTask[]>([]);
+  /** The projects that go first, read again with every load of the tasks. */
+  const firstRef = useRef<FirstProjects>(NO_FIRST);
   const skippedRef = useRef<string[]>([]);
   const pickRef = useRef<DayPick>(pick);
   const stepsRef = useRef<{ day: string; steps: Record<string, string> }>({ day: "", steps: {} });
@@ -256,10 +258,11 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   );
 
   /** Rank `tasks`: Claude when there's a key, else (or on any failure) the local sort. */
-  /** The ranking's inputs: the tasks, the day, and who ranks (plain sort, or which model). */
+  /** The ranking's inputs: the tasks, the day, the projects that go first, and who ranks (plain
+   *  sort, or which model). */
   const sigFor = useCallback(
     (tasks: TodayTask[], st: TodayStatus | null) =>
-      `${taskSignature(tasks, dayKey(new Date()))}|${st?.claude ? modelRef.current : "local"}`,
+      `${taskSignature(tasks, dayKey(new Date()))}|${JSON.stringify(firstRef.current.names)}|${st?.claude ? modelRef.current : "local"}`,
     [],
   );
 
@@ -268,10 +271,11 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     const my = ++seq.current;
     const day = dayKey(new Date());
     const skipped = skippedRef.current;
+    const first = firstRef.current;
     let text: string | null = null;
     let note: string | null = null;
     let useless = false;
-    const send = st?.claude ? tasksForAi(tasks, day, skipped) : [];
+    const send = st?.claude ? tasksForAi(tasks, day, skipped, first) : [];
     if (send.length) {
       setRanking(true);
       try {
@@ -279,8 +283,8 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
         const t = Date.now();
         const reply = await b.claude(
           MODEL_IDS[modelRef.current],
-          rankSystemPrompt(),
-          rankUserPrompt(send, day, weekday(t)),
+          rankSystemPrompt(first),
+          rankUserPrompt(send, day, weekday(t), first),
           RANK_SCHEMA,
           8000,
         );
@@ -299,7 +303,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
       return;
     }
     // Re-read the skipped list: a Not today tapped while Claude was answering must stay last.
-    const r = rankWithFallback(text, tasks, day, skippedRef.current);
+    const r = rankWithFallback(text, tasks, day, skippedRef.current, first);
     if (text !== null && r.source === "local") {
       note = "Claude's answer couldn't be read, so this is the plain sort";
       useless = true;
@@ -335,6 +339,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
         // Switched off while the request was out: drop the answer, call nothing else.
         if (!enabledRef.current) return null;
         tasksRef.current = tasks;
+        firstRef.current = firstProjectsFor(tasks);
         setError(null);
         const hand = byHand.current;
         byHand.current = false;
@@ -716,7 +721,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     pickMore,
     /** For "Add as subtasks": the current tasks, to check an id still exists. */
     tasks: () => tasksRef.current,
-    localFallback: () => localRank(tasksRef.current, today, skippedRef.current),
+    localFallback: () => localRank(tasksRef.current, today, skippedRef.current, firstRef.current),
   };
 }
 

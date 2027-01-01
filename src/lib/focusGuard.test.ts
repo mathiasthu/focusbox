@@ -8,27 +8,32 @@ import {
   type AutomationTarget,
   addAlwaysApp,
   addAlwaysDomain,
+  addGuardProject,
   appDisplayName,
   DEFAULT_ALWAYS_ALLOW,
   getAlwaysAllow,
+  getGuardProjects,
   getPausedUntil,
   mergedAllow,
   normalizeHostname,
   normalizePausedUntil,
   parseAlwaysAllow,
+  parseGuardProjects,
   pauseUntil,
   removeAlwaysApp,
   removeAlwaysDomain,
   removeAdded,
   removeOverride,
   storeAlwaysAllow,
+  storeGuardProjects,
   storePausedUntil,
   toastCopy,
+  trimGuardProject,
   truncateForToast,
   parkResultMessage,
   addedAllow,
   addOverride,
-  businessesIn,
+  projectsIn,
   aggregateStats,
   buildGuardConfig,
   defaultAllow,
@@ -45,8 +50,16 @@ import {
   storeGuardPrefs,
   timerStateFromStatus,
   type GuardLogEntry,
+  type GuardProject,
 } from "./focusGuard";
+import { oldGuardProjects } from "./oldBuiltIns";
 import { START_OFF } from "./startNudge";
+
+/** Nobody's projects: what everyone starts with. */
+const NONE: GuardProject[] = [];
+/** The businesses that were built in until v0.2.81, as they move into his list. */
+const HIS = oldGuardProjects(["luxvps"], false)!;
+const sorted = (list: string[]) => [...list].sort();
 
 describe("normalizeTaskKey", () => {
   it("lowercases, trims and collapses whitespace", () => {
@@ -59,17 +72,17 @@ describe("normalizeTaskKey", () => {
 
 describe("defaultAllow (keyword map)", () => {
   it("maps outreach words to instagram", () => {
-    expect(defaultAllow("Send 20 DMs").domains).toEqual(["instagram.com"]);
-    expect(defaultAllow("leads batch").domains).toContain("instagram.com");
-    expect(defaultAllow("Instagram outreach").domains).toEqual(["instagram.com"]);
+    expect(defaultAllow("Send 20 DMs", NONE).domains).toEqual(["instagram.com"]);
+    expect(defaultAllow("leads batch", NONE).domains).toContain("instagram.com");
+    expect(defaultAllow("Instagram outreach", NONE).domains).toEqual(["instagram.com"]);
   });
   it("matches whole words only, case-insensitively", () => {
-    expect(defaultAllow("admin cleanup").domains).toEqual([]); // "dm" inside "admin"
-    expect(defaultAllow("Codex review").apps).toEqual([]); // "code" inside "codex"
-    expect(defaultAllow("CODE review").apps).toContain("com.microsoft.VSCode");
+    expect(defaultAllow("admin cleanup", NONE).domains).toEqual([]); // "dm" inside "admin"
+    expect(defaultAllow("Codex review", NONE).apps).toEqual([]); // "code" inside "codex"
+    expect(defaultAllow("CODE review", NONE).apps).toContain("com.microsoft.VSCode");
   });
   it("gives coding tasks the editor, terminals, Claude, GitHub and claude.ai", () => {
-    const a = defaultAllow("focusbox: fix bug");
+    const a = defaultAllow("focusbox: fix bug", NONE);
     expect(a.apps).toEqual([
       "com.microsoft.VSCode",
       "com.apple.Terminal",
@@ -78,15 +91,16 @@ describe("defaultAllow (keyword map)", () => {
     ]);
     expect(a.domains).toEqual(["github.com", "claude.ai"]);
   });
-  it("covers luxvps, linkedin, email, website, notion, todoist", () => {
-    expect(defaultAllow("WHMCS ticket")).toEqual({ apps: [], domains: ["luxvps.net", "billing.luxvps.net"] });
-    expect(defaultAllow("LinkedIn connections").domains).toEqual(["linkedin.com"]);
-    expect(defaultAllow("clear inbox").domains).toEqual(["mail.google.com"]);
+  it("covers his businesses, from his list, and linkedin, email, notion, todoist for everyone", () => {
+    expect(defaultAllow("WHMCS ticket", HIS)).toEqual({ apps: [], domains: ["luxvps.net", "billing.luxvps.net"] });
+    expect(defaultAllow("LinkedIn connections", NONE).domains).toEqual(["linkedin.com"]);
+    expect(defaultAllow("clear inbox", NONE).domains).toEqual(["mail.google.com"]);
     // "website" is both the Momentum site and dev work: it gets both.
-    expect(defaultAllow("Momentum website copy").domains).toEqual(["github.com", "claude.ai", "momentumminds.net"]);
-    expect(defaultAllow("Momentum newsletter").domains).toEqual(["momentumminds.net", "claude.ai"]);
-    expect(defaultAllow("notion page")).toEqual({ apps: ["notion.id"], domains: ["notion.so"] });
-    expect(defaultAllow("todoist cleanup")).toEqual({
+    expect(sorted(defaultAllow("Momentum website copy", HIS).domains)).toEqual(["claude.ai", "github.com", "momentumminds.net"]);
+    expect(sorted(defaultAllow("New website", HIS).domains)).toEqual(["claude.ai", "github.com", "momentumminds.net"]);
+    expect(defaultAllow("Momentum newsletter", HIS).domains).toEqual(["momentumminds.net", "claude.ai"]);
+    expect(defaultAllow("notion page", NONE)).toEqual({ apps: ["notion.id"], domains: ["notion.so"] });
+    expect(defaultAllow("todoist cleanup", NONE)).toEqual({
       apps: ["com.todoist.mac.Todoist"],
       domains: ["todoist.com"],
     });
@@ -96,7 +110,7 @@ describe("defaultAllow (keyword map)", () => {
     for (const title of ["REPLY to a customer about shipping", "Respond to customers after lunch", "Answer customer questions"]) {
       const line = { text: title, done: false };
       for (const task of [guardTask(line, null), guardTask(null, title)]) {
-        const config = buildGuardConfig(prefs, task, "running", {});
+        const config = buildGuardConfig(prefs, task, "running", { overrides: {}, projects: HIS });
         expect(config.allowDomains).toEqual(["billing.luxvps.net"]);
         expect(config.allowApps).toEqual([]);
         expect(config.taskText).toBe(title);
@@ -105,72 +119,72 @@ describe("defaultAllow (keyword map)", () => {
   });
   it("keeps other work and saved business choices separate from customer replies", () => {
     for (const title of ["Review customer feedback", "Reply to the team", "Reply to Momentum customers", "Customer research", "Reply to customerCare"]) {
-      expect(defaultAllow(title).domains).not.toContain("billing.luxvps.net");
+      expect(defaultAllow(title, HIS).domains).not.toContain("billing.luxvps.net");
     }
     const saved = { "luxvps poster": { apps: [], domains: ["example.org"] } };
-    expect(effectiveAllow("Reply to a customer about shipping", saved).domains).toEqual(["billing.luxvps.net"]);
+    expect(effectiveAllow("Reply to a customer about shipping", saved, HIS).domains).toEqual(["billing.luxvps.net"]);
   });
   it("unions several keyword groups without duplicates", () => {
-    const a = defaultAllow("deploy luxvps website build");
-    expect(a.domains).toEqual(["luxvps.net", "billing.luxvps.net", "github.com", "claude.ai", "momentumminds.net"]);
+    const a = defaultAllow("deploy luxvps website build", HIS);
+    expect(sorted(a.domains)).toEqual(["billing.luxvps.net", "claude.ai", "github.com", "luxvps.net", "momentumminds.net"]);
     expect(new Set(a.apps).size).toBe(a.apps.length);
   });
   it("gives dev work the coding tools, by whole word", () => {
-    const fix = defaultAllow("Fix Focusbox crash");
+    const fix = defaultAllow("Fix Focusbox crash", NONE);
     expect(fix.apps).toContain("com.anthropic.claudefordesktop");
     expect(fix.apps).toContain("com.apple.Terminal");
     for (const t of ["coding session", "dev setup", "ship 0.2.28", "release notes", "repo cleanup", "github issues", "claude prompt", "tauri window", "app store page", "new feature", "website footer"]) {
-      expect(defaultAllow(t).apps).toContain("com.anthropic.claudefordesktop");
-      expect(defaultAllow(t).domains).toEqual(expect.arrayContaining(["github.com", "claude.ai"]));
+      expect(defaultAllow(t, NONE).apps).toContain("com.anthropic.claudefordesktop");
+      expect(defaultAllow(t, NONE).domains).toEqual(expect.arrayContaining(["github.com", "claude.ai"]));
     }
     // Whole words only: these merely contain a keyword.
     for (const t of ["fixture review", "apples", "shipping labels", "developer survey", "appointment"]) {
-      expect(defaultAllow(t).apps).not.toContain("com.anthropic.claudefordesktop");
+      expect(defaultAllow(t, NONE).apps).not.toContain("com.anthropic.claudefordesktop");
     }
   });
   it("gives reading or meditating nothing (no Claude, no claude.ai)", () => {
     for (const t of ["Read and mediate", "Read and meditate"]) {
-      const a = defaultAllow(t);
+      const a = defaultAllow(t, NONE);
       expect(a.apps).not.toContain("com.anthropic.claudefordesktop");
       expect(a.domains).not.toContain("claude.ai");
-      expect(mergedAllow(t, {}, getAlwaysAllow())).toEqual({ apps: [], domains: [] });
+      expect(mergedAllow(t, {}, NONE, getAlwaysAllow())).toEqual({ apps: [], domains: [] });
     }
   });
   it("is empty for an unknown task", () => {
-    expect(defaultAllow("think about pricing")).toEqual({ apps: [], domains: [] });
+    expect(defaultAllow("think about pricing", NONE)).toEqual({ apps: [], domains: [] });
   });
 });
 
-describe("one list per business", () => {
+describe("one list per project", () => {
   const CLAUDE_APP = "com.anthropic.claudefordesktop";
-  it("allows Claude for any task that names a business", () => {
+  it("allows Claude for any task that names a project of his", () => {
     for (const t of ["Luxvps logo", "Draft the Luxvps poster", 'Print "Luxvps" stickers', "LUXVPS: pick a font", "Momentum Minds poster", "momentumminds.net footer"]) {
-      expect(defaultAllow(t).apps).toContain(CLAUDE_APP);
-      expect(defaultAllow(t).domains).toContain("claude.ai");
+      expect(defaultAllow(t, HIS).apps).toContain(CLAUDE_APP);
+      expect(defaultAllow(t, HIS).domains).toContain("claude.ai");
     }
     for (const t of ["Read and meditate", "Keep the momentums", "luxvpsish", "Call the bank"]) {
-      expect(businessesIn(t)).toEqual([]);
-      expect(defaultAllow(t).apps).toEqual([]);
+      expect(projectsIn(t, HIS)).toEqual([]);
+      expect(defaultAllow(t, HIS).apps).toEqual([]);
     }
   });
-  it("counts a yes for every task of the same business, also one saved earlier", () => {
+  it("counts a yes for every task of the same project, also one saved earlier", () => {
     const saved = parseOverrides({ "luxvps logo": { apps: ["com.example.sketch"], domains: ["example.org"] } });
-    const eff = effectiveAllow("Luxvps poster", saved);
+    const eff = effectiveAllow("Luxvps poster", saved, HIS);
     expect(eff.apps).toContain("com.example.sketch");
     expect(eff.domains).toContain("example.org");
-    expect(addedAllow("Momentum Minds poster", saved)).toEqual({ apps: [], domains: [] });
-    expect(addedAllow("Read and meditate", saved)).toEqual({ apps: [], domains: [] });
+    expect(addedAllow("Momentum Minds poster", saved, HIS)).toEqual({ apps: [], domains: [] });
+    expect(addedAllow("Read and meditate", saved, HIS)).toEqual({ apps: [], domains: [] });
   });
-  it("keeps a yes for a task without a business to that task", () => {
+  it("keeps a yes for a task without a project to that task", () => {
     const o = addOverride({}, normalizeTaskKey("Send DMs"), { app: "com.apple.Notes" });
-    expect(addedAllow("Send more DMs", o)).toEqual({ apps: [], domains: [] });
-    expect(addedAllow("Luxvps logo", o)).toEqual({ apps: [], domains: [] });
+    expect(addedAllow("Send more DMs", o, HIS)).toEqual({ apps: [], domains: [] });
+    expect(addedAllow("Luxvps logo", o, HIS)).toEqual({ apps: [], domains: [] });
   });
-  it("shares both ways for a task that names two businesses", () => {
+  it("shares both ways for a task that names two projects", () => {
     const o = addOverride({}, normalizeTaskKey("Luxvps and Momentum stickers"), { domain: "a.com" });
-    expect(businessesIn("Luxvps and Momentum stickers")).toEqual(["Luxvps", "Momentum"]);
-    expect(addedAllow("Luxvps logo", o).domains).toEqual(["a.com"]);
-    expect(addedAllow("Momentum Minds poster", o).domains).toEqual(["a.com"]);
+    expect(projectsIn("Luxvps and Momentum stickers", HIS)).toEqual(["Luxvps", "Momentum"]);
+    expect(addedAllow("Luxvps logo", o, HIS).domains).toEqual(["a.com"]);
+    expect(addedAllow("Momentum Minds poster", o, HIS).domains).toEqual(["a.com"]);
   });
   it("removes it from every task that shares it, and leaves the rest alone", () => {
     const o = {
@@ -178,19 +192,91 @@ describe("one list per business", () => {
       "luxvps poster": { apps: [], domains: ["a.com"] },
       "send dms": { apps: [], domains: ["a.com"] },
     };
-    const next = removeAdded(o, "Luxvps poster", { domain: "a.com" });
+    const next = removeAdded(o, "Luxvps poster", { domain: "a.com" }, HIS);
     expect(next).toEqual({ "luxvps logo": { apps: [], domains: ["b.com"] }, "send dms": { apps: [], domains: ["a.com"] } });
-    expect(removeAdded(o, "Luxvps poster", { domain: "zzz.com" })).toBe(o);
+    expect(removeAdded(o, "Luxvps poster", { domain: "zzz.com" }, HIS)).toBe(o);
   });
   it("sends the shared list to the watcher", () => {
     const c = buildGuardConfig(
       { ...DEFAULT_GUARD_PREFS, enabled: true },
       { text: "Luxvps poster", done: false },
       "running",
-      { "luxvps logo": { apps: ["com.example.sketch"], domains: [] } },
+      { overrides: { "luxvps logo": { apps: ["com.example.sketch"], domains: [] } }, projects: HIS },
     );
     expect(c.taskKey).toBe("luxvps poster");
     expect(c.allowApps).toEqual([CLAUDE_APP, "com.example.sketch"]);
+  });
+});
+
+describe("your projects", () => {
+  beforeEach(() => localStorage.clear());
+  const add = (list: GuardProject[], name: string, site = "") => {
+    const r = addGuardProject(list, name, site);
+    expect(r.error).toBeUndefined();
+    return r.next;
+  };
+
+  it("a stranger starts without any, and no business of anyone else's is left in the rules", () => {
+    expect(getGuardProjects()).toBeNull();
+    for (const t of ["WHMCS ticket", "Billing for July", "Answer customer questions", "Luxvps logo", "Momentum newsletter", "Keep the momentum", "New website"]) {
+      const a = defaultAllow(t, NONE);
+      expect(a.domains.filter((d) => /luxvps|momentum/.test(d))).toEqual([]);
+      expect(projectsIn(t, NONE)).toEqual([]);
+    }
+    expect(defaultAllow("WHMCS ticket", NONE)).toEqual({ apps: [], domains: [] });
+    expect(defaultAllow("Answer customer questions", NONE)).toEqual({ apps: [], domains: [] });
+    // A website is still dev work.
+    expect(defaultAllow("New website", NONE).domains).toEqual(["github.com", "claude.ai"]);
+    // And two tasks with the same odd word don't share a list.
+    expect(addedAllow("Keep the momentum", { "momentum for the team": { apps: [], domains: ["a.com"] } }, NONE).domains).toEqual([]);
+  });
+
+  it("a project of your own allows its site and shares one list between its tasks", () => {
+    const list = add(NONE, "  Acme   Studio ", "https://www.acme-studio.com/team");
+    expect(list).toEqual([{ name: "Acme Studio", words: ["acme studio"], apps: [], domains: ["acme-studio.com"] }]);
+    for (const t of ["Acme Studio logo", "logo for ACME studio!", "acme-studio invoice"]) expect(projectsIn(t, list)).toEqual(["Acme Studio"]);
+    // The whole name, in that order, and whole words.
+    for (const t of ["Studio Acme", "Acme", "Acme Studios", "acmestudio"]) expect(projectsIn(t, list)).toEqual([]);
+    const o = addOverride({}, normalizeTaskKey("Acme Studio logo"), { app: "com.example.sketch" });
+    expect(effectiveAllow("Poster for Acme Studio", o, list)).toEqual({ apps: ["com.example.sketch"], domains: ["acme-studio.com"] });
+    expect(effectiveAllow("Poster for Sam", o, list)).toEqual({ apps: [], domains: [] });
+  });
+
+  it("the same name again adds a site, and says so when there is nothing to add", () => {
+    const list = add(NONE, "Acme", "acme.com");
+    expect(add(list, "ACME", "acme.org")[0].domains).toEqual(["acme.com", "acme.org"]);
+    expect(addGuardProject(list, "acme", "")).toEqual({ next: list, error: "Acme is already there." });
+    expect(addGuardProject(list, "acme", "www.acme.com")).toEqual({ next: list, error: "Acme already has acme.com." });
+    expect(addGuardProject(list, "Other", "not a site").error).toMatch(/site name/);
+    expect(addGuardProject(list, " !! ", "acme.com").error).toMatch(/a name/);
+  });
+
+  it("words and sites can be taken out, but never the last word", () => {
+    const [lux] = HIS;
+    let list = trimGuardProject(HIS, "Luxvps", { domain: "billing.luxvps.net" });
+    expect(list[0].domains).toEqual(["luxvps.net", "claude.ai"]);
+    // Also where an extra word or a customer's question brought it.
+    expect(defaultAllow("WHMCS ticket", list).domains).toEqual(["luxvps.net"]);
+    expect(defaultAllow("Answer customer questions", list).domains).toEqual([]);
+    list = trimGuardProject(HIS, "Luxvps", { word: "ticket" });
+    expect(defaultAllow("Ticket for the train", list).domains).toEqual([]);
+    expect(trimGuardProject(HIS, "Luxvps", { word: "luxvps" })[0].words).toEqual(lux.words);
+    expect(trimGuardProject(HIS, "Momentum", { word: "momentum" })[1].words).toEqual(["momentumminds"]);
+    expect(trimGuardProject(HIS, "Luxvps", { replies: true })[0].replies).toBeUndefined();
+    expect(trimGuardProject(HIS, "Luxvps", { app: lux.apps[0] })[0].apps).toEqual([]);
+  });
+
+  it("is kept on this computer, and read back leniently", () => {
+    storeGuardProjects(HIS);
+    expect(getGuardProjects()).toEqual(HIS);
+    storeGuardProjects([]);
+    expect(getGuardProjects()).toEqual([]); // emptied is not the same as never written
+    expect(parseGuardProjects("nope")).toEqual([]);
+    expect(
+      parseGuardProjects([null, { name: "" }, { name: "No words" }, { name: "A", words: [" A! ", 3], domains: ["https://a.com/x", "junk"], apps: "x", hints: 4, replies: [1] }]),
+    ).toEqual([{ name: "A", words: ["a"], apps: [], domains: ["a.com"] }]);
+    localStorage.setItem("focusbox-guard-projects", "{not json");
+    expect(getGuardProjects()).toEqual([]);
   });
 });
 
@@ -198,10 +284,10 @@ describe("per-task overrides", () => {
   it("adds to the right normalized key and merges with the defaults", () => {
     let o = addOverride({}, normalizeTaskKey("Send DMs"), { domain: "facebook.com" });
     o = addOverride(o, normalizeTaskKey("Send DMs"), { app: "com.apple.Notes" });
-    const eff = effectiveAllow("  send   dms ", o);
+    const eff = effectiveAllow("  send   dms ", o, NONE);
     expect(eff.domains).toEqual(["instagram.com", "facebook.com"]);
     expect(eff.apps).toEqual(["com.apple.Notes"]);
-    expect(effectiveAllow("other task", o)).toEqual({ apps: [], domains: [] });
+    expect(effectiveAllow("other task", o, NONE)).toEqual({ apps: [], domains: [] });
   });
   it("returns the same object when nothing new is added", () => {
     const o = addOverride({}, "k", { domain: "a.com" });
@@ -211,14 +297,14 @@ describe("per-task overrides", () => {
   it("takes a task named like something every object has for a plain task", () => {
     for (const name of ["constructor", "Constructor", "__proto__"]) {
       const key = normalizeTaskKey(name);
-      expect(effectiveAllow(name, {})).toEqual({ apps: [], domains: [] });
+      expect(effectiveAllow(name, {}, NONE)).toEqual({ apps: [], domains: [] });
       expect(removeOverride({}, key, { domain: "a.com" })).toEqual({});
       const o = addOverride({}, key, { domain: "a.com" });
-      expect(effectiveAllow(name, o).domains).toEqual(["a.com"]);
+      expect(effectiveAllow(name, o, NONE).domains).toEqual(["a.com"]);
       // Stored and read back, then taken out again.
       const back = parseOverrides(JSON.parse(JSON.stringify(o)));
-      expect(effectiveAllow(name, back).domains).toEqual(["a.com"]);
-      expect(effectiveAllow(name, removeOverride(back, key, { domain: "a.com" })).domains).toEqual([]);
+      expect(effectiveAllow(name, back, NONE).domains).toEqual(["a.com"]);
+      expect(effectiveAllow(name, removeOverride(back, key, { domain: "a.com" }), NONE).domains).toEqual([]);
     }
   });
   it("parses stored overrides leniently", () => {
@@ -256,7 +342,7 @@ describe("timerStateFromStatus", () => {
 describe("buildGuardConfig", () => {
   const prefs = { ...DEFAULT_GUARD_PREFS, enabled: true };
   it("sends the task, its allow-list and the workday days", () => {
-    const c = buildGuardConfig(prefs, { text: "Fix Focusbox bug", done: false }, "running", {});
+    const c = buildGuardConfig(prefs, { text: "Fix Focusbox bug", done: false }, "running", { overrides: {}, projects: NONE });
     expect(c.hasTask).toBe(true);
     expect(c.taskKey).toBe("fix focusbox bug");
     expect(c.allowDomains).toContain("github.com");
@@ -266,8 +352,8 @@ describe("buildGuardConfig", () => {
     expect(c.idleAfterSecs).toBe(180);
   });
   it("treats a done or missing card as no task", () => {
-    expect(buildGuardConfig(prefs, { text: "x", done: true }, "running", {}).hasTask).toBe(false);
-    expect(buildGuardConfig(prefs, null, "running", {})).toMatchObject({ hasTask: false, taskText: "", allowApps: [] });
+    expect(buildGuardConfig(prefs, { text: "x", done: true }, "running", { overrides: {}, projects: NONE }).hasTask).toBe(false);
+    expect(buildGuardConfig(prefs, null, "running", { overrides: {}, projects: NONE })).toMatchObject({ hasTask: false, taskText: "", allowApps: [] });
   });
 });
 
@@ -402,21 +488,21 @@ describe("allow-list merge", () => {
   it("unions keyword defaults, the task's overrides and the always list", () => {
     const always = { apps: [{ bundleId: "com.apple.Terminal", name: "Terminal" }], domains: ["claude.ai", "figma.com"] };
     const overrides = { "send dms": { apps: ["com.apple.Notes"], domains: ["facebook.com"] } };
-    expect(mergedAllow("Send DMs", overrides, always)).toEqual({
+    expect(mergedAllow("Send DMs", overrides, NONE, always)).toEqual({
       apps: ["com.apple.Notes", "com.apple.Terminal"],
       domains: ["instagram.com", "facebook.com", "claude.ai", "figma.com"],
     });
-    const code = mergedAllow("fix bug", {}, always);
+    const code = mergedAllow("fix bug", {}, NONE, always);
     expect(code.apps.filter((a) => a === "com.apple.Terminal")).toHaveLength(1);
     expect(code.domains.filter((d) => d === "claude.ai")).toHaveLength(1);
-    expect(mergedAllow("   ", overrides, always)).toEqual({ apps: [], domains: [] });
+    expect(mergedAllow("   ", overrides, NONE, always)).toEqual({ apps: [], domains: [] });
   });
   it("buildGuardConfig sends the merged list and the pause", () => {
     const c = buildGuardConfig(
       { ...DEFAULT_GUARD_PREFS, enabled: true },
       { text: "think", done: false },
       "running",
-      {},
+      { overrides: {}, projects: NONE },
       { apps: [{ bundleId: "a.b", name: "A" }], domains: ["x.com"] },
       12345.9,
     );
@@ -636,7 +722,7 @@ describe("guardTask", () => {
   });
   it("feeds buildGuardConfig and carries the start payload", () => {
     const prefs = { ...DEFAULT_GUARD_PREFS, enabled: true };
-    const c = buildGuardConfig(prefs, guardTask(null, "Send the slides to Sam"), "running", {});
+    const c = buildGuardConfig(prefs, guardTask(null, "Send the slides to Sam"), "running", { overrides: {}, projects: NONE });
     expect([c.hasTask, c.taskKey, c.start]).toEqual([true, "send the slides to sam", START_OFF]);
   });
 });

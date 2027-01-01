@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { CONNECT_BOXES, errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
-import type { DayStyle, NotesMode, TodayModel } from "../lib/todaySettings";
+import { getFirstProjects, storeFirstProjects, withFirstProject, withoutFirstProject, type DayStyle, type NotesMode, type TodayModel } from "../lib/todaySettings";
+import { NO_FIRST, type FirstProjects } from "../lib/todayRank";
+import Dropdown from "./Dropdown";
+import { Chip } from "./FocusGuardSettings";
 import CalendarTargetSetting from "./CalendarTargetSetting";
 import ICloudSetting from "./ICloudSetting";
 import { canEditSource } from "../lib/calendarSources";
@@ -22,6 +25,10 @@ interface Props {
   onDayStyleChange: (s: DayStyle) => void;
   askOn: boolean;
   onAskChange: (on: boolean) => void;
+  /** The projects of the tasks in Todoist, by name. */
+  projectNames: () => string[];
+  /** "Projects that go first" changed: sort the tasks again. */
+  onFirstChange: () => void;
   /** Settings was opened to connect iCloud: go to its fields. */
   atICloud: boolean;
   /** A key or connection changed: the Today view should fetch again. */
@@ -250,6 +257,59 @@ function CalendarTarget() {
   return show ? <CalendarTargetSetting /> : null;
 }
 
+/** "Projects that go first". Picked from Todoist's own names, so a typing mistake can't leave one out.
+ *  Read from the storage at every change: the first load of the tasks may have written it meanwhile. */
+function FirstProjectsSetting({ first, onChange, names }: { first: FirstProjects; onChange: (next: FirstProjects) => void; names: () => string[] }) {
+  const [free, setFree] = useState<string[] | null>(null);
+  const [pick, setPick] = useState("");
+  const open = () => {
+    const left = names().filter((n) => !first.names.includes(n));
+    setFree(left);
+    setPick(left[0] ?? "");
+  };
+  return (
+    <div className="setting setting--col">
+      <div className="setting__row">
+        <span className="setting__label">Projects that go first</span>
+        {free === null && (
+          <button type="button" className="account__btn" onClick={open}>
+            Add project
+          </button>
+        )}
+      </div>
+      {free !== null &&
+        (free.length === 0 ? (
+          <span className="setting__hint">No other projects with tasks in Todoist.</span>
+        ) : (
+          <div className="account__row guard-settings__keyrow">
+            <Dropdown ariaLabel="Todoist projects" value={pick} options={free.map((n) => ({ value: n, label: n }))} onChange={setPick} />
+            <button
+              type="button"
+              className="account__btn account__btn--primary"
+              onClick={() => {
+                onChange(withFirstProject(getFirstProjects() ?? NO_FIRST, pick));
+                setFree(null);
+              }}
+            >
+              Add
+            </button>
+            <button type="button" className="account__btn" onClick={() => setFree(null)}>
+              Cancel
+            </button>
+          </div>
+        ))}
+      {first.names.length > 0 && (
+        <div className="guard-chips">
+          {first.names.map((n) => (
+            <Chip key={n} label={n} onRemove={() => onChange(withoutFirstProject(getFirstProjects() ?? NO_FIRST, n))} />
+          ))}
+        </div>
+      )}
+      <span className="setting__hint">Their tasks come first when the priority is the same.</span>
+    </div>
+  );
+}
+
 // Settings → "Today": the switch and the model. It is Off by default (like the habit
 // tracker); with it Off nothing below the switch renders.
 export default function TodaySettings({
@@ -266,7 +326,10 @@ export default function TodaySettings({
   onDayStyleChange,
   askOn,
   onAskChange,
+  projectNames,
+  onFirstChange,
 }: Props) {
+  const [first, setFirst] = useState<FirstProjects>(() => getFirstProjects() ?? NO_FIRST);
   return (
     <>
       <div className="setting setting--col">
@@ -355,8 +418,17 @@ export default function TodaySettings({
               onChange={onModelChange}
             />
           </div>
+          <FirstProjectsSetting
+            first={first}
+            names={projectNames}
+            onChange={(next) => {
+              storeFirstProjects(next);
+              setFirst(next);
+              onFirstChange();
+            }}
+          />
           <p className="setting__hint today-settings__order">
-            How tasks are suggested: deadline or money at risk, someone waiting, priority, makes money, longest overdue.
+            How tasks are suggested: deadline or money at risk, someone waiting, priority,{first.names.length > 0 && " projects that go first,"} longest overdue.
           </p>
           <div className="setting setting--col">
             <div className="setting__row">

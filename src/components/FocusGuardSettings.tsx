@@ -7,15 +7,17 @@ import {
   addAlwaysApp,
   addAlwaysDomain,
   addedAllow,
+  addGuardProject,
   appDisplayName,
-  businessesIn,
   defaultAllow,
   formatClock,
   guardRunningApps,
   PAUSE_OPTIONS,
+  projectsIn,
   removeAdded,
   removeAlwaysApp,
   removeAlwaysDomain,
+  trimGuardProject,
   type AllowedApp,
   type AllowOverrides,
   type AlwaysAllow,
@@ -23,7 +25,9 @@ import {
   IDLE_OPTIONS,
   previewNudge,
   todoistStatus,
+  type GuardLists,
   type GuardPrefs,
+  type GuardProject,
   type TodoistStatus,
 } from "../lib/focusGuard";
 import Dropdown, { timeOptions } from "./Dropdown";
@@ -40,12 +44,13 @@ interface Props {
   onOpenConnections: () => void;
 }
 
-/** The always-allowed list, the per-task overrides and "Pause guard", owned by App.tsx. */
+/** The always-allowed list, the projects, the per-task overrides and "Pause guard", owned by App.tsx. */
 export interface GuardExtras {
   alwaysAllow: AlwaysAllow;
   onAlwaysAllowChange: (next: AlwaysAllow) => void;
-  overrides: AllowOverrides;
+  lists: GuardLists;
   onOverridesChange: (next: AllowOverrides) => void;
+  onProjectsChange: (next: GuardProject[]) => void;
   /** Epoch ms; 0 = not paused. */
   pausedUntil: number;
   onPause: (minutes: number) => void;
@@ -56,7 +61,7 @@ export interface GuardExtras {
   onStartResume: () => void;
 }
 
-function Chip({ label, onRemove, muted, title }: { label: string; onRemove?: () => void; muted?: boolean; title?: string }) {
+export function Chip({ label, onRemove, muted, title }: { label: string; onRemove?: () => void; muted?: boolean; title?: string }) {
   return (
     <span className={`guard-chip${muted ? " guard-chip--muted" : ""}`} title={title}>
       {label}
@@ -165,19 +170,111 @@ function AlwaysAllowed({ extras }: { extras: GuardExtras }) {
   );
 }
 
+/** One project: the words that name it, its sites and apps, and what its extra words bring. */
+function ProjectChips({ p, list, set }: { p: GuardProject; list: GuardProject[]; set: (next: GuardProject[]) => void }) {
+  const trim = (what: Parameters<typeof trimGuardProject>[2]) => set(trimGuardProject(list, p.name, what));
+  const extra = p.hints || p.replies;
+  return (
+    <>
+      <div className="guard-chips">
+        {p.words.map((w) => (
+          // The last word stays: without one no task would name the project.
+          <Chip key={`w-${w}`} label={`"${w}"`} title="A word in the task name" onRemove={p.words.length > 1 ? () => trim({ word: w }) : undefined} />
+        ))}
+        {p.apps.map((b) => (
+          <Chip key={`a-${b}`} label={appDisplayName(b)} title={b} onRemove={() => trim({ app: b })} />
+        ))}
+        {p.domains.map((d) => (
+          <Chip key={`d-${d}`} label={d} onRemove={() => trim({ domain: d })} />
+        ))}
+        {p.hints?.words.map((w) => (
+          <Chip key={`h-${w}`} label={`"${w}"`} muted title={`Allows ${p.hints!.domains.join(", ")}`} onRemove={() => trim({ word: w })} />
+        ))}
+        {p.replies && <Chip label="replies to customers" muted title={`Allows ${p.replies.join(", ")}`} onRemove={() => trim({ replies: true })} />}
+      </div>
+      {extra && <span className="setting__hint">Faded words only allow its sites, nothing more.</span>}
+    </>
+  );
+}
+
+/** "Your projects": tasks that name one share its sites and everything that is allowed on a nudge. */
+function YourProjects({ extras }: { extras: GuardExtras }) {
+  const list = extras.lists.projects;
+  const set = extras.onProjectsChange;
+  const [name, setName] = useState("");
+  const [site, setSite] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  function add() {
+    const r = addGuardProject(list, name, site);
+    setError(r.error ?? null);
+    if (r.error) return;
+    setName("");
+    setSite("");
+    set(r.next);
+  }
+  const field = (label: string, value: string, change: (v: string) => void) => (
+    <input
+      className="account__input"
+      type="text"
+      spellCheck={false}
+      autoComplete="off"
+      maxLength={60}
+      placeholder={label}
+      value={value}
+      onChange={(e) => {
+        change(e.target.value);
+        setError(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && name.trim()) add();
+      }}
+      aria-label={label}
+    />
+  );
+
+  return (
+    <div className="guard-settings__allow">
+      <span className="guard-settings__label">Your projects</span>
+      <span className="setting__hint">Tasks that name a project share its sites, and what you allow on the nudge.</span>
+      {list.map((p) => (
+        <div key={p.name} className="guard-project">
+          <div className="setting__row">
+            <span className="setting__label">{p.name}</span>
+            <button type="button" className="account__link" aria-label={`Remove ${p.name}`} onClick={() => set(list.filter((x) => x !== p))}>
+              Remove
+            </button>
+          </div>
+          <ProjectChips p={p} list={list} set={set} />
+        </div>
+      ))}
+      {list.length === 0 && <span className="setting__hint">Nothing yet.</span>}
+      <div className="account__row guard-settings__keyrow">
+        {field("Project name", name, setName)}
+        {field("Site, if it has one", site, setSite)}
+        <button type="button" className="account__btn" disabled={!name.trim()} onClick={add}>
+          Add project
+        </button>
+      </div>
+      {error && <span className="account__status account__status--error">{error}</span>}
+    </div>
+  );
+}
+
 /** What counts as on task for the current Focus task: name-derived (fixed) and added. */
 function TaskAllowed({ task, extras }: { task: string; extras: GuardExtras }) {
-  const fromName = defaultAllow(task);
-  const all = addedAllow(task, extras.overrides);
+  const { overrides, projects } = extras.lists;
+  const fromName = defaultAllow(task, projects);
+  const all = addedAllow(task, overrides, projects);
   // What the name already allows is shown once, as the faded one: removing it does nothing.
   const added = {
     apps: all.apps.filter((b) => !fromName.apps.includes(b)),
     domains: all.domains.filter((d) => !fromName.domains.includes(d)),
   };
-  const business = businessesIn(task).join(" and ");
+  const project = projectsIn(task, projects).join(" and ");
   const known = extras.alwaysAllow.apps;
   const nothing = !fromName.apps.length && !fromName.domains.length && !added.apps.length && !added.domains.length;
-  const remove = (r: { app?: string; domain?: string }) => extras.onOverridesChange(removeAdded(extras.overrides, task, r));
+  const remove = (r: { app?: string; domain?: string }) => extras.onOverridesChange(removeAdded(overrides, task, r, projects));
   return (
     <div className="guard-settings__allow">
       <span className="guard-settings__label">Allowed for "{task}"</span>
@@ -199,8 +296,8 @@ function TaskAllowed({ task, extras }: { task: string; extras: GuardExtras }) {
       {(fromName.apps.length > 0 || fromName.domains.length > 0) && (
         <span className="setting__hint">Faded ones come from the task name.</span>
       )}
-      {business && added.apps.length + added.domains.length > 0 && (
-        <span className="setting__hint">The others count for all your {business} tasks.</span>
+      {project && added.apps.length + added.domains.length > 0 && (
+        <span className="setting__hint">The others count for all your {project} tasks.</span>
       )}
     </div>
   );
@@ -441,6 +538,7 @@ export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previ
       )}
 
       <AlwaysAllowed extras={extras} />
+      <YourProjects extras={extras} />
       {previewTask.trim() && <TaskAllowed task={previewTask} extras={extras} />}
 
       <NudgeLook previewTask={previewTask} />

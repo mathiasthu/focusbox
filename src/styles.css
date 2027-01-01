@@ -2522,6 +2522,10 @@ body.col-resizing * {
 .guard-settings__keyrow {
   flex-wrap: nowrap;
 }
+.guard-settings__keyrow .account__btn {
+  flex: none;
+  white-space: nowrap;
+}
 /* Seven weekday buttons share the row equally instead of using the roomy pill padding. */
 .guard-settings__days {
   display: flex;
@@ -2667,7 +2671,7 @@ body.col-resizing * {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 6px 4px 11px;
+  padding: 4px 11px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   background: var(--bg-2);
@@ -2675,8 +2679,10 @@ body.col-resizing * {
   font-size: var(--text-sm);
   font-weight: 600;
 }
+.guard-chip:has(.guard-chip__x) {
+  padding-right: 6px;
+}
 .guard-chip--muted {
-  padding-right: 11px;
   background: transparent;
   border-style: dashed;
   color: var(--ink-faint);
@@ -2694,6 +2700,14 @@ body.col-resizing * {
 }
 .guard-chip__x:hover {
   color: var(--accent);
+}
+
+/* Settings → "Your projects": a name with its chips under it */
+.guard-project {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 4px;
 }
 
 /* Settings → "Nudge opacity" slider */

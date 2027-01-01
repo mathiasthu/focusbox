@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { loadLater } from "./lib/loadLater";
 import { applyZoom, getStoredZoom, storeZoom, zoomForKey, zoomSupported } from "./lib/zoom";
 import { isReloadKey, reloadApp, restartApp } from "./lib/reload";
+import { eligible } from "./lib/todayRank";
 import { runningDesign, storeCircle, storedCircle, type Circle } from "./lib/design";
 import { getTaskTopicsOn, storeTaskTopicsOn } from "./lib/taskTopics";
 import type { Editor } from "@tiptap/react";
@@ -153,11 +154,12 @@ import {
   buildGuardConfig,
   getGuardPrefs,
   isGuardSupported,
-  loadAllowOverrides,
+  loadGuardLists,
   logNewTask,
   parkTask,
   pushGuardConfig,
   saveAllowOverrides,
+  storeGuardProjects,
   getAlwaysAllow,
   storeAlwaysAllow,
   getPausedUntil,
@@ -168,6 +170,7 @@ import {
   timerStateFromStatus,
   normalizeTaskKey,
   type AllowOverrides,
+  type GuardLists,
   type GuardPrefs,
   guardInMeeting,
   guardTask,
@@ -323,7 +326,9 @@ export default function App() {
   // Focus guard (macOS desktop only). Device-local, never synced — see focusGuard.ts.
   const [guardSupported, setGuardSupported] = useState(false);
   const [guardPrefs, setGuardPrefs] = useState<GuardPrefs>(getGuardPrefs);
-  const [allowOverrides, setAllowOverrides] = useState<AllowOverrides>({});
+  // What was added per task and the user's projects. Null until both are read: no config goes to
+  // the watcher before that, or it would question sites that are allowed.
+  const [guardLists, setGuardLists] = useState<GuardLists | null>(null);
   // Apps/sites on task for every task, and "Pause guard". Device-local (localStorage).
   const [alwaysAllow, setAlwaysAllow] = useState<AlwaysAllow>(getAlwaysAllow);
   const [pausedUntil, setPausedUntil] = useState<number>(() => getPausedUntil());
@@ -645,15 +650,15 @@ export default function App() {
     };
   }, []);
 
-  // Focus guard: is it available here (macOS desktop), and this machine's per-task
-  // allow-list additions. Both no-op off-Tauri.
+  // Focus guard: is it available here (macOS desktop), this machine's per-task allow-list
+  // additions and the user's projects. All no-op off-Tauri.
   useEffect(() => {
     let active = true;
     isGuardSupported().then((ok) => {
       if (active) setGuardSupported(ok);
     });
-    loadAllowOverrides().then((o) => {
-      if (active) setAllowOverrides(o);
+    void loadGuardLists().then((l) => {
+      if (active) setGuardLists(l);
     });
     return () => {
       active = false;
@@ -1049,16 +1054,25 @@ export default function App() {
   );
   const startKey = JSON.stringify(startConfig);
   useEffect(() => {
-    if (!guardSupported || !loaded) return;
+    if (!guardSupported || !loaded || !guardLists) return;
     void pushGuardConfig({
-      ...buildGuardConfig(guardPrefs, guardTaskNow, guardTimer, allowOverrides, alwaysAllow, pausedUntil, startConfig),
+      ...buildGuardConfig(guardPrefs, guardTaskNow, guardTimer, guardLists, alwaysAllow, pausedUntil, startConfig),
       noReason: dot,
     });
-  }, [guardSupported, loaded, guardPrefs, guardTaskNow?.text, guardTaskNow?.done, guardTimer, allowOverrides, alwaysAllow, pausedUntil, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [guardSupported, loaded, guardPrefs, guardTaskNow?.text, guardTaskNow?.done, guardTimer, guardLists, alwaysAllow, pausedUntil, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!guardSupported) return;
     storeStartMemory(startMemory);
   }, [guardSupported, startMemory]);
+
+  /** A change to what was added per task. Never before the saved ones are read: it would replace them. */
+  function changeOverrides(change: (o: AllowOverrides) => AllowOverrides) {
+    if (!guardLists) return;
+    const overrides = change(guardLists.overrides);
+    if (overrides === guardLists.overrides) return;
+    setGuardLists({ ...guardLists, overrides });
+    void saveAllowOverrides(overrides);
+  }
 
   // Events from the nudge window (via Rust). Handlers read the latest state through a ref,
   // since the listeners are registered once.
@@ -1079,12 +1093,7 @@ export default function App() {
       if (dot) timerRef.current?.clear();
       handleTimerReset();
     },
-    onAllow: (e) => {
-      const next = addOverride(allowOverrides, e.taskKey, { app: e.app, domain: e.domain });
-      if (next === allowOverrides) return;
-      setAllowOverrides(next);
-      void saveAllowOverrides(next);
-    },
+    onAllow: (e) => changeOverrides((o) => addOverride(o, e.taskKey, { app: e.app, domain: e.domain })),
     // Rust wants fresh data before it shows the nudge. The answer is the next config push
     // (freshId changes), which goes out after the re-render and so carries the reloaded
     // data. A failed reload still answers: Rust shows the last data it has.
@@ -1127,7 +1136,7 @@ export default function App() {
     },
   };
   useEffect(() => {
-    if (!guardSupported) return;
+    if (!guardSupported || !isTauri) return; // the preview build has the guard without its events
     let dead = false;
     const unlisteners: (() => void)[] = [];
     import("@tauri-apps/api/event")
@@ -1796,10 +1805,12 @@ export default function App() {
           guardExtras={{
             alwaysAllow,
             onAlwaysAllowChange: setAlwaysAllow,
-            overrides: allowOverrides,
-            onOverridesChange: (next) => {
-              setAllowOverrides(next);
-              void saveAllowOverrides(next);
+            lists: guardLists ?? { overrides: {}, projects: [] },
+            onOverridesChange: (next) => changeOverrides(() => next),
+            onProjectsChange: (projects) => {
+              if (!guardLists) return;
+              setGuardLists({ ...guardLists, projects });
+              storeGuardProjects(projects);
             },
             pausedUntil,
             onPause: (minutes) => setPausedUntil(pauseUntil(Date.now(), minutes)),
@@ -1837,6 +1848,8 @@ export default function App() {
                   onDayStyleChange: setDayStyle,
                   askOn,
                   onAskChange: setAskOn,
+                  projectNames: () => [...new Set(eligible(todayView.tasks()).map((t) => t.project.trim()))].filter(Boolean).sort((a, b) => a.localeCompare(b)),
+                  onFirstChange: () => void todayView.refresh(),
                   atICloud,
                   onConnectionsChanged: (kind) => {
                     if (!todayOn) return;

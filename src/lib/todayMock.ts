@@ -38,15 +38,15 @@ function day(offset: number): string {
 
 let tasks: TodayTask[] = [
   { id: "m1", content: "Send the slides to Sam", project: "Home", priority: 3, due: day(-1), deadline: null, labels: [], minutes: 5, parentId: null },
-  { id: "m2", content: "Write the pricing page copy", project: "Luxvps", priority: 3, due: day(0), deadline: null, labels: [], minutes: 45, parentId: null },
+  { id: "m2", content: "Write the pricing page copy", project: "Studio", priority: 3, due: day(0), deadline: null, labels: [], minutes: 45, parentId: null },
   { id: "m3", content: "Find out which laptop to buy", project: "Home", priority: 2, due: null, deadline: null, labels: [], minutes: null, parentId: null },
-  { id: "m4", content: "Record the onboarding video", project: "Momentum Minds", priority: 2, due: day(2), deadline: null, labels: [], minutes: 60, parentId: null },
+  { id: "m4", content: "Record the onboarding video", project: "Newsletter", priority: 2, due: day(2), deadline: null, labels: [], minutes: 60, parentId: null },
   { id: "m5", content: "Pay the server invoice", project: "Admin", priority: 2, due: day(1), deadline: null, labels: [], minutes: 10, parentId: null },
   { id: "m6", content: "Clean up the downloads folder", project: "Inbox", priority: 1, due: null, deadline: null, labels: [], minutes: 15, parentId: null },
   { id: "m8", content: "Reply to the accountant", project: "Admin", priority: 3, due: day(0), deadline: day(0), labels: [], minutes: 10, parentId: null },
-  { id: "m9", content: "Review the onboarding emails", project: "Momentum Minds", priority: 2, due: day(0), deadline: null, labels: [], minutes: 25, parentId: null },
+  { id: "m9", content: "Review the onboarding emails", project: "Newsletter", priority: 2, due: day(0), deadline: null, labels: [], minutes: 25, parentId: null },
   { id: "m10", content: "Book the dentist", project: "Home", priority: 1, due: day(-2), deadline: null, labels: [], minutes: 5, parentId: null },
-  { id: "m11", content: "Update the server firewall notes", project: "Luxvps", priority: 2, due: day(0), deadline: null, labels: [], minutes: 20, parentId: null },
+  { id: "m11", content: "Update the server firewall notes", project: "Studio", priority: 2, due: day(0), deadline: null, labels: [], minutes: 20, parentId: null },
   { id: "m7", content: "An idea for later", project: "Ideas", priority: 4, due: null, deadline: null, labels: [], minutes: null, parentId: null },
 ];
 
@@ -135,8 +135,8 @@ const needEdit = (calendarId: string) => {
 // Tasks tab: in-memory Todoist. Priorities use Todoist's numbers (4 = P1).
 const projects = [
   { id: "pr1", name: "Inbox" },
-  { id: "pr2", name: "Luxvps" },
-  { id: "pr3", name: "Momentum Minds" },
+  { id: "pr2", name: "Studio" },
+  { id: "pr3", name: "Newsletter" },
   { id: "pr4", name: "Home" },
   { id: "pr5", name: "Admin" },
 ];
@@ -251,7 +251,7 @@ export const mockBridge: TodayBridge = {
     if (system.startsWith("You sort a person's to-do items")) {
       const rows = user.split("\n").filter((l) => l.includes(" | "));
       const pick = (title: string, project: string) =>
-        /luxvps|momentum/i.test(project) || /pricing|onboarding|slides|firewall/i.test(title)
+        /studio|newsletter/i.test(project) || /pricing|onboarding|slides|firewall/i.test(title)
           ? "Business"
           : /invoice|accountant|pay|tax/i.test(title)
             ? "Admin"
@@ -273,8 +273,8 @@ export const mockBridge: TodayBridge = {
           top: [
             { id: "m1", reason: "Sam is waiting on it · 1 day overdue · 5 min", first_step: "Open the slides and export them as PDF" },
             { id: "m5", reason: "Money due tomorrow · 10 min", first_step: "Open the invoice and pay it" },
-            { id: "m2", reason: "Makes money (Luxvps) · due today", first_step: "Open the draft and write the headline" },
-            { id: "m4", reason: "Makes money (Momentum Minds) · P2", first_step: "Set up the camera and record the intro" },
+            { id: "m2", reason: "P2 · due today", first_step: "Open the draft and write the headline" },
+            { id: "m4", reason: "P3", first_step: "Set up the camera and record the intro" },
             { id: "m3", reason: "Vague task, so start with one step", first_step: "Open three laptop reviews in tabs" },
           ],
         }),
@@ -500,7 +500,7 @@ export function mockNudgePayload(which: string | null): NudgePayload | null {
       return {
         ...base,
         kind: "drift",
-        task: 'Finish "Luxvps Order Journey"',
+        task: 'Finish "Order Journey"',
         label: "Claude",
         appName: "Claude",
         driftCount: which === "drift2" ? 2 : 1,

@@ -6,7 +6,9 @@
 // The feature is desktop-only in v1. In the web app `todayAvailable` is false, so the
 // switch, the column, the Up next card and the Ask bar never render there.
 import { isDemo } from "./demo";
+import { oldFirstProjects } from "./oldBuiltIns";
 import { isTauri } from "./store";
+import { NO_FIRST, type FirstProjects } from "./todayRank";
 
 /** True in the desktop app, and in the local "mock" preview build used for screenshots. */
 export const todayAvailable: boolean = isTauri || import.meta.env.MODE === "mock";
@@ -27,6 +29,7 @@ const K_TAB = "focusbox-today-tab";
 const K_NOTES = "focusbox-today-notes";
 const K_ASK = "focusbox-today-ask";
 const K_DAY = "focusbox-day-style";
+const K_FIRST = "focusbox-today-first";
 
 function read(key: string): string | null {
   try {
@@ -95,6 +98,39 @@ export function getDayStyle(): DayStyle {
 }
 export function storeDayStyle(s: DayStyle): void {
   write(K_DAY, s);
+}
+
+/** The projects that go first, or null when the list was never written: only then may the old
+ *  built-in ones move in. So nothing may store it but a change by the user. */
+export function getFirstProjects(): FirstProjects | null {
+  const raw = read(K_FIRST);
+  if (raw === null) return null;
+  try {
+    const v = JSON.parse(raw) as { names?: unknown; why?: unknown } | null;
+    const names = Array.isArray(v?.names) ? v.names.filter((n): n is string => typeof n === "string" && !!n.trim()) : [];
+    return { names, why: typeof v?.why === "string" && v.why ? v.why : NO_FIRST.why };
+  } catch {
+    return NO_FIRST;
+  }
+}
+export function storeFirstProjects(f: FirstProjects): void {
+  write(K_FIRST, JSON.stringify(f));
+}
+/** What counts for these tasks, just loaded from Todoist. */
+export function firstProjectsFor(tasks: { project: string }[]): FirstProjects {
+  const saved = getFirstProjects();
+  if (saved) return saved;
+  const old = oldFirstProjects(tasks);
+  if (old) storeFirstProjects(old);
+  return old ?? NO_FIRST;
+}
+/** Add a project at the end, or take one out. An empty list says it in the standard words again. */
+export function withFirstProject(f: FirstProjects, name: string): FirstProjects {
+  return f.names.includes(name) ? f : { ...f, names: [...f.names, name] };
+}
+export function withoutFirstProject(f: FirstProjects, name: string): FirstProjects {
+  const names = f.names.filter((n) => n !== name);
+  return names.length ? { ...f, names } : NO_FIRST;
 }
 
 export function getLeftTab(): LeftTab {

@@ -8,10 +8,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  businessesIn,
+  getGuardProjects,
   isValidReason,
   MIN_REASON_CHARS,
   parkResultMessage,
+  projectsIn,
   type NudgePayload,
 } from "../lib/focusGuard";
 import { nudgeKeysReady } from "../lib/startNudge";
@@ -323,8 +324,8 @@ export default function Nudge() {
   }
 
   const label = state.label ?? state.appName ?? "another app";
-  // A yes counts for every task of the same business, so the button says so.
-  const business = businessesIn(state.task).join(" and ");
+  // A yes counts for every task of the same project, so the button says so.
+  const project = projectsIn(state.task, getGuardProjects() ?? []).join(" and ");
   const min = state.minReasonChars || MIN_REASON_CHARS;
   const reasonOk = isValidReason(reason);
   // Escalation: from the 2nd drift of a task session, every way out (back, park, allow)
@@ -377,7 +378,7 @@ export default function Nudge() {
               disabled={busy || blocked}
               onClick={() => void resolve("allow", { reason: reasonArg })}
             >
-              Yes, {label} is part of {business ? `my ${business} tasks` : "this task"}
+              Yes, {label} is part of {project ? `my ${project} tasks` : "this task"}
             </button>
           </>
         )}

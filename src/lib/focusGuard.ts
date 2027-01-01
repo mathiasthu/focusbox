@@ -14,6 +14,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { isDemo } from "./demo";
+import { oldGuardProjects } from "./oldBuiltIns";
 import { isTauri, storeGet, storeSet } from "./store";
 import { START_OFF, type StartConfigPayload } from "./startNudge";
 
@@ -48,21 +49,10 @@ const CODE: AllowList = {
   domains: ["github.com", "claude.ai"],
 };
 
-/** Claude, in the app or on the web. */
-const CLAUDE: AllowList = { apps: ["com.anthropic.claudefordesktop"], domains: ["claude.ai"] };
-
-// A business is worked on in many tasks. All tasks that name it share one list, so a "Yes"
-// given during one of them isn't asked again during the next.
-const BUSINESSES: { name: string; words: string[] }[] = [
-  { name: "Luxvps", words: ["luxvps"] },
-  { name: "Momentum", words: ["momentum", "momentumminds"] },
-];
-
 // Keyword (a whole word of the task text, case-insensitive) → what that task needs.
 const KEYWORDS: [string[], AllowList][] = [
   [["dm", "dms", "leads", "lead", "outreach", "instagram"], { apps: [], domains: ["instagram.com"] }],
   [["linkedin"], { apps: [], domains: ["linkedin.com"] }],
-  [["whmcs", "luxvps", "billing", "ticket", "tickets"], { apps: [], domains: ["luxvps.net", "billing.luxvps.net"] }],
   // Dev work: the coding tools come from the task's wording, never from a global list,
   // so "Read and meditate" doesn't quietly allow Claude.
   [
@@ -73,15 +63,19 @@ const KEYWORDS: [string[], AllowList][] = [
     CODE,
   ],
   [["email", "emails", "gmail", "inbox"], { apps: [], domains: ["mail.google.com"] }],
-  [["momentum", "momentumminds", "website"], { apps: [], domains: ["momentumminds.net"] }],
-  // Work for a business happens in Claude, whatever the rest of the name says.
-  [BUSINESSES.flatMap((b) => b.words), CLAUDE],
   [["notion"], { apps: ["notion.id"], domains: ["notion.so"] }],
   [["todoist"], { apps: ["com.todoist.mac.Todoist"], domains: ["todoist.com"] }],
 ];
 
-function words(text: string): Set<string> {
-  return new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+/** The words of a text, lower case, one space between them: "Acme: new logo!" is "acme new logo". */
+function plainWords(text: string): string {
+  return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+}
+
+/** Whether a text has one of these as whole words. */
+function says(text: string, what: string[]): boolean {
+  const t = ` ${plainWords(text)} `;
+  return what.some((w) => t.includes(` ${w} `));
 }
 
 function union(...lists: AllowList[]): AllowList {
@@ -94,16 +88,44 @@ function union(...lists: AllowList[]): AllowList {
   return { apps: [...apps], domains: [...domains] };
 }
 
+/**
+ * A project of the user's own ("Your projects" in Settings). One project is worked on in many tasks:
+ * all tasks that name it share one list, so a "Yes" given during one of them isn't asked again during
+ * the next. Its own apps and sites are on task for all of them.
+ */
+export interface GuardProject extends AllowList {
+  name: string;
+  /** What names it in a task, as `plainWords` writes it. Its name, unless told otherwise. */
+  words: string[];
+  /** Words that bring these sites and nothing else: a task with one doesn't share the list. */
+  hints?: { words: string[]; domains: string[] };
+  /** Sites for answering customers, for a task that names no project. */
+  replies?: string[];
+}
+
+const CUSTOMER_REPLY = /\b(?:(?:reply|respond)(?:ing)?\s+to|answer(?:ing)?)\s+(?:(?:a|the|our|all)\s+)?customers?\b/i;
+
+function namedIn(taskText: string, projects: GuardProject[]): GuardProject[] {
+  return projects.filter((p) => says(taskText, p.words));
+}
+
+/** The projects a task names, e.g. ["Acme"]. */
+export function projectsIn(taskText: string, projects: GuardProject[]): string[] {
+  return namedIn(taskText, projects).map((p) => p.name);
+}
+
 /** The allow-list guessed from a task's wording. */
-export function defaultAllow(taskText: string): AllowList {
-  const w = words(taskText);
-  const matches = KEYWORDS.filter(([keys]) => keys.some((k) => w.has(k))).map(([, list]) => list);
-  // Customer replies need the help desk, without inheriting a whole business's saved choices.
-  const customerReply = /\b(?:(?:reply|respond)(?:ing)?\s+to|answer(?:ing)?)\s+(?:(?:a|the|our|all)\s+)?customers?\b/i;
-  if (customerReply.test(taskText) && businessesIn(taskText).length === 0) {
-    matches.push({ apps: [], domains: ["billing.luxvps.net"] });
-  }
-  return union(...matches);
+export function defaultAllow(taskText: string, projects: GuardProject[]): AllowList {
+  const named = namedIn(taskText, projects);
+  const reply = named.length === 0 && CUSTOMER_REPLY.test(taskText);
+  return union(
+    ...KEYWORDS.filter(([keys]) => says(taskText, keys)).map(([, list]) => list),
+    ...named,
+    ...projects.map((p) => ({
+      apps: [],
+      domains: [...(p.hints && says(taskText, p.hints.words) ? p.hints.domains : []), ...(reply ? (p.replies ?? []) : [])],
+    })),
+  );
 }
 
 /** Per-task additions, keyed by normalizeTaskKey(text). Stored under "focusGuardAllow". */
@@ -116,27 +138,21 @@ export function overrideFor(overrides: AllowOverrides, taskKey: string): AllowLi
   return Object.prototype.hasOwnProperty.call(overrides, taskKey) ? overrides[taskKey] : undefined;
 }
 
-/** The businesses a task names, e.g. ["Luxvps"]. */
-export function businessesIn(taskText: string): string[] {
-  const w = words(taskText);
-  return BUSINESSES.filter((b) => b.words.some((x) => w.has(x))).map((b) => b.name);
-}
-
 /** The stored tasks whose additions count for this one: itself, and every task that names
- * the same business. Worked out when read, so what was saved earlier counts too. */
-function sharedKeys(overrides: AllowOverrides, taskText: string): string[] {
+ * the same project. Worked out when read, so what was saved earlier counts too. */
+function sharedKeys(overrides: AllowOverrides, taskText: string, projects: GuardProject[]): string[] {
   const own = normalizeTaskKey(taskText);
-  const mine = businessesIn(taskText);
-  return Object.keys(overrides).filter((k) => k === own || businessesIn(k).some((b) => mine.includes(b)));
+  const mine = namedIn(taskText, projects);
+  return Object.keys(overrides).filter((k) => k === own || namedIn(k, mine).length > 0);
 }
 
-/** Everything added for a task, by itself or through its business. */
-export function addedAllow(taskText: string, overrides: AllowOverrides): AllowList {
-  return union(...sharedKeys(overrides, taskText).map((k) => overrides[k]));
+/** Everything added for a task, by itself or through its project. */
+export function addedAllow(taskText: string, overrides: AllowOverrides, projects: GuardProject[]): AllowList {
+  return union(...sharedKeys(overrides, taskText, projects).map((k) => overrides[k]));
 }
 
-export function effectiveAllow(taskText: string, overrides: AllowOverrides): AllowList {
-  return union(defaultAllow(taskText), addedAllow(taskText, overrides));
+export function effectiveAllow(taskText: string, overrides: AllowOverrides, projects: GuardProject[]): AllowList {
+  return union(defaultAllow(taskText, projects), addedAllow(taskText, overrides, projects));
 }
 
 /** Add one app and/or domain to a task's overrides. Returns the same object when nothing
@@ -178,8 +194,9 @@ export function removeAdded(
   overrides: AllowOverrides,
   taskText: string,
   remove: { app?: string; domain?: string },
+  projects: GuardProject[],
 ): AllowOverrides {
-  return sharedKeys(overrides, taskText).reduce((o, k) => removeOverride(o, k, remove), overrides);
+  return sharedKeys(overrides, taskText, projects).reduce((o, k) => removeOverride(o, k, remove), overrides);
 }
 
 /** Readable names for bundle ids the app knows about (chips in Settings). */
@@ -315,10 +332,12 @@ export function removeAlwaysApp(a: AlwaysAllow, bundleId: string): AlwaysAllow {
   return { ...a, apps: a.apps.filter((x) => x.bundleId !== bundleId) };
 }
 
+const NO_SITE = "That doesn't look like a site name (e.g. github.com).";
+
 /** Add a typed site. `error` says why nothing was added. */
 export function addAlwaysDomain(a: AlwaysAllow, raw: string): { next: AlwaysAllow; error?: string } {
   const h = normalizeHostname(raw);
-  if (!h) return { next: a, error: "That doesn't look like a site name (e.g. github.com)." };
+  if (!h) return { next: a, error: NO_SITE };
   if (a.domains.includes(h)) return { next: a, error: `${h} is already allowed.` };
   return { next: { ...a, domains: [...a.domains, h] } };
 }
@@ -327,14 +346,104 @@ export function removeAlwaysDomain(a: AlwaysAllow, domain: string): AlwaysAllow 
   return { ...a, domains: a.domains.filter((d) => d !== domain) };
 }
 
-/** Everything that is on task for `taskText`: keyword defaults, that task's overrides and
- * the always-allowed list, without duplicates. Empty when there is no task. */
-export function mergedAllow(taskText: string, overrides: AllowOverrides, always: AlwaysAllow): AllowList {
+/** Everything that is on task for `taskText`: keyword and project defaults, that task's overrides
+ * and the always-allowed list, without duplicates. Empty when there is no task. */
+export function mergedAllow(taskText: string, overrides: AllowOverrides, projects: GuardProject[], always: AlwaysAllow): AllowList {
   if (!taskText.trim()) return { apps: [], domains: [] };
-  return union(effectiveAllow(taskText, overrides), {
+  return union(effectiveAllow(taskText, overrides, projects), {
     apps: always.apps.map((x) => x.bundleId),
     domains: always.domains,
   });
+}
+
+// ---------------------------------------------------------------------------------------
+// "Your projects" (device-local: the names and sites are someone's work, so they are erased
+// with it and never synced)
+// ---------------------------------------------------------------------------------------
+
+const PROJECTS_KEY = "focusbox-guard-projects";
+
+const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
+const hosts = (x: unknown): string[] => [...new Set(strings(x).map(normalizeHostname).filter((h) => h !== null))];
+const wordings = (x: unknown): string[] => [...new Set(strings(x).map(plainWords).filter(Boolean))];
+
+/** Lenient read: a project without a name or without a word for it is dropped. */
+export function parseGuardProjects(raw: unknown): GuardProject[] {
+  const out: GuardProject[] = [];
+  for (const p of Array.isArray(raw) ? raw : []) {
+    if (!p || typeof p !== "object") continue;
+    const r = p as Record<keyof GuardProject, unknown>;
+    const name = typeof r.name === "string" ? r.name.trim() : "";
+    const words = wordings(r.words);
+    if (!name || !words.length || out.some((o) => o.name === name)) continue;
+    const h = (r.hints && typeof r.hints === "object" ? r.hints : {}) as { words?: unknown; domains?: unknown };
+    const hints = { words: wordings(h.words), domains: hosts(h.domains) };
+    const replies = hosts(r.replies);
+    out.push({
+      name,
+      words,
+      apps: strings(r.apps),
+      domains: hosts(r.domains),
+      ...(hints.words.length && hints.domains.length && { hints }),
+      ...(replies.length && { replies }),
+    });
+  }
+  return out;
+}
+
+/** The saved list, or null when it was never written: only then may the old built-in rules move in. */
+export function getGuardProjects(): GuardProject[] | null {
+  if (isDemo()) return [];
+  try {
+    const raw = localStorage.getItem(PROJECTS_KEY);
+    if (raw === null) return null;
+    return parseGuardProjects((JSON.parse(raw) as { projects?: unknown } | null)?.projects);
+  } catch {
+    return [];
+  }
+}
+
+export function storeGuardProjects(projects: GuardProject[]): void {
+  if (isDemo()) return;
+  try {
+    localStorage.setItem(PROJECTS_KEY, JSON.stringify({ v: 1, projects }));
+  } catch {
+    /* not persisted */
+  }
+}
+
+/** Add a project by name, with a site or without. The name of one that is there adds the site to it.
+ * `error` says why nothing was added. */
+export function addGuardProject(list: GuardProject[], name: string, site: string): { next: GuardProject[]; error?: string } {
+  const word = plainWords(name);
+  if (!word) return { next: list, error: "Give the project a name." };
+  const domain = site.trim() ? normalizeHostname(site) : null;
+  if (site.trim() && !domain) return { next: list, error: NO_SITE };
+  const known = list.find((p) => plainWords(p.name) === word || p.words.includes(word));
+  if (!known) return { next: [...list, { name: name.trim().replace(/\s+/g, " "), words: [word], apps: [], domains: domain ? [domain] : [] }] };
+  if (!domain) return { next: list, error: `${known.name} is already there.` };
+  if (known.domains.includes(domain)) return { next: list, error: `${known.name} already has ${domain}.` };
+  return { next: list.map((p) => (p === known ? { ...p, domains: [...p.domains, domain] } : p)) };
+}
+
+/** Take a word, a site or an app out of a project, or what answering customers allows. A site goes
+ * everywhere it is used. The last word stays: without one, no task would name the project. */
+export function trimGuardProject(list: GuardProject[], name: string, what: { word?: string; domain?: string; app?: string; replies?: true }): GuardProject[] {
+  const without = (all: string[], x?: string) => all.filter((y) => y !== x);
+  return parseGuardProjects(
+    list.map((p) => {
+      if (p.name !== name) return p;
+      const words = without(p.words, what.word);
+      return {
+        ...p,
+        words: words.length ? words : p.words,
+        apps: without(p.apps, what.app),
+        domains: without(p.domains, what.domain),
+        hints: p.hints && { words: without(p.hints.words, what.word), domains: without(p.hints.domains, what.domain) },
+        replies: what.replies ? undefined : p.replies && without(p.replies, what.domain),
+      };
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -597,15 +706,41 @@ export function storeGuardPrefs(p: GuardPrefs): void {
   }
 }
 
+// What was said to "Want a nudge if you drift off?" on the focus screen (dot/DriftOffer.tsx). Null =
+// never answered, so it is offered again. Having the guard on counts as a yes, however it came on.
+const OFFER_KEY = "focusbox-guard-offer";
+export type GuardOffer = "yes" | "no";
+
+export function getGuardOffer(): GuardOffer | null {
+  try {
+    const v = localStorage.getItem(OFFER_KEY);
+    return v === "yes" || v === "no" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeGuardOffer(answer: GuardOffer): void {
+  if (isDemo()) return;
+  try {
+    localStorage.setItem(OFFER_KEY, answer);
+  } catch {
+    /* not persisted: it is offered once more */
+  }
+}
+
 // ---------------------------------------------------------------------------------------
 // Rust bridge (no-ops off-Tauri)
 // ---------------------------------------------------------------------------------------
 
 const ALLOW_KEY = "focusGuardAllow";
 const available = () => isTauri && !isDemo();
+// The checks on MODE are for the preview build: it has no Rust side, so guardMock.ts answers. In every
+// other build MODE is a constant, the line is dead code and guardMock.ts isn't in the output.
 
 /** True only on macOS desktop, where Rust can actually see other apps. */
 export async function isGuardSupported(): Promise<boolean> {
+  if (import.meta.env.MODE === "mock") return (await import("./guardMock")).guardMock.supported();
   if (!available()) return false;
   try {
     return await invoke<boolean>("guard_supported");
@@ -663,13 +798,13 @@ export function buildGuardConfig(
   prefs: GuardPrefs,
   task: { text: string; done: boolean } | null,
   timer: GuardTimer,
-  overrides: AllowOverrides,
+  { overrides, projects }: GuardLists,
   always: AlwaysAllow = { apps: [], domains: [] },
   pausedUntil = 0,
   start: StartConfigPayload = START_OFF,
 ): GuardConfigPayload {
   const text = task && !task.done ? task.text : "";
-  const allow = mergedAllow(text, overrides, always);
+  const allow = mergedAllow(text, overrides, projects, always);
   return {
     enabled: prefs.enabled,
     hasTask: !!task && !task.done && text.trim().length > 0,
@@ -689,6 +824,7 @@ export function buildGuardConfig(
 }
 
 export async function pushGuardConfig(config: GuardConfigPayload): Promise<void> {
+  if (import.meta.env.MODE === "mock") return (await import("./guardMock")).guardMock.config(config);
   if (!available()) return;
   try {
     await invoke("guard_set_config", { config });
@@ -698,6 +834,7 @@ export async function pushGuardConfig(config: GuardConfigPayload): Promise<void>
 }
 
 export async function guardRunningApps(): Promise<AllowedApp[]> {
+  if (import.meta.env.MODE === "mock") return (await import("./guardMock")).guardMock.apps();
   if (!available()) return [];
   try {
     return await invoke<AllowedApp[]>("guard_running_apps");
@@ -731,6 +868,7 @@ export interface AutomationTarget {
  * bundle id), macOS shows its "Focusbox wants to control …" prompt for that app if it is
  * running and was never asked. */
 export async function guardAutomationStatus(askFor?: string): Promise<AutomationTarget[]> {
+  if (import.meta.env.MODE === "mock") return (await import("./guardMock")).guardMock.automation(askFor);
   if (!available()) return [];
   try {
     return await invoke<AutomationTarget[]>("guard_automation_status", { askFor: askFor ?? null });
@@ -741,6 +879,7 @@ export async function guardAutomationStatus(askFor?: string): Promise<Automation
 
 /** Open System Settings at Privacy & Security → Automation. */
 export async function openAutomationSettings(): Promise<boolean> {
+  if (import.meta.env.MODE === "mock") return (await import("./guardMock")).guardMock.openSettings();
   if (!available()) return false;
   try {
     return await invoke<boolean>("guard_open_automation_settings");
@@ -789,6 +928,22 @@ export async function loadAllowOverrides(): Promise<AllowOverrides> {
   } catch {
     return {};
   }
+}
+
+/** What was added per task and the user's projects. Always together, because a config made from one
+ * of them alone would question sites the other allows. */
+export interface GuardLists {
+  overrides: AllowOverrides;
+  projects: GuardProject[];
+}
+
+export async function loadGuardLists(): Promise<GuardLists> {
+  const overrides = await loadAllowOverrides();
+  const saved = getGuardProjects();
+  if (saved) return { overrides, projects: saved };
+  const old = oldGuardProjects(Object.keys(overrides), getGuardOffer() !== null);
+  if (old) storeGuardProjects(old);
+  return { overrides, projects: old ?? [] };
 }
 
 export async function saveAllowOverrides(o: AllowOverrides): Promise<void> {

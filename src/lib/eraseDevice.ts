@@ -24,6 +24,8 @@ export const ERASED_LOCAL_KEYS = [
   "focusbox-today-notes-plan",
   "focusbox-task-topic-cache",
   "focusbox-guard-always-allow",
+  "focusbox-guard-projects",
+  "focusbox-today-first",
   "focusbox-calendar-target", // a calendar's id is often someone's email address
 ];
 

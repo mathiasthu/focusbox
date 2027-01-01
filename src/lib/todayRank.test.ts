@@ -12,8 +12,14 @@ import {
   todaySource,
   waitingPerson,
   wordCount,
+  type FirstProjects,
   type TodayTask,
 } from "./todayRank";
+import { oldFirstProjects } from "./oldBuiltIns";
+
+/** The two that were built in until v0.2.81, as they move into his list. */
+const HIS = oldFirstProjects([{ project: "Luxvps" }])!;
+const MINE: FirstProjects = { names: ["Studio"], why: "Goes first" };
 
 const TODAY = "2026-12-11";
 
@@ -122,22 +128,32 @@ describe("localRank: the order (14 Dec 2026)", () => {
     expect(ids(localRank([far, p1], TODAY))).toEqual([p1.id, far.id]);
   });
 
-  it("someone waiting beats makes money", () => {
+  it("someone waiting beats a project that goes first", () => {
     const money = task({ project: "Luxvps", priority: 4 });
     const waiting = task({ content: "Reply to the landlord" });
-    expect(ids(localRank([money, waiting], TODAY))).toEqual([waiting.id, money.id]);
+    expect(ids(localRank([money, waiting], TODAY, [], HIS))).toEqual([waiting.id, money.id]);
   });
 
-  it("priority beats makes money", () => {
+  it("priority beats a project that goes first", () => {
     const p1 = task({ priority: 4 });
     const money = task({ project: "Momentum Minds", priority: 3 });
-    expect(ids(localRank([money, p1], TODAY))).toEqual([p1.id, money.id]);
+    expect(ids(localRank([money, p1], TODAY, [], HIS))).toEqual([p1.id, money.id]);
   });
 
-  it("makes money breaks a tie inside one priority", () => {
+  it("a project that goes first breaks a tie inside one priority", () => {
     const plain = task({ priority: 4 });
     const money = task({ project: "Luxvps", priority: 4 });
-    expect(ids(localRank([plain, money], TODAY))).toEqual([money.id, plain.id]);
+    expect(ids(localRank([plain, money], TODAY, [], HIS))).toEqual([money.id, plain.id]);
+    const studio = task({ project: " studio ", priority: 4 });
+    expect(ids(localRank([plain, studio], TODAY, [], MINE))).toEqual([studio.id, plain.id]);
+  });
+
+  it("without such a list no project goes first, whatever it is called", () => {
+    const plain = task({ priority: 4, due: TODAY });
+    const money = task({ project: "Luxvps", priority: 4, due: TODAY });
+    const r = localRank([plain, money], TODAY);
+    expect(ids(r)).toEqual([plain.id, money.id]);
+    expect(r[1].reason).toBe("P1 · Due today");
   });
 
   it("puts each task on its rule level: at risk, waiting, then P1 to P4", () => {
@@ -204,7 +220,9 @@ describe("reasons", () => {
     const d = task({ deadline: TODAY });
     expect(localReason(d, signals(d, TODAY))).toBe("Deadline today");
     const m = task({ project: "Luxvps", priority: 4 });
-    expect(localReason(m, signals(m, TODAY))).toBe("P1 · Makes money (Luxvps)");
+    expect(localReason(m, signals(m, TODAY, undefined, HIS), HIS.why)).toBe("P1 · Makes money (Luxvps)");
+    const s = task({ project: "Studio", priority: 4 });
+    expect(localReason(s, signals(s, TODAY, undefined, MINE), MINE.why)).toBe("P1 · Goes first (Studio)");
     const plain = task({ due: TODAY });
     expect(localReason(plain, signals(plain, TODAY))).toBe("Due today");
     const none = task();
@@ -220,7 +238,7 @@ describe("reasons", () => {
       priority: 4,
       minutes: 45,
     });
-    for (const r of localRank([t], TODAY)) expect(wordCount(r.reason)).toBeLessThanOrEqual(12);
+    for (const r of localRank([t], TODAY, [], HIS)) expect(wordCount(r.reason)).toBeLessThanOrEqual(12);
   });
 
   it("clipWords counts words, not separators, and drops a trailing separator", () => {

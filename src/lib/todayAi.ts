@@ -12,7 +12,7 @@ import { cutText, mendText } from "./cutText";
 import {
   eligible,
   localRank,
-  MONEY_PROJECTS,
+  NO_FIRST,
   projectNames,
   signals,
   tier,
@@ -20,6 +20,7 @@ import {
   FIRST_STEP_MAX_WORDS,
   clipWords,
   TOP_N,
+  type FirstProjects,
   type RankedTask,
   type TodayTask,
 } from "./todayRank";
@@ -101,16 +102,18 @@ export const RANK_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-export function rankSystemPrompt(): string {
-  const money = MONEY_PROJECTS.map((p) => p.replace(/\b\w/g, (c) => c.toUpperCase())).join(", ");
+export function rankSystemPrompt(first: FirstProjects = NO_FIRST): string {
+  const rules = [
+    "a deadline or money is at risk",
+    "someone else is waiting on it",
+    "priority P1, then P2, then P3, then P4",
+    ...(first.names.length ? [`within the same priority, tasks from these projects first: ${first.names.map((n) => cell(n, 40)).join(", ")}`] : []),
+    "it has been overdue the longest",
+  ];
   return [
     "You pick what one person should work on next from their Todoist tasks.",
     "Rank by this order, highest first:",
-    "1. a deadline or money is at risk;",
-    "2. someone else is waiting on it;",
-    "3. priority P1, then P2, then P3, then P4;",
-    `4. within the same priority, tasks that make money (projects ${money}) first;`,
-    "5. it has been overdue the longest.",
+    ...rules.map((r, i) => `${i + 1}. ${r}${i < rules.length - 1 ? ";" : "."}`),
     "Never move a task above one that sits higher in rules 1 to 3.",
     `Return the top ${TOP_N} tasks, best first, as JSON: {"top":[{"id","reason","first_step"}]}.`,
     "id: copy it exactly from the list. Never invent ids.",
@@ -121,10 +124,10 @@ export function rankSystemPrompt(): string {
 }
 
 /** The tasks come best first, so when they don't all fit, the last ones are left out. */
-export function rankUserPrompt(tasks: TodayTask[], today: string, weekday: string): string {
+export function rankUserPrompt(tasks: TodayTask[], today: string, weekday: string, first: FirstProjects = NO_FIRST): string {
   const size = (s: string) => new TextEncoder().encode(s).length + 1; // and its line break
   const lines = [`Today is ${weekday} ${today}.`, "Tasks (id | title | project | priority | due | deadline | labels | minutes):"];
-  let room = MAX_PROMPT_BYTES - size(rankSystemPrompt()) - lines.reduce((n, l) => n + size(l), 0);
+  let room = MAX_PROMPT_BYTES - size(rankSystemPrompt(first)) - lines.reduce((n, l) => n + size(l), 0);
   for (const line of tasks.map(taskLine)) {
     room -= size(line);
     if (room < 0) break;
@@ -134,9 +137,9 @@ export function rankUserPrompt(tasks: TodayTask[], today: string, weekday: strin
 }
 
 /** The tasks Claude gets: eligible, not skipped, best-first by the local sort, capped. */
-export function tasksForAi(tasks: TodayTask[], today: string, skipped: string[]): TodayTask[] {
+export function tasksForAi(tasks: TodayTask[], today: string, skipped: string[], first: FirstProjects = NO_FIRST): TodayTask[] {
   const skip = new Set(skipped);
-  return localRank(tasks, today)
+  return localRank(tasks, today, [], first)
     .map((r) => r.task)
     .filter((t) => !skip.has(t.id))
     .slice(0, MAX_TASKS_SENT);
@@ -152,10 +155,11 @@ export function parseRanking(
   tasks: TodayTask[],
   today: string,
   skipped: string[] = [],
+  first: FirstProjects = NO_FIRST,
 ): RankedTask[] | null {
   const data = extractJson(text) as { top?: unknown } | null;
   if (!data || typeof data !== "object" || !Array.isArray(data.top)) return null;
-  const local = localRank(tasks, today, skipped);
+  const local = localRank(tasks, today, skipped, first);
   const byId = new Map(local.map((r) => [r.task.id, r]));
   const skip = new Set(skipped);
   const picked: RankedTask[] = [];
@@ -205,12 +209,13 @@ export function rankWithFallback(
   tasks: TodayTask[],
   today: string,
   skipped: string[] = [],
+  first: FirstProjects = NO_FIRST,
 ): { ranked: RankedTask[]; source: "ai" | "local" } {
   if (aiText !== null) {
-    const ai = parseRanking(aiText, tasks, today, skipped);
+    const ai = parseRanking(aiText, tasks, today, skipped, first);
     if (ai) return { ranked: ai, source: "ai" };
   }
-  return { ranked: localRank(tasks, today, skipped), source: "local" };
+  return { ranked: localRank(tasks, today, skipped, first), source: "local" };
 }
 
 // ---------------------------------------------------------------------------------------
