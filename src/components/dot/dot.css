@@ -797,6 +797,187 @@
 .dt-acts .dt-btn {
   margin-right: 6px;
 }
+/* ---- the focus guard, offered under the buttons while the clock runs (DriftOffer.tsx) ---- */
+/* It has what the words and the buttons leave over, and never moves them. Too many apps scroll, with
+   a bar that stays in view: two full rows alone don't show that there are more. */
+.dt-read:has(> .dt-pane > .dt-offer),
+.dt-pane:has(> .dt-offer) {
+  display: flex;
+  flex-direction: column;
+}
+.dt-pane:has(> .dt-offer) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.dt-pane:has(> .dt-offer) > * {
+  flex: none;
+}
+.dt-pane > .dt-offer {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 0;
+  margin: 26px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-lg);
+  line-height: 1.45;
+  color: var(--ink-soft);
+  animation: rise-in 0.25s var(--ease-out) backwards;
+}
+.dt-pane > .dt-offer--offer {
+  animation-delay: 0.5s; /* after the words and the buttons have arrived */
+}
+.dt-pane > .dt-offer--said {
+  transition: opacity 0.25s;
+}
+.dt-offer--said.is-going {
+  opacity: 0;
+}
+.dt .dt-offer p {
+  max-width: 30em;
+  margin: 0;
+}
+.dt .dt-offer__q {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.dt .dt-offer__q + .dt-offer__sub {
+  margin-top: 4px;
+  text-wrap: pretty;
+}
+.dt-offer__acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 4px;
+  margin-top: 12px;
+}
+/* One step back from "Did it", which stays the button of this screen. */
+.dt .dt-offer button.dt-btn {
+  min-height: 38px;
+  padding: 0 17px;
+  font-size: var(--text-lg);
+  color: var(--ink);
+}
+.dt-offer__apps {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+  box-sizing: border-box;
+  width: calc(100% + 3px);
+  min-height: 40px;
+  max-height: 240px;
+  margin: 8px 0 0 -3px;
+  padding: 3px; /* room for the focus ring */
+  overflow-x: hidden;
+  overflow-y: scroll;
+}
+.dt-offer__apps::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  background-clip: content-box;
+}
+@container dt (min-height: 561px) {
+  .dt-offer__apps {
+    padding-bottom: 12px;
+    -webkit-mask: linear-gradient(#000 calc(100% - 12px), transparent);
+    mask: linear-gradient(#000 calc(100% - 12px), transparent);
+  }
+  .dt-offer__apps + .dt-offer__end {
+    margin-top: 2px;
+  }
+}
+.dt-offer__end {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.dt button.dt-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 0 14px 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--paper) 70%, transparent);
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--ink-soft);
+  transition: background-color 0.16s, border-color 0.16s, color 0.16s, transform 0.14s var(--ease-out);
+}
+.dt-app span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dt-app i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1.75px solid var(--ink-decor);
+  border-radius: 50%;
+  color: transparent;
+  transition: background-color 0.16s, border-color 0.16s, color 0.16s;
+}
+.dt button.dt-app[aria-pressed="true"] {
+  border-color: var(--clay);
+  background: var(--pale);
+  color: var(--ink);
+}
+.dt-app[aria-pressed="true"] i {
+  border-color: var(--clay);
+  background: var(--clay);
+  color: var(--on-clay);
+}
+.dt button.dt-app:active {
+  transform: scale(0.97);
+}
+@media (hover: hover) {
+  .dt button.dt-app:hover {
+    border-color: var(--ink-soft);
+    color: var(--ink);
+  }
+}
+/* Low windows: less air. In the lowest the line goes as well, so a handful of apps fits at 720 by 480. */
+@container dt (max-height: 640px) {
+  .dt-pane > .dt-offer {
+    margin-top: 18px;
+    padding-top: 14px;
+  }
+}
+@container dt (max-height: 560px) {
+  .dt-pane > .dt-offer {
+    margin: 14px 0 -7px;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .dt-offer__acts {
+    margin-top: 8px;
+  }
+  .dt-offer__apps,
+  .dt-offer__end {
+    margin-top: 2px;
+  }
+}
+/* With the notes open beside it there is no room left: it is back when they close. */
+@container dt (min-width: 780px) and (max-height: 560px) {
+  .dt[data-notes] .dt-pane > .dt-offer {
+    display: none;
+  }
+}
+
 .dt-ask input {
   width: min(460px, 100%);
   padding: 6px 0 9px;

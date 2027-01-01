@@ -48,7 +48,7 @@ export function useAutomationStatus(enabled: boolean) {
 }
 
 /** Never asked: show the macOS prompt. Switched off: only System Settings can undo that. */
-async function fix(t: AutomationTarget, refresh: (askFor?: string) => Promise<AutomationTarget[]>) {
+export async function fixAutomation(t: AutomationTarget, refresh: (askFor?: string) => Promise<AutomationTarget[]>) {
   if (t.status === "needs_consent") {
     const after = await refresh(t.bundleId);
     const now = after.find((a) => a.bundleId === t.bundleId);
@@ -100,7 +100,7 @@ export function AutomationPermissions() {
                   onClick={async () => {
                     setBusy(t.bundleId);
                     try {
-                      await fix(t, refresh);
+                      await fixAutomation(t, refresh);
                     } finally {
                       setBusy(null);
                     }
@@ -138,7 +138,7 @@ export function AutomationWarning({ enabled }: { enabled: boolean }) {
           onClick={async () => {
             setBusy(true);
             try {
-              await fix(blocked, refresh);
+              await fixAutomation(blocked, refresh);
             } finally {
               setBusy(false);
             }

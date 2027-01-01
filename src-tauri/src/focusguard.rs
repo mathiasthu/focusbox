@@ -3696,6 +3696,31 @@ mod tests {
         }
     }
 
+    /// The offer on the focus screen turns the guard on, but the app sends `enabled: false` until its
+    /// questions are answered (`guardHeld` in App.tsx), in System Settings or another app included.
+    #[test]
+    fn a_guard_that_was_held_starts_counting_when_it_is_let_go() {
+        let mut c = cfg();
+        let mut m = Machine::default();
+        let settings = app("com.apple.systempreferences", None);
+        c.enabled = false;
+        assert_eq!(opened(&run(&mut m, &c, &settings, 0, 90_000)), 0, "held: nothing is asked");
+        c.enabled = true;
+        // Reading the last line in Focusbox itself is on task, however long it takes.
+        let me = Sample::Front(FrontApp { name: "focusbox".into(), is_self: true, ..Default::default() });
+        assert_eq!(opened(&run(&mut m, &c, &me, 92_000, 200_000)), 0);
+        // Then the next app has its full 30 seconds.
+        assert_eq!(opened(&run(&mut m, &c, &settings, 202_000, 228_000)), 0);
+        assert_eq!(opened(&run(&mut m, &c, &settings, 230_000, 230_000)), 1);
+        // Let go while another app is in front: the time it was held doesn't count either.
+        let mut m = Machine::default();
+        c.enabled = false;
+        run(&mut m, &c, &settings, 0, 90_000);
+        c.enabled = true;
+        assert_eq!(opened(&run(&mut m, &c, &settings, 92_000, 116_000)), 0);
+        assert_eq!(opened(&run(&mut m, &c, &settings, 118_000, 120_000)), 1);
+    }
+
     /// Live probe (macOS): asks without prompting. Run by hand with `--ignored`; it reports
     /// the permission of whatever process runs the test, not the installed app's.
     #[test]

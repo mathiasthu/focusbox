@@ -152,6 +152,7 @@ import { isDemo } from "./lib/demo";
 import {
   addOverride,
   buildGuardConfig,
+  getGuardOffer,
   getGuardPrefs,
   isGuardSupported,
   loadGuardLists,
@@ -166,6 +167,7 @@ import {
   storePausedUntil,
   pauseUntil,
   type AlwaysAllow,
+  storeGuardOffer,
   storeGuardPrefs,
   timerStateFromStatus,
   normalizeTaskKey,
@@ -329,6 +331,13 @@ export default function App() {
   // What was added per task and the user's projects. Null until both are read: no config goes to
   // the watcher before that, or it would question sites that are allowed.
   const [guardLists, setGuardLists] = useState<GuardLists | null>(null);
+  // The offer on the focus screen (dot/DriftOffer.tsx): what was answered, and whether the guard waits
+  // because its questions are still open.
+  const [guardOffer, setGuardOffer] = useState(getGuardOffer);
+  const [guardHeld, setGuardHeld] = useState(false);
+  // A task on the clock that is in neither Todoist nor the notes: typed on the start screen, or from
+  // Focusbox's own list.
+  const [ownOnClock, setOwnOnClock] = useState<string | null>(null);
   // Apps/sites on task for every task, and "Pause guard". Device-local (localStorage).
   const [alwaysAllow, setAlwaysAllow] = useState<AlwaysAllow>(getAlwaysAllow);
   const [pausedUntil, setPausedUntil] = useState<number>(() => getPausedUntil());
@@ -668,6 +677,16 @@ export default function App() {
   useEffect(() => {
     storeGuardPrefs(guardPrefs);
   }, [guardPrefs]);
+  function answerGuardOffer(yes: boolean) {
+    setGuardOffer(yes ? "yes" : "no");
+    storeGuardOffer(yes ? "yes" : "no");
+    if (yes) setGuardPrefs((p) => (p.enabled ? p : { ...p, enabled: true }));
+  }
+  // On without the offer (in Settings, or since before there was one): nothing left to offer, also not
+  // after it is turned off again. Waits for the lists: the old rules look at this answer (oldBuiltIns.ts).
+  useEffect(() => {
+    if (guardOn && guardLists && guardOffer !== "yes") answerGuardOffer(true);
+  }, [guardOn, guardLists, guardOffer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the Rust watcher's picture current. Also runs on mount, which matters: the Rust
   // side starts from "off" on every launch and only learns the real state from here.
@@ -1023,8 +1042,11 @@ export default function App() {
     todayOn && todayView.activeId ? (todayView.ranked?.find((r) => r.task.id === todayView.activeId)?.title ?? null) : null;
   const guardTaskNow = guardTask(
     focusText === null ? null : { text: dotFocus?.text ?? focusText, done: focusDone },
-    timerTodayTitle,
+    timerTodayTitle ?? ownOnClock,
   );
+  useEffect(() => {
+    if (timerStatus === "set timer") setOwnOnClock(null);
+  }, [timerStatus]);
   // Start nudge: Today's facts and the remembered answers travel inside the guard config.
   // The push depends on the serialised payload, never on todayView objects (App re-renders
   // on every timer frame).
@@ -1056,10 +1078,10 @@ export default function App() {
   useEffect(() => {
     if (!guardSupported || !loaded || !guardLists) return;
     void pushGuardConfig({
-      ...buildGuardConfig(guardPrefs, guardTaskNow, guardTimer, guardLists, alwaysAllow, pausedUntil, startConfig),
+      ...buildGuardConfig({ ...guardPrefs, enabled: guardPrefs.enabled && !guardHeld }, guardTaskNow, guardTimer, guardLists, alwaysAllow, pausedUntil, startConfig),
       noReason: dot,
     });
-  }, [guardSupported, loaded, guardPrefs, guardTaskNow?.text, guardTaskNow?.done, guardTimer, guardLists, alwaysAllow, pausedUntil, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [guardSupported, loaded, guardPrefs, guardHeld, guardTaskNow?.text, guardTaskNow?.done, guardTimer, guardLists, alwaysAllow, pausedUntil, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!guardSupported) return;
     storeStartMemory(startMemory);
@@ -1240,6 +1262,7 @@ export default function App() {
   }
   function dotBegin(task: DotTask | null) {
     todayView.setActiveId(task?.source === "todoist" ? task.id : null);
+    setOwnOnClock(task?.source === "typed" || task?.source === "own" ? task.title : null);
     if (task?.source === "todoist" && task.ranked) {
       // The calendar, Ask and the start reminder read today's first task: keep them in step.
       if (todayView.three.state === "proposal") todayView.swapRow(0, task.ranked);
@@ -1292,6 +1315,7 @@ export default function App() {
   }
   function dotLeave() {
     todayView.setActiveId(null);
+    setOwnOnClock(null);
     dotNotes(clearFocused);
   }
   function dotSetDone(task: DotTask, done: boolean) {
@@ -1618,6 +1642,21 @@ export default function App() {
             blurNotes();
             updateNotes(addThought(notesNow.current, text));
           }}
+          guard={
+            guardSupported && guardLists
+              ? {
+                  ask: !guardPrefs.enabled && guardOffer === null,
+                  graceSecs: guardPrefs.graceSecs,
+                  answer: answerGuardOffer,
+                  allow: (apps) => {
+                    if (!guardTaskNow) return;
+                    const key = normalizeTaskKey(guardTaskNow.text);
+                    changeOverrides((o) => apps.reduce((all, app) => addOverride(all, key, { app }), o));
+                  },
+                  hold: setGuardHeld,
+                }
+              : null
+          }
           add={dotAdd}
         />
       )}

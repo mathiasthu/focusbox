@@ -22,6 +22,7 @@ import DayHabits from "./DayHabits";
 import DayPage, { type WholeDay } from "./DayPage";
 import DayRail from "./DayRail";
 import DoThis, { type FoundLine } from "./DoThis";
+import type { DriftGuard } from "./DriftOffer";
 import DotCore, { type Added, type Finished, type Mode, type StartTask } from "./DotCore";
 import { flyTo } from "./motion";
 import "./dot.css";
@@ -79,6 +80,8 @@ interface Props {
   undo: (t: DotTask) => void;
   leave: () => void;
   thought: (text: string) => void;
+  /** The focus guard, where there is one. */
+  guard: DriftGuard | null;
   add: (text: string) => Promise<Added>;
 }
 
@@ -469,6 +472,7 @@ export default function DotView(p: Props) {
             }}
             onLand={land}
             onThought={p.thought}
+            guard={p.guard}
             onAdd={async (text) => {
               if (!today || today.status?.todoist) return p.add(text);
               // The Today view is on but Todoist isn't connected: it stays here.

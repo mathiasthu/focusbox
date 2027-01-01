@@ -32,6 +32,7 @@ import {
   SettingsIcon,
 } from "../icons";
 import DotDial, { type Stage } from "./DotDial";
+import DriftOffer, { useDriftOffer, type DriftGuard } from "./DriftOffer";
 import Lengths from "./Lengths";
 import { fadeCopy, glide, rise, rowTops, shoot, shuffle, type Shot } from "./motion";
 
@@ -92,6 +93,8 @@ interface Props {
   /** Back on the start screen; the dot flies from here to its place on the day. */
   onLand: (f: Finished, from: DOMRect) => void;
   onThought: (text: string) => void;
+  /** The focus guard, to offer it while the clock runs. Null where there is none. */
+  guard: DriftGuard | null;
   onAdd: (text: string) => Promise<Added>;
   onMode: (m: Mode) => void;
 }
@@ -139,6 +142,7 @@ export default function DotCore(props: Props) {
   const core = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const flight = useRef<{ f: Finished; from: DOMRect } | null>(null);
+  const offer = useDriftOffer(props.guard);
 
   const live: Run | null = t.status === "set timer" ? null : (run ?? { task: null, kind: "task", beforeMs: 0 });
   const mode: Mode = ended
@@ -532,6 +536,7 @@ export default function DotCore(props: Props) {
                 )}
               </div>
             )}
+            {mode === "focus" && task && <DriftOffer offer={offer} />}
           </div>
         )}
 

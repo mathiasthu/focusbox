@@ -767,14 +767,14 @@ export interface GuardConfigPayload {
   noReason?: boolean;
 }
 
-/** The task the guard watches: an unfinished Focus line wins, else the title of the Today
- * task the timer runs on, else the Focus line as given. */
+/** The task the guard watches: an unfinished Focus line wins, else the title of the task the
+ * timer runs on (from Today, or typed on the start screen), else the Focus line as given. */
 export function guardTask(
   focus: { text: string; done: boolean } | null,
-  timerTodayTitle: string | null,
+  timerTitle: string | null,
 ): { text: string; done: boolean } | null {
   if (focus && !focus.done && focus.text.trim()) return focus;
-  if (timerTodayTitle && timerTodayTitle.trim()) return { text: timerTodayTitle.trim(), done: false };
+  if (timerTitle && timerTitle.trim()) return { text: timerTitle.trim(), done: false };
   return focus;
 }
 
@@ -887,6 +887,10 @@ export async function openAutomationSettings(): Promise<boolean> {
     return false;
   }
 }
+
+/** The browsers whose open tab the guard can read (BROWSERS in focusguard.rs). For these it judges the
+ * site, so the app itself is never offered as part of a task. */
+export const READABLE_BROWSERS = ["com.google.Chrome", "company.thebrowser.Browser", "com.apple.Safari"];
 
 /** Whether a status needs the user to do something. */
 export function automationMissing(status: AutomationStatus): boolean {
