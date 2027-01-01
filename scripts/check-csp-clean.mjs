@@ -77,6 +77,8 @@ for (const f of await jsFiles(DIST)) {
     // Allow same-origin-less relative usage + the two app hosts + localhost dev refs in comments.
     if (host === "api.focusbox.net" || host === "app.focusbox.net") continue;
     if (host.endsWith(".stripe.com") || host === "stripe.com") continue; // billing redirect target (allow-listed)
+    // Our own privacy page, opened in the browser from the Google question (GoogleAsk.tsx). This one address, not the host.
+    if (m[0] === "https://focusbox.net/privacy#google") continue;
     if (host === "localhost" || host === "127.0.0.1") continue;
     if (host.endsWith(".w3.org") || host.endsWith(".schema.org")) continue; // XML namespaces (TipTap/prosemirror)
     if (host === "react.dev") continue; // React minified error-message URLs (string literal, not a connect target)

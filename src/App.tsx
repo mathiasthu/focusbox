@@ -61,6 +61,7 @@ import FocusCard from "./components/FocusCard";
 import CrossedOffPrompt from "./components/CrossedOffPrompt";
 import type { SettingsSectionId } from "./lib/settingsSections";
 import UpdateBanner from "./components/UpdateBanner";
+import GoogleAsk from "./components/GoogleAsk";
 import NewTaskGuard from "./components/NewTaskGuard";
 import { checkAndDownload, restartToApply, updatesSupported } from "./lib/updater";
 import {
@@ -280,6 +281,8 @@ export default function App() {
   const [leftTab, setLeftTab] = useState<LeftTab>(getLeftTab);
   /** What to tell the user about connecting the calendar, or null. */
   const [calConnect, setCalConnect] = useState<string | null>(null);
+  /** What Focusbox asks Google for is on screen, before the sign-in opens. */
+  const [askGoogle, setAskGoogle] = useState(false);
   const calConnectSeq = useRef(0);
   const [menubarTimer, setMenubarTimer] = useState<boolean>(getMenubarTimer);
   const [chime, setChime] = useState<boolean>(getChime);
@@ -1361,8 +1364,15 @@ export default function App() {
     await restartApp();
   }
 
-  async function connectCalendar() {
+  // Every connect button asks first (GoogleAsk). Pressed again while the browser is waiting, it
+  // opens the sign-in once more.
+  function connectCalendar() {
     if (todayView.status?.google === "unavailable") return;
+    if (calConnect === CONNECT_WAITING) void signInToGoogle();
+    else setAskGoogle(true);
+  }
+  async function signInToGoogle() {
+    setAskGoogle(false);
     const my = ++calConnectSeq.current;
     setCalConnect(CONNECT_WAITING);
     let after: string | null = null;
@@ -1500,7 +1510,7 @@ export default function App() {
       }
       upNext={todayView.current}
       nowUntil={nowUntil}
-      onConnectCalendar={() => void connectCalendar()}
+      onConnectCalendar={connectCalendar}
       onICloud={openICloud}
       connectNote={calConnect}
       onClose={o.onClose}
@@ -1570,7 +1580,7 @@ export default function App() {
           whole={
             todayOn || showHabits
               ? {
-                  calendar: todayOn ? { today: todayView, onConnect: () => void connectCalendar(), onICloud: openICloud, connectNote: calConnect } : null,
+                  calendar: todayOn ? { today: todayView, onConnect: connectCalendar, onICloud: openICloud, connectNote: calConnect } : null,
                   tasks:
                     todayOn && todayView.status?.todoist
                       ? (open) => (
@@ -1630,7 +1640,7 @@ export default function App() {
           onSettings={() => openSettings()}
           onConnections={() => openSettings("connections")}
           onICloud={openICloud}
-          onConnectCalendar={() => void connectCalendar()}
+          onConnectCalendar={connectCalendar}
           connectNote={calConnect}
           notes={notesPane}
           lifted={updatePopup}
@@ -1904,6 +1914,7 @@ export default function App() {
       )}
 
       {guardStatsOpen && <GuardStats onClose={() => setGuardStatsOpen(false)} />}
+      {askGoogle && <GoogleAsk onContinue={() => void signInToGoogle()} onCancel={() => setAskGoogle(false)} />}
 
       {newTaskPrompt && (
         <NewTaskGuard

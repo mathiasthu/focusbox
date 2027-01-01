@@ -3,6 +3,7 @@ import { CONNECT_BOXES, errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStat
 import { getFirstProjects, storeFirstProjects, withFirstProject, withoutFirstProject, type DayStyle, type NotesMode, type TodayModel } from "../lib/todaySettings";
 import { NO_FIRST, type FirstProjects } from "../lib/todayRank";
 import Dropdown from "./Dropdown";
+import { GoogleAskText } from "./GoogleAsk";
 import { Chip } from "./FocusGuardSettings";
 import CalendarTargetSetting from "./CalendarTargetSetting";
 import ICloudSetting from "./ICloudSetting";
@@ -160,11 +161,14 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
   const [message, setMessage] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const connectSeq = useRef(0);
+  const connectButton = useRef<HTMLButtonElement>(null);
 
   // Not blocked while waiting: if the sign-in tab was closed, Connect again opens a new
   // one and the old wait ends ("cancelled", ignored here).
+  const [asking, setAsking] = useState(false);
   async function connect() {
     const my = ++connectSeq.current;
+    setAsking(false);
     setWaiting(true);
     setMessage("Finish signing in to Google in your browser…");
     try {
@@ -232,9 +236,26 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
           {GOOGLE_UNAVAILABLE}
         </button>
       ) : (
-        <button type="button" className="account__btn account__btn--primary" disabled={busy} onClick={() => void connect()}>
-          {waiting ? "Open Google again" : state === "reconnect" ? "Reconnect" : "Connect"}
-        </button>
+        !asking && (
+          <button
+            ref={connectButton}
+            type="button"
+            className="account__btn account__btn--primary"
+            disabled={busy}
+            onClick={() => (waiting ? void connect() : setAsking(true))}
+          >
+            {waiting ? "Open Google again" : state === "reconnect" ? "Reconnect" : "Connect"}
+          </button>
+        )
+      )}
+      {asking && (state === "disconnected" || state === "reconnect") && (
+        <GoogleAskText
+          onContinue={() => void connect()}
+          onCancel={() => {
+            setAsking(false);
+            requestAnimationFrame(() => connectButton.current?.focus({ preventScroll: true }));
+          }}
+        />
       )}
       {message && <span className="account__status today-settings__msg">{message}</span>}
     </div>

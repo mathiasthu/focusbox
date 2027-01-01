@@ -106,7 +106,7 @@ fn allowed(permission: &str) -> Vec<String> {
 /// The opener plugin compares the whole address with each entry as plain text, so a `*` in the
 /// host part also matches other sites.
 #[test]
-fn links_open_only_at_the_exact_stripe_addresses() {
+fn links_open_only_at_the_exact_addresses() {
     let entries: Vec<_> = allowed("opener:allow-open-url").iter().map(|u| glob::Pattern::new(u).unwrap()).collect();
     let opens = |url: &str| entries.iter().any(|p| p.matches(url));
     for good in [
@@ -114,6 +114,7 @@ fn links_open_only_at_the_exact_stripe_addresses() {
         "https://billing.stripe.com/p/session/test_a1",
         "https://buy.stripe.com/00w7sNcd1aCY6lEazB6g80O",
         "mailto:info@momentumminds.net",
+        "https://focusbox.net/privacy#google",
     ] {
         assert!(opens(good), "{good}");
     }
@@ -124,6 +125,8 @@ fn links_open_only_at_the_exact_stripe_addresses() {
         "https://checkout.stripe.com.example.org/",
         "https://dashboard.stripe.com/",
         "http://checkout.stripe.com/",
+        "https://focusbox.net/",
+        "https://focusbox.net/privacy#google/../x",
     ] {
         assert!(!opens(bad), "{bad}");
     }

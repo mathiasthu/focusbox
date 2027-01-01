@@ -4449,6 +4449,26 @@ p.nudge__heading {
   flex: 1 1 200px;
   min-width: 0;
 }
+/* What Focusbox asks Google for, before the sign-in opens (GoogleAsk.tsx) */
+.google-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 100%;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.google-ask p {
+  margin: 0;
+}
+.google-ask .account__btn {
+  scroll-margin-block: 56px;
+}
+.google-ask .account__link {
+  align-self: center;
+  margin-left: auto;
+}
 .today-settings__actions {
   display: flex;
   flex-wrap: wrap;
