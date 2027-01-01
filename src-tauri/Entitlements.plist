@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<!-- Signed builds use the hardened runtime, which blocks Apple Events without this:
-	     Spotify control and reading the active browser tab for the focus guard. -->
+	     reading the browser's tabs for the focus guard. -->
 	<key>com.apple.security.automation.apple-events</key>
 	<true/>
 </dict>
