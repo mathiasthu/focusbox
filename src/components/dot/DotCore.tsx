@@ -32,7 +32,7 @@ import {
   SettingsIcon,
 } from "../icons";
 import DotDial, { type Stage } from "./DotDial";
-import DriftOffer, { useDriftOffer, type DriftGuard } from "./DriftOffer";
+import DriftOffer, { isSaid, useDriftOffer, type DriftGuard } from "./DriftOffer";
 import Lengths from "./Lengths";
 import { fadeCopy, glide, rise, rowTops, shoot, shuffle, type Shot } from "./motion";
 
@@ -438,7 +438,9 @@ export default function DotCore(props: Props) {
   }, []);
   useLayoutEffect(() => {
     if (!inside.current || (document.activeElement && document.activeElement !== document.body)) return;
-    core.current?.querySelector<HTMLElement>("[data-main], .dt-hold .dt-dot")?.focus({ preventScroll: true });
+    // After the last answer to the offer that place is Pause: one more Enter may not finish the task.
+    const next = mode === "focus" && isSaid(offer.step) ? "[data-pause]" : "[data-main], .dt-hold .dt-dot";
+    core.current?.querySelector<HTMLElement>(next)?.focus({ preventScroll: true });
   });
 
   // ---- drawing --------------------------------------------------------------------------
@@ -521,7 +523,7 @@ export default function DotCore(props: Props) {
                     <CheckIcon size={18} /> Did it
                   </button>
                 )}
-                <button type="button" className="dt-quiet" onClick={t.status === "paused" ? t.resume : t.pause}>
+                <button type="button" className="dt-quiet" data-pause onClick={t.status === "paused" ? t.resume : t.pause}>
                   {t.status === "paused" ? <PlayIcon size={17} /> : <PauseIcon size={17} />}
                   {t.status === "paused" ? "Carry on" : "Pause"}
                 </button>

@@ -58,7 +58,7 @@ import { START_OFF } from "./startNudge";
 /** Nobody's projects: what everyone starts with. */
 const NONE: GuardProject[] = [];
 /** The businesses that were built in until v0.2.81, as they move into his list. */
-const HIS = oldGuardProjects(["luxvps"], false)!;
+const HIS = oldGuardProjects(["luxvps"])!;
 const sorted = (list: string[]) => [...list].sort();
 
 describe("normalizeTaskKey", () => {

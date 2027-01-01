@@ -68,7 +68,7 @@ const KEYWORDS: [string[], AllowList][] = [
 ];
 
 /** The words of a text, lower case, one space between them: "Acme: new logo!" is "acme new logo". */
-function plainWords(text: string): string {
+export function plainWords(text: string): string {
   return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
 }
 
@@ -945,7 +945,7 @@ export async function loadGuardLists(): Promise<GuardLists> {
   const overrides = await loadAllowOverrides();
   const saved = getGuardProjects();
   if (saved) return { overrides, projects: saved };
-  const old = oldGuardProjects(Object.keys(overrides), getGuardOffer() !== null);
+  const old = oldGuardProjects(Object.keys(overrides));
   if (old) storeGuardProjects(old);
   return { overrides, projects: old ?? [] };
 }

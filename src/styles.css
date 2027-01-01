@@ -2667,6 +2667,9 @@ body.col-resizing * {
   flex-wrap: wrap;
   gap: 6px;
 }
+.guard-chips:empty {
+  display: none;
+}
 .guard-chip {
   display: inline-flex;
   align-items: center;

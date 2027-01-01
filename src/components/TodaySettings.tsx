@@ -279,7 +279,7 @@ function FirstProjectsSetting({ first, onChange, names }: { first: FirstProjects
       </div>
       {free !== null &&
         (free.length === 0 ? (
-          <span className="setting__hint">No other projects with tasks in Todoist.</span>
+          <span className="setting__hint">{first.names.length ? "No other projects with tasks in Todoist." : "No projects with tasks in Todoist yet."}</span>
         ) : (
           <div className="account__row guard-settings__keyrow">
             <Dropdown ariaLabel="Todoist projects" value={pick} options={free.map((n) => ({ value: n, label: n }))} onChange={setPick} />
@@ -305,7 +305,7 @@ function FirstProjectsSetting({ first, onChange, names }: { first: FirstProjects
           ))}
         </div>
       )}
-      <span className="setting__hint">Their tasks come first when the priority is the same.</span>
+      <span className="setting__hint">Projects from Todoist. Their tasks come first when the priority is the same.</span>
     </div>
   );
 }

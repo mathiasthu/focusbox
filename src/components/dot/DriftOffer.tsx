@@ -3,7 +3,6 @@
 // to it, and, when macOS still has to say yes to it, reading the browser's tabs.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  automationAdvice,
   automationMissing,
   blockedBrowser,
   guardAutomationStatus,
@@ -18,6 +17,7 @@ import { CheckIcon } from "../icons";
 
 /** The focus guard, as far as the offer needs it. App.tsx owns it. */
 export interface DriftGuard {
+  on: boolean;
   /** It is off, and the offer was never answered. */
   ask: boolean;
   graceSecs: number;
@@ -29,19 +29,24 @@ export interface DriftGuard {
   hold: (on: boolean) => void;
 }
 
-type Step = "offer" | "apps" | "site" | "on" | "later";
+/** The last three are one line that goes by itself. "partly": on, but the browser's tabs can't be read. */
+type Step = "offer" | "apps" | "site" | "on" | "partly" | "later";
 
 /** The guard waits this long after the last press. Someone who walks off halfway said yes after all. */
 const HOLD_MS = 2 * 60_000;
-const SAID_MS = 5000;
+const SAID_MS = 7000;
 const FADE_MS = 250;
 /** A browser that hangs may not hold up the next step. */
 const STATUS_MS = 1500;
+/** The second half of a double click lands on the next step: it isn't an answer to that one. */
+const DOUBLE_MS = 400;
 
 export interface Offer {
   step: Step | null;
   graceSecs: number;
   apps: AllowedApp[];
+  /** A browser is running that is not among the apps, because its sites count one by one. */
+  sites: boolean;
   picked: string[];
   browser: AutomationTarget | null;
   going: boolean;
@@ -52,12 +57,16 @@ export interface Offer {
   skip: () => void;
 }
 
+/** Whether the questions are over and only the last line shows. */
+export const isSaid = (step: Step | null) => step === "on" || step === "partly" || step === "later";
+
 /** Where the offer is. Kept outside the screen it is drawn on, so a block that ends in the middle
  *  of it doesn't lose the rest. */
 export function useDriftOffer(guard: DriftGuard | null): Offer {
   /** Null = nothing asked yet, or all of it done. */
   const [at, setAt] = useState<Step | null>(null);
   const [apps, setApps] = useState<AllowedApp[]>([]);
+  const [withSites, setWithSites] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [asked, setAsked] = useState<AutomationTarget | null>(null);
   const [presses, setPresses] = useState(0);
@@ -66,8 +75,13 @@ export function useDriftOffer(guard: DriftGuard | null): Offer {
   const guardNow = useRef(guard);
   guardNow.current = guard;
 
-  const said = at === "on" || at === "later";
+  const said = isSaid(at);
   const answering = at !== null && !said;
+  // Turned off in Settings with questions still open: they have nothing left to be about.
+  const on = !!guard?.on;
+  useEffect(() => {
+    if (answering && !on) setAt(null);
+  }, [answering, on]);
   useEffect(() => {
     if (!answering) return;
     guardNow.current?.hold(true);
@@ -117,6 +131,7 @@ export function useDriftOffer(guard: DriftGuard | null): Offer {
     step: at ?? (guard?.ask ? "offer" : null),
     graceSecs: guard?.graceSecs ?? 30,
     apps,
+    sites: withSites,
     picked,
     browser,
     going,
@@ -131,8 +146,10 @@ export function useDriftOffer(guard: DriftGuard | null): Offer {
         guard?.answer(true);
         setAt("offer");
         // A whole browser would allow every site in it, and its tabs can be read.
-        const usable = (await guardRunningApps()).filter((a) => !READABLE_BROWSERS.includes(a.bundleId));
+        const running = await guardRunningApps();
+        const usable = running.filter((a) => !READABLE_BROWSERS.includes(a.bundleId));
         setApps(usable);
+        setWithSites(usable.length < running.length);
         setPicked([]);
         if (usable.length) setAt("apps");
         else await sites();
@@ -151,7 +168,7 @@ export function useDriftOffer(guard: DriftGuard | null): Offer {
       press(async () => {
         if (browser) await fixAutomation(browser, refresh);
       }),
-    skip: () => setAt("on"),
+    skip: () => setAt("partly"),
   };
 }
 
@@ -161,8 +178,10 @@ export default function DriftOffer({ offer }: { offer: Offer }) {
   // The pressed button goes with its step. When the keyboard was on it, it goes on in the next one.
   const was = useRef(step);
   const inside = useRef(false);
+  const since = useRef(performance.now());
   if (was.current !== step) {
     was.current = step;
+    since.current = performance.now();
     inside.current = !!box.current?.contains(document.activeElement);
   }
   useLayoutEffect(() => {
@@ -172,7 +191,16 @@ export default function DriftOffer({ offer }: { offer: Offer }) {
 
   if (!step) return null;
   const ask = (question: string, rest: ReactNode) => (
-    <div className={`dt-offer dt-offer--${step}`} key={step} ref={box} role="group" aria-labelledby="dt-offer-q">
+    <div
+      className={`dt-offer dt-offer--${step}`}
+      key={step}
+      ref={box}
+      role="group"
+      aria-labelledby="dt-offer-q"
+      onClickCapture={(e) => {
+        if (performance.now() - since.current < DOUBLE_MS) e.stopPropagation();
+      }}
+    >
       <p className="dt-offer__q" id="dt-offer-q">
         {question}
       </p>
@@ -184,7 +212,7 @@ export default function DriftOffer({ offer }: { offer: Offer }) {
     return ask(
       "Want a nudge if you drift off?",
       <>
-        <p className="dt-offer__sub">After {after} in another app or on another site, Focusbox asks if it's part of the task.</p>
+        <p className="dt-offer__sub">After {after} in another app or on another site, Focusbox covers the screen and asks if it's part of the task.</p>
         <div className="dt-offer__acts">
           <button type="button" className="dt-btn" onClick={() => offer.answer(true)}>
             Yes, ask me
@@ -198,7 +226,7 @@ export default function DriftOffer({ offer }: { offer: Offer }) {
   }
   if (step === "apps") {
     return ask(
-      "Which of these do you need for this task?",
+      "Which apps do you need for this task?",
       <>
         <div className="dt-offer__apps" role="group" aria-labelledby="dt-offer-q">
           {offer.apps.map((a) => (
@@ -211,22 +239,28 @@ export default function DriftOffer({ offer }: { offer: Offer }) {
           ))}
         </div>
         <div className="dt-offer__end">
-          <p className="dt-offer__sub">Focusbox asks about the rest.</p>
+          <p className="dt-offer__sub">Focusbox asks about the rest{offer.sites && ", and per site in your browser"}.</p>
           <button type="button" className="dt-btn" onClick={offer.done}>
-            Done
+            That's all
           </button>
         </div>
       </>,
     );
   }
   if (step === "site" && offer.browser) {
+    const { name } = offer.browser;
+    const no = offer.browser.status === "denied";
     return ask(
-      "To see which site you're on, your Mac asks for permission once.",
+      no ? "Focusbox can't see which site you're on." : `Can Focusbox see which site is open in ${name}?`,
       <>
-        <p className="dt-offer__sub">{automationAdvice(offer.browser)}</p>
+        <p className="dt-offer__sub">
+          {no
+            ? `In System Settings, under Automation, turn on ${name} for Focusbox.`
+            : "It only reads the addresses of your tabs. Click Allow, then say yes when your Mac asks."}
+        </p>
         <div className="dt-offer__acts">
           <button type="button" className="dt-btn" onClick={offer.allow}>
-            {offer.browser.status === "denied" ? "Open System Settings" : "Allow"}
+            {no ? "Open System Settings" : "Allow"}
           </button>
           <button type="button" className="dt-quiet" onClick={offer.skip}>
             Later
@@ -237,7 +271,11 @@ export default function DriftOffer({ offer }: { offer: Offer }) {
   }
   return (
     <p className={`dt-offer dt-offer--said${offer.going ? " is-going" : ""}`} key={step} role="status">
-      {step === "later" ? "You can turn it on later in Settings." : "It's on. You can change it in Settings."}
+      {step === "later"
+        ? "You can turn it on later in Settings, under Focus guard."
+        : step === "partly"
+          ? `It's on for apps. For websites, allow ${offer.browser?.name ?? "your browser"} later in Settings, under Focus guard.`
+          : "It's on. After this block you can change it in Settings, under Focus guard."}
     </p>
   );
 }

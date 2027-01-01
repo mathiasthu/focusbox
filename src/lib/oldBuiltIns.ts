@@ -8,7 +8,7 @@
 // todaySettings.ts) and its test, once his Mac has run a version that has it: from then on both
 // lists are saved there, under "focusbox-guard-projects" and "focusbox-today-first".
 import type { GuardProject } from "./focusGuard";
-import type { FirstProjects } from "./todayRank";
+import { MAKES_MONEY, type FirstProjects } from "./todayRank";
 
 const CLAUDE_APP = "com.anthropic.claudefordesktop";
 
@@ -30,23 +30,31 @@ const guardProjects = (): GuardProject[] => [
   },
 ];
 
-const NAMED = /(?:^|[^\p{L}\p{N}])(?:luxvps|momentumminds)(?![\p{L}\p{N}])/iu;
-const NAMED_LOOSELY = /(?:^|[^\p{L}\p{N}])momentum(?![\p{L}\p{N}])/iu;
+// "Momentum" alone is an ordinary word: someone else's "keep the momentum" may not bring them.
+const NAMED = /(?:^|[^\p{L}\p{N}])(?:luxvps|momentum ?minds)(?![\p{L}\p{N}])/iu;
+// The tasks Today showed last, and the projects that go first once they have moved over (below).
+const TODAY_KEYS = ["focusbox-today-cache-v3", "focusbox-today-first"];
+const IN_TODAY = new RegExp(`"project":"\\s*(?:luxvps|momentum minds)\\s*"|"why":"${MAKES_MONEY}"`, "i");
+
+function inToday(): boolean {
+  try {
+    return TODAY_KEYS.some((k) => IN_TODAY.test(localStorage.getItem(k) ?? ""));
+  } catch {
+    return false;
+  }
+}
 
 /**
- * The guard's old rules, when one of the tasks something was allowed for names a business. Null
- * without such a task.
- *
- * "Momentum" is also an ordinary word. It counts on an app that had the guard before this version.
- * `guardIsNew` says it didn't: then it is someone else's "keep the momentum".
+ * The guard's old rules, when this app was used for one of the businesses: a task something was
+ * allowed for names it, or it is a project in Todoist. Null without such a sign.
  */
-export function oldGuardProjects(tasks: string[], guardIsNew: boolean): GuardProject[] | null {
-  return tasks.some((t) => NAMED.test(t) || (!guardIsNew && NAMED_LOOSELY.test(t))) ? guardProjects() : null;
+export function oldGuardProjects(tasks: string[]): GuardProject[] | null {
+  return tasks.some((t) => NAMED.test(t)) || inToday() ? guardProjects() : null;
 }
 
 /** The projects that went first, when a task in Todoist sits in one of them. Null without one. */
 export function oldFirstProjects(tasks: { project: string }[]): FirstProjects | null {
   const names = ["Luxvps", "Momentum Minds"];
   const mine = names.map((n) => n.toLowerCase());
-  return tasks.some((t) => mine.includes(t.project.trim().toLowerCase())) ? { names, why: "Makes money" } : null;
+  return tasks.some((t) => mine.includes(t.project.trim().toLowerCase())) ? { names, why: MAKES_MONEY } : null;
 }

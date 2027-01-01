@@ -177,8 +177,10 @@ describe("prompts", () => {
     const s = rankSystemPrompt({ names: ["Luxvps", "Momentum Minds"], why: "Makes money" });
     expect(s.indexOf("deadline or money")).toBeLessThan(s.indexOf("waiting"));
     expect(s.indexOf("waiting")).toBeLessThan(s.indexOf("priority P1"));
-    expect(s.indexOf("priority P1")).toBeLessThan(s.indexOf("these projects first"));
-    expect(s).toContain("4. within the same priority, tasks from these projects first: Luxvps, Momentum Minds;\n5. it has been overdue the longest.");
+    expect(s.indexOf("priority P1")).toBeLessThan(s.indexOf("make money"));
+    // Word for word what v0.2.81 sent, for the person whose projects were built in.
+    expect(s).toContain("4. within the same priority, tasks that make money (projects Luxvps, Momentum Minds) first;\n5. it has been overdue the longest.");
+    expect(rankSystemPrompt({ names: ["Studio", "Garden"], why: "Goes first" })).toContain("4. within the same priority, tasks from these projects first: Studio, Garden;\n5. ");
     expect(s).toContain("at most 12 words");
     expect(s).toContain("first_step");
     expect(s).not.toContain("rewrite it");

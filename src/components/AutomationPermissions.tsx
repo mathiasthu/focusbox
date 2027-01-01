@@ -47,12 +47,12 @@ export function useAutomationStatus(enabled: boolean) {
   return { targets, refresh };
 }
 
-/** Never asked: show the macOS prompt. Switched off: only System Settings can undo that. */
+/** Never asked: show the macOS prompt. Switched off: only System Settings can undo that. Whoever says
+ *  no to the prompt is left alone; from then on the button says that it opens System Settings. */
 export async function fixAutomation(t: AutomationTarget, refresh: (askFor?: string) => Promise<AutomationTarget[]>) {
   if (t.status === "needs_consent") {
     const after = await refresh(t.bundleId);
-    const now = after.find((a) => a.bundleId === t.bundleId);
-    if (now && now.status !== "denied") return;
+    if (after.some((a) => a.bundleId === t.bundleId)) return;
   }
   await openAutomationSettings();
 }

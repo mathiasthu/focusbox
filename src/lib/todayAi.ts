@@ -23,6 +23,7 @@ import {
   type FirstProjects,
   type RankedTask,
   type TodayTask,
+  MAKES_MONEY,
 } from "./todayRank";
 
 /** At most this many tasks go to Claude, best-first by the local sort. */
@@ -103,11 +104,12 @@ export const RANK_SCHEMA = {
 } as const;
 
 export function rankSystemPrompt(first: FirstProjects = NO_FIRST): string {
+  const names = first.names.map((n) => cell(n, 40)).join(", ");
   const rules = [
     "a deadline or money is at risk",
     "someone else is waiting on it",
     "priority P1, then P2, then P3, then P4",
-    ...(first.names.length ? [`within the same priority, tasks from these projects first: ${first.names.map((n) => cell(n, 40)).join(", ")}`] : []),
+    ...(names ? [`within the same priority, ${first.why === MAKES_MONEY ? `tasks that make money (projects ${names}) first` : `tasks from these projects first: ${names}`}`] : []),
     "it has been overdue the longest",
   ];
   return [

@@ -52,6 +52,8 @@ export interface FirstProjects {
   why: string;
 }
 export const NO_FIRST: FirstProjects = { names: [], why: "Goes first" };
+/** The reason that came over from v0.2.81 with the projects that were built in (oldBuiltIns.ts). */
+export const MAKES_MONEY = "Makes money";
 export const TOP_N = 5;
 export const REASON_MAX_WORDS = 12;
 export const FIRST_STEP_MAX_WORDS = 10;

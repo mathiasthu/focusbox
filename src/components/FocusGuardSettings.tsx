@@ -13,6 +13,7 @@ import {
   formatClock,
   guardRunningApps,
   PAUSE_OPTIONS,
+  plainWords,
   projectsIn,
   removeAdded,
   removeAlwaysApp,
@@ -174,10 +175,12 @@ function AlwaysAllowed({ extras }: { extras: GuardExtras }) {
 function ProjectChips({ p, list, set }: { p: GuardProject; list: GuardProject[]; set: (next: GuardProject[]) => void }) {
   const trim = (what: Parameters<typeof trimGuardProject>[2]) => set(trimGuardProject(list, p.name, what));
   const extra = p.hints || p.replies;
+  // A project that goes by its own name only needs no chip to say so.
+  const words = p.words.length === 1 && p.words[0] === plainWords(p.name) ? [] : p.words;
   return (
     <>
       <div className="guard-chips">
-        {p.words.map((w) => (
+        {words.map((w) => (
           // The last word stays: without one no task would name the project.
           <Chip key={`w-${w}`} label={`"${w}"`} title="A word in the task name" onRemove={p.words.length > 1 ? () => trim({ word: w }) : undefined} />
         ))}
@@ -236,7 +239,9 @@ function YourProjects({ extras }: { extras: GuardExtras }) {
   return (
     <div className="guard-settings__allow">
       <span className="guard-settings__label">Your projects</span>
-      <span className="setting__hint">Tasks that name a project share its sites, and what you allow on the nudge.</span>
+      <span className="setting__hint">
+        When a task has the project's name in it, the project's sites are allowed. So is anything you said yes to in another task of that project.
+      </span>
       {list.map((p) => (
         <div key={p.name} className="guard-project">
           <div className="setting__row">

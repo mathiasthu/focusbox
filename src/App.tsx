@@ -683,10 +683,10 @@ export default function App() {
     if (yes) setGuardPrefs((p) => (p.enabled ? p : { ...p, enabled: true }));
   }
   // On without the offer (in Settings, or since before there was one): nothing left to offer, also not
-  // after it is turned off again. Waits for the lists: the old rules look at this answer (oldBuiltIns.ts).
+  // after it is turned off again.
   useEffect(() => {
-    if (guardOn && guardLists && guardOffer !== "yes") answerGuardOffer(true);
-  }, [guardOn, guardLists, guardOffer]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (guardOn && guardOffer !== "yes") answerGuardOffer(true);
+  }, [guardOn, guardOffer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep the Rust watcher's picture current. Also runs on mount, which matters: the Rust
   // side starts from "off" on every launch and only learns the real state from here.
@@ -1645,6 +1645,7 @@ export default function App() {
           guard={
             guardSupported && guardLists
               ? {
+                  on: guardPrefs.enabled,
                   ask: !guardPrefs.enabled && guardOffer === null,
                   graceSecs: guardPrefs.graceSecs,
                   answer: answerGuardOffer,

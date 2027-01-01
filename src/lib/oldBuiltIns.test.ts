@@ -17,6 +17,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 const PROJECTS = "focusbox-guard-projects";
 const FIRST = "focusbox-today-first";
+/** The tasks Today showed last, as v0.2.81 kept them. */
+const CACHE = "focusbox-today-cache-v3";
+const today = (...projects: string[]) =>
+  JSON.stringify({ day: "2027-01-01", ranked: projects.map((project, i) => ({ task: { id: `${i}`, content: "Some task", project }, title: "Some task", reason: "" })), source: "local" });
 
 /** A start of the app on a Mac that has this saved. */
 async function start(overrides: AllowOverrides | null) {
@@ -100,12 +104,13 @@ describe("the focus guard's rules", () => {
     expect(again.lists.projects.map((p) => p.name)).toEqual(["Luxvps", "Momentum"]);
   });
 
-  it.each(["luxvps poster", "momentum minds poster", "footer of momentumminds.net", "the momentum"])("a task called %s is enough", async (task) => {
+  it.each(["luxvps poster", "momentum minds poster", "footer of momentumminds.net"])("a task called %s is enough", async (task) => {
     expect((await start({ [task]: allow("a.com") })).lists.projects).toHaveLength(2);
   });
 
   it("a stranger gets nothing, and nothing is written", async () => {
-    const saved: (AllowOverrides | null)[] = [null, {}, { "send dms": allow("a.com") }, { "luxvpsish momentums": allow("a.com") }];
+    const saved: (AllowOverrides | null)[] = [null, {}, { "send dms": allow("a.com") }, { "luxvpsish momentums": allow("a.com") }, { "keep the momentum": allow("a.com") }];
+    localStorage.setItem(CACHE, today("Momentum", "Home"));
     for (const o of saved) {
       const g = await start(o);
       expect(g.lists.projects).toEqual([]);
@@ -121,10 +126,22 @@ describe("the focus guard's rules", () => {
     expect((await start({ "luxvps poster": allow("a.com") })).lists.projects).toHaveLength(2);
   });
 
-  it("'momentum' is also just a word: on a Mac where the guard is new it brings nothing", async () => {
-    localStorage.setItem("focusbox-guard-offer", "yes");
-    expect((await start({ "keep the momentum": allow("a.com") })).lists.projects).toEqual([]);
-    expect((await start({ "luxvps poster": allow("a.com") })).lists.projects).toHaveLength(2);
+  it.each(["Luxvps", " momentum minds "])("so is a task in the Todoist project '%s' among the ones Today showed last", async (project) => {
+    localStorage.setItem(CACHE, today("Home", project));
+    expect((await start({ "send dms": allow("a.com") })).lists.projects).toHaveLength(2);
+  });
+
+  it("a title can't pass for a project", async () => {
+    localStorage.setItem(CACHE, today("Home").replace("Some task", JSON.stringify('"project":"Luxvps"').slice(1, -1)));
+    expect(JSON.parse(localStorage.getItem(CACHE)!).ranked[0].task.content).toBe('"project":"Luxvps"');
+    expect((await start(null)).lists.projects).toEqual([]);
+  });
+
+  it("without any of that at the first start, they come once the order of the tasks has moved", async () => {
+    const g = await start(null);
+    expect(g.lists.projects).toEqual([]);
+    g.firstProjectsFor([{ project: "Luxvps" }]);
+    expect((await start(null)).lists.projects).toHaveLength(2);
   });
 
   it("once the list is changed or emptied they never come back", async () => {
@@ -196,6 +213,7 @@ describe("log out and erase", () => {
     (globalThis as Record<string, unknown>).document ??= { addEventListener: () => {}, visibilityState: "visible" };
     const g = await start({ "luxvps poster": allow("a.com") });
     g.storeFirstProjects(g.withFirstProject({ names: [], why: "Goes first" }, "Home"));
+    localStorage.setItem(CACHE, today("Luxvps"));
     expect([localStorage.getItem(PROJECTS), localStorage.getItem(FIRST)]).not.toContain(null);
     const { eraseDevice } = await import("./eraseDevice");
     await eraseDevice({ includeKeys: false, allAccounts: false });

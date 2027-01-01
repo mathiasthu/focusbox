@@ -9,7 +9,7 @@ import DriftOffer, { type Offer } from "./DriftOffer";
 
 const nothing = () => {};
 const offer = (o: Partial<Offer>): Offer => ({
-  step: "offer", graceSecs: 30, apps: [], picked: [], browser: null, going: false,
+  step: "offer", graceSecs: 30, apps: [], sites: false, picked: [], browser: null, going: false,
   answer: nothing, toggle: nothing, done: nothing, allow: nothing, skip: nothing, ...o,
 });
 const html = (o: Partial<Offer>) => renderToStaticMarkup(createElement(DriftOffer, { offer: offer(o) }));
@@ -19,7 +19,7 @@ const text = (o: Partial<Offer>) =>
 describe("the offer on the focus screen", () => {
   it("asks once, in these words", () => {
     expect(text({})).toBe(
-      "Want a nudge if you drift off?|After 30 seconds in another app or on another site, Focusbox asks if it's part of the task.|Yes, ask me|No thanks",
+      "Want a nudge if you drift off?|After 30 seconds in another app or on another site, Focusbox covers the screen and asks if it's part of the task.|Yes, ask me|No thanks",
     );
     // The time is the one that is set, in case it was changed before.
     expect(text({ graceSecs: 60 })).toContain("After 1 minute in another app");
@@ -29,23 +29,28 @@ describe("the offer on the focus screen", () => {
 
   it("lists the running apps with none picked", () => {
     const apps = [{ bundleId: "com.example.writer", name: "Paper Writer" }, { bundleId: "com.example.sketch", name: "Pixel Sketch" }];
-    expect(text({ step: "apps", apps })).toBe("Which of these do you need for this task?|Paper Writer|Pixel Sketch|Focusbox asks about the rest.|Done");
+    expect(text({ step: "apps", apps })).toBe("Which apps do you need for this task?|Paper Writer|Pixel Sketch|Focusbox asks about the rest.|That's all");
+    // A browser is not in the list: say why not.
+    expect(text({ step: "apps", apps, sites: true })).toContain("|Focusbox asks about the rest, and per site in your browser.|");
     expect(html({ step: "apps", apps })).not.toContain('aria-pressed="true"');
     expect(html({ step: "apps", apps, picked: ["com.example.sketch"] })).toMatch(/aria-pressed="true".*?Pixel Sketch/);
   });
 
-  it("says why macOS asks, and what to do about it", () => {
+  it("says what it reads in which browser, and after a no where to allow it", () => {
     const browser = { bundleId: "com.google.Chrome", name: "Google Chrome", purpose: "browser" as const };
-    const asks = "To see which site you're on, your Mac asks for permission once.";
-    expect(text({ step: "site", browser: { ...browser, status: "needs_consent" } })).toBe(`${asks}|Click Allow, then OK in the macOS prompt.|Allow|Later`);
-    const denied = text({ step: "site", browser: { ...browser, status: "denied" } });
-    expect(denied).toContain("turn on Google Chrome.");
-    expect(denied).toContain("|Open System Settings|Later");
+    expect(text({ step: "site", browser: { ...browser, status: "needs_consent" } })).toBe(
+      "Can Focusbox see which site is open in Google Chrome?|It only reads the addresses of your tabs. Click Allow, then say yes when your Mac asks.|Allow|Later",
+    );
+    expect(text({ step: "site", browser: { ...browser, status: "denied" } })).toBe(
+      "Focusbox can't see which site you're on.|In System Settings, under Automation, turn on Google Chrome for Focusbox.|Open System Settings|Later",
+    );
+    // Put off: it may not say that all of it is on.
+    expect(text({ step: "partly", browser: { ...browser, status: "needs_consent" } })).toBe("It's on for apps. For websites, allow Google Chrome later in Settings, under Focus guard.");
   });
 
   it("ends with one line", () => {
-    expect(text({ step: "on" })).toBe("It's on. You can change it in Settings.");
-    expect(text({ step: "later" })).toBe("You can turn it on later in Settings.");
+    expect(text({ step: "on" })).toBe("It's on. After this block you can change it in Settings, under Focus guard.");
+    expect(text({ step: "later" })).toBe("You can turn it on later in Settings, under Focus guard.");
   });
 });
 
