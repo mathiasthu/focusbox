@@ -96,3 +96,25 @@ describe.skipIf(process.platform === "win32")("publishing a release", () => {
     expect(publish({ digest: "sha256:0" })).toMatchObject({ ok: false, sent: "" });
   });
 });
+
+describe("the text on the download page", () => {
+  const yml = readFileSync(".github/workflows/build-apps.yml", "utf8");
+  const text = /^ {2}RELEASE_BODY: \|\n((?: {4}.*\n|\n)+)/m.exec(yml)![1].replace(/^ {4}/gm, "").trim();
+
+  it("says what it is, then how to open it on a Mac and on Windows, and why there is a warning", () => {
+    const order = [
+      "calendar", "Is this part of the task?", "drag Focusbox to Applications", "Click Done", "Privacy & Security", "Open Anyway", "password",
+      "Windows 11", "More info, then Run anyway", "Smart App Control", "isn't registered with Apple or Microsoft", "updates itself", "https://app.focusbox.net",
+    ].map((part) => text.indexOf(part));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // Apple took this way out in macOS Sequoia.
+    expect(text).not.toMatch(/right.click/i);
+  });
+
+  it("the checksums go under it", () => {
+    const r = publish({ body: text });
+    expect(r.ok).toBe(true);
+    expect(r.sent).toContain(`${text}\n\n**Checksums (SHA-256)**`);
+  });
+});

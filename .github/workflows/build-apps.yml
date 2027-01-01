@@ -26,19 +26,36 @@ on:
 cache-mode: none
 
 env:
+  # What people read on the download page. One line per paragraph: GitHub shows every line break here.
+  # scripts/publish-release.sh adds the checksums under it.
   RELEASE_BODY: |
-    Focusbox — minimal countdown timer + tasks + notes.
+    Focusbox puts your calendar, your tasks and a focus timer in one window. On a Mac it can also ask "Is this part of the task?" when you drift off to another app or site.
 
-    **Windows 11:** download the `*-setup.exe` and run it. SmartScreen may
-    warn the first time → **More info → Run anyway** (unsigned, not unsafe).
-    WebView2 is already built into Windows 11.
+    **Mac with Apple silicon (M1 or newer)**
 
-    **macOS (Apple Silicon):** download the `.dmg`, drag Focusbox to
-    Applications. The app is unsigned, so the first launch needs a
-    right-click → **Open** (or run `xattr -cr /Applications/Focusbox.app`).
+    1. Download the file ending in `aarch64.dmg`, open it and drag Focusbox to Applications.
+    2. Open Focusbox once. Your Mac says it can't check the app. Click Done to close that message.
+    3. Open System Settings, then Privacy & Security. Scroll down and click Open Anyway.
+    4. Confirm it and enter your password. From then on Focusbox opens like any other app.
 
-    Once installed, Focusbox keeps itself up to date — it checks on launch and
-    offers a one-click "restart to update".
+    **Windows 11**
+
+    1. Download the file ending in `x64-setup.exe` and run it.
+    2. If Windows shows a warning, click More info, then Run anyway.
+
+    A PC with Smart App Control turned on can block Focusbox. Windows has no way to allow a single app there.
+
+    **Why there is a warning**
+
+    Focusbox isn't registered with Apple or Microsoft yet, so they can't tell who made it.
+
+    **Updates**
+
+    Focusbox updates itself. It gets a new version on its own and asks before it restarts.
+
+    **In your browser**
+
+    There is also a browser version: https://app.focusbox.net. It has the timer, tasks and notes, without your calendar.
 
 jobs:
   # Tests and the CSP gate run BEFORE anything is signed, and they run without any
