@@ -23,7 +23,7 @@ export function useLeftDrawer(enabled: boolean): { open: boolean; toggle: () => 
     document.querySelector(".today-cal__now")?.scrollIntoView({ block: "center" });
     const onDown = (e: PointerEvent) => {
       const t = e.target as Element | null;
-      if (!t?.closest?.(".app__today, .today-pill, .cal-card, .undo-toast")) setOpen(false);
+      if (!t?.closest?.(".app__today, .today-pill, .cal-card, .undo-toast, .google-dialog")) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) setOpen(false);

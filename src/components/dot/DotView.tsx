@@ -252,7 +252,7 @@ export default function DotView(p: Props) {
     };
     const down = (e: PointerEvent) => {
       const t = e.target as Element | null;
-      if (!t?.closest?.(`.dt-${over ? "notes" : drawer}, .cal-card, .detail, .undo-toast, .modal-backdrop, .habit__menu, .schedule-menu`)) closeDrawer();
+      if (!t?.closest?.(`.dt-${over ? "notes" : drawer}, .cal-card, .detail, .undo-toast, .modal-backdrop, .google-dialog, .habit__menu, .schedule-menu`)) closeDrawer();
     };
     window.addEventListener("keydown", key);
     document.addEventListener("pointerdown", down);

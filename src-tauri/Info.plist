@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>When Focus guard is on, Focusbox reads the addresses of your browser tabs to tell whether the site you are on is part of your task. They stay on this Mac.</string>
+	<string>Focusbox reads the addresses of your browser tabs to tell whether the site you are on is part of your task, and whether you are in a call. They stay on this Mac.</string>
 </dict>
 </plist>

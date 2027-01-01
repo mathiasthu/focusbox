@@ -11,6 +11,7 @@ import {
   type AllowedApp,
   type AutomationTarget,
 } from "../../lib/focusGuard";
+import { isSecondHalf } from "../../lib/doublePress";
 import { minuteWord } from "../../lib/dotDial";
 import { fixAutomation, useAutomationStatus } from "../AutomationPermissions";
 import { CheckIcon } from "../icons";
@@ -38,8 +39,6 @@ const SAID_MS = 7000;
 const FADE_MS = 250;
 /** A browser that hangs may not hold up the next step. */
 const STATUS_MS = 1500;
-/** The second half of a double click lands on the next step: it isn't an answer to that one. */
-const DOUBLE_MS = 400;
 
 export interface Offer {
   step: Step | null;
@@ -61,8 +60,8 @@ export interface Offer {
 export const isSaid = (step: Step | null) => step === "on" || step === "partly" || step === "later";
 
 /** Where the offer is. Kept outside the screen it is drawn on, so a block that ends in the middle
- *  of it doesn't lose the rest. */
-export function useDriftOffer(guard: DriftGuard | null): Offer {
+ *  of it doesn't lose the rest. `taskKey`: the task on the clock, which the picked apps are for. */
+export function useDriftOffer(guard: DriftGuard | null, taskKey: string | null): Offer {
   /** Null = nothing asked yet, or all of it done. */
   const [at, setAt] = useState<Step | null>(null);
   const [apps, setApps] = useState<AllowedApp[]>([]);
@@ -74,6 +73,8 @@ export function useDriftOffer(guard: DriftGuard | null): Offer {
   const busy = useRef(false);
   const guardNow = useRef(guard);
   guardNow.current = guard;
+
+  useEffect(() => setPicked([]), [taskKey]);
 
   const said = isSaid(at);
   const answering = at !== null && !said;
@@ -108,9 +109,10 @@ export function useDriftOffer(guard: DriftGuard | null): Offer {
   const { targets, refresh } = useAutomationStatus(at === "site");
   const browser = targets.find((t) => t.bundleId === asked?.bundleId) ?? asked;
   const seen = !!browser && !automationMissing(browser.status);
+  // This browser is settled. Each one has its own permission, so there may be another to ask about.
   useEffect(() => {
-    if (at === "site" && seen) setAt("on");
-  }, [at, seen]);
+    if (at === "site" && seen) void sites();
+  }, [at, seen, asked?.bundleId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** One press at a time: what follows it may take a moment. */
   const press = (what: () => Promise<void>) => {
@@ -174,31 +176,33 @@ export function useDriftOffer(guard: DriftGuard | null): Offer {
 
 export default function DriftOffer({ offer }: { offer: Offer }) {
   const { step } = offer;
+  /** A second browser is a question of its own. */
+  const id = step === "site" ? `site ${offer.browser?.bundleId}` : step;
   const box = useRef<HTMLDivElement>(null);
   // The pressed button goes with its step. When the keyboard was on it, it goes on in the next one.
-  const was = useRef(step);
+  const was = useRef(id);
   const inside = useRef(false);
   const since = useRef(performance.now());
-  if (was.current !== step) {
-    was.current = step;
+  if (was.current !== id) {
+    was.current = id;
     since.current = performance.now();
     inside.current = !!box.current?.contains(document.activeElement);
   }
   useLayoutEffect(() => {
     if (inside.current) box.current?.querySelector("button")?.focus({ preventScroll: true });
     inside.current = false;
-  }, [step]);
+  }, [id]);
 
   if (!step) return null;
   const ask = (question: string, rest: ReactNode) => (
     <div
       className={`dt-offer dt-offer--${step}`}
-      key={step}
+      key={id}
       ref={box}
       role="group"
       aria-labelledby="dt-offer-q"
       onClickCapture={(e) => {
-        if (performance.now() - since.current < DOUBLE_MS) e.stopPropagation();
+        if (isSecondHalf(since.current)) e.stopPropagation();
       }}
     >
       <p className="dt-offer__q" id="dt-offer-q">

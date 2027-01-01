@@ -1,7 +1,8 @@
 // What Focusbox asks Google for, right before the Google sign-in opens. Google's rules for
 // calendar access want this inside the app at that moment, with a privacy link people can find.
 // The wording matches the privacy page and what was sent to Google: change them together.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { isSecondHalf } from "../lib/doublePress";
 
 export const GOOGLE_PRIVACY_URL = "https://focusbox.net/privacy#google";
 
@@ -25,8 +26,20 @@ export function GoogleAskText({ onContinue, onCancel }: Props) {
   const go = useRef<HTMLButtonElement>(null);
   // In Settings the buttons can be below the edge: the focus brings them into view.
   useEffect(() => go.current?.focus(), []);
+  const [since] = useState(() => performance.now());
   return (
-    <div className="google-ask">
+    <div
+      className="google-ask"
+      onClickCapture={(e) => {
+        if (isSecondHalf(since)) e.stopPropagation();
+      }}
+      onKeyDown={(e) => {
+        // Only this closes, not Settings around it.
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        onCancel();
+      }}
+    >
       <p>
         Focusbox asks Google for two things: the list of your calendars, and permission to see and change events. It
         reads their names, times, places, notes and guests to show your day. It adds, changes or deletes an event only
@@ -51,12 +64,16 @@ export function GoogleAskText({ onContinue, onCancel }: Props) {
   );
 }
 
-/** The same over the main window, for the connect buttons beside the calendar. */
+/** The same over the main window, for the connect buttons beside the calendar. A real dialog: the
+ *  event editor is one too, and only another one comes on top of it. */
 export default function GoogleAsk({ onContinue, onCancel }: Props) {
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
   // Read while rendering: the button below takes the focus before this component's own effect runs.
   const [from] = useState(() => document.activeElement as HTMLElement | null);
+  const [since] = useState(() => performance.now());
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => dialog.current?.showModal(), []);
   useEffect(() => {
     // First in line: Escape must not also close the drawer or the day page underneath.
     const onKey = (e: KeyboardEvent) => {
@@ -72,13 +89,29 @@ export default function GoogleAsk({ onContinue, onCancel }: Props) {
     };
   }, [from]);
   return (
-    <div className="modal-backdrop" onClick={onCancel}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Connect Google Calendar" onClick={(e) => e.stopPropagation()}>
-        <header className="modal__head">
-          <h2 className="modal__title">Connect Google Calendar</h2>
-        </header>
-        <GoogleAskText onContinue={onContinue} onCancel={onCancel} />
-      </div>
-    </div>
+    <dialog
+      ref={dialog}
+      className="modal google-dialog"
+      aria-label="Connect Google Calendar"
+      onCancel={(e) => {
+        e.preventDefault();
+        onCancel();
+      }}
+      onClick={(e) => {
+        // Beside it: the dialog itself is what gets a press on its backdrop.
+        if (e.target === e.currentTarget && !isSecondHalf(since) && beside(e)) onCancel();
+      }}
+    >
+      <header className="modal__head">
+        <h2 className="modal__title">Connect Google Calendar</h2>
+      </header>
+      <GoogleAskText onContinue={onContinue} onCancel={onCancel} />
+    </dialog>
   );
+}
+
+/** Its own padding counts as the dialog too. */
+function beside(e: MouseEvent<HTMLDialogElement>): boolean {
+  const r = e.currentTarget.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
 }

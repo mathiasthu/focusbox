@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Reac
 import type { TimerView } from "../Timer";
 import type { Circle } from "../../lib/design";
 import { lengthWord, minuteWord, timeWord } from "../../lib/dotDial";
+import { isSecondHalf } from "../../lib/doublePress";
 import {
   cancelled,
   forget,
@@ -142,7 +143,6 @@ export default function DotCore(props: Props) {
   const core = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const flight = useRef<{ f: Finished; from: DOMRect } | null>(null);
-  const offer = useDriftOffer(props.guard);
 
   const live: Run | null = t.status === "set timer" ? null : (run ?? { task: null, kind: "task", beforeMs: 0 });
   const mode: Mode = ended
@@ -157,6 +157,9 @@ export default function DotCore(props: Props) {
   const front = tasks[0] ?? null;
   const task = mode === "home" ? front : (live?.task ?? null);
   const place = task ? placeOf(day, task.key) : null;
+  const offer = useDriftOffer(props.guard, task?.key ?? null);
+  /** When the keyboard was put on Pause by itself. */
+  const putOnPause = useRef(-Infinity);
 
   // ---- the clock ----------------------------------------------------------------------
   const over = t.status === "time's up";
@@ -439,7 +442,9 @@ export default function DotCore(props: Props) {
   useLayoutEffect(() => {
     if (!inside.current || (document.activeElement && document.activeElement !== document.body)) return;
     // After the last answer to the offer that place is Pause: one more Enter may not finish the task.
-    const next = mode === "focus" && isSaid(offer.step) ? "[data-pause]" : "[data-main], .dt-hold .dt-dot";
+    const toPause = mode === "focus" && isSaid(offer.step);
+    if (toPause) putOnPause.current = performance.now();
+    const next = toPause ? "[data-pause]" : "[data-main], .dt-hold .dt-dot";
     core.current?.querySelector<HTMLElement>(next)?.focus({ preventScroll: true });
   });
 
@@ -523,7 +528,7 @@ export default function DotCore(props: Props) {
                     <CheckIcon size={18} /> Did it
                   </button>
                 )}
-                <button type="button" className="dt-quiet" data-pause onClick={t.status === "paused" ? t.resume : t.pause}>
+                <button type="button" className="dt-quiet" data-pause onClick={() => !isSecondHalf(putOnPause.current) && (t.status === "paused" ? t.resume() : t.pause())}>
                   {t.status === "paused" ? <PlayIcon size={17} /> : <PauseIcon size={17} />}
                   {t.status === "paused" ? "Carry on" : "Pause"}
                 </button>

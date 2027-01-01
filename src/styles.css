@@ -4462,6 +4462,13 @@ p.nudge__heading {
 .google-ask p {
   margin: 0;
 }
+.google-dialog {
+  margin: auto;
+  color: inherit;
+}
+.google-dialog::backdrop {
+  background: rgba(20, 14, 8, 0.42);
+}
 .google-ask .account__btn {
   scroll-margin-block: 56px;
 }

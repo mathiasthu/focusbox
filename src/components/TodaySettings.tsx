@@ -281,40 +281,38 @@ function CalendarTarget() {
 /** "Projects that go first". Picked from Todoist's own names, so a typing mistake can't leave one out.
  *  Read from the storage at every change: the first load of the tasks may have written it meanwhile. */
 function FirstProjectsSetting({ first, onChange, names }: { first: FirstProjects; onChange: (next: FirstProjects) => void; names: () => string[] }) {
-  const [free, setFree] = useState<string[] | null>(null);
-  const [pick, setPick] = useState("");
-  const open = () => {
-    const left = names().filter((n) => !first.names.includes(n));
-    setFree(left);
-    setPick(left[0] ?? "");
-  };
+  const [adding, setAdding] = useState(false);
+  const [chosen, setChosen] = useState("");
+  // Read at every draw: Todoist may answer after the list was opened.
+  const free = adding ? names().filter((n) => !first.names.includes(n)) : null;
+  const pick = free?.includes(chosen) ? chosen : (free?.[0] ?? "");
   return (
     <div className="setting setting--col">
       <div className="setting__row">
         <span className="setting__label">Projects that go first</span>
         {free === null && (
-          <button type="button" className="account__btn" onClick={open}>
+          <button type="button" className="account__btn" onClick={() => setAdding(true)}>
             Add project
           </button>
         )}
       </div>
       {free !== null &&
         (free.length === 0 ? (
-          <span className="setting__hint">{first.names.length ? "No other projects with tasks in Todoist." : "No projects with tasks in Todoist yet."}</span>
+          <span className="setting__hint">{first.names.length ? "No other projects with tasks in Todoist." : "No projects to pick yet. They appear once your Todoist tasks have loaded."}</span>
         ) : (
           <div className="account__row guard-settings__keyrow">
-            <Dropdown ariaLabel="Todoist projects" value={pick} options={free.map((n) => ({ value: n, label: n }))} onChange={setPick} />
+            <Dropdown ariaLabel="Todoist projects" value={pick} options={free.map((n) => ({ value: n, label: n }))} onChange={setChosen} />
             <button
               type="button"
               className="account__btn account__btn--primary"
               onClick={() => {
                 onChange(withFirstProject(getFirstProjects() ?? NO_FIRST, pick));
-                setFree(null);
+                setAdding(false);
               }}
             >
               Add
             </button>
-            <button type="button" className="account__btn" onClick={() => setFree(null)}>
+            <button type="button" className="account__btn" onClick={() => setAdding(false)}>
               Cancel
             </button>
           </div>

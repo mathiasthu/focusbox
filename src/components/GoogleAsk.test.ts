@@ -36,5 +36,13 @@ describe("what Focusbox asks Google for", () => {
     const plist = read("src-tauri/Info.plist");
     expect(plist).toContain("addresses of your browser tabs");
     expect(plist).not.toMatch(/spotify/i);
+    expect(plist).toContain("whether you are in a call"); // meeting_tab_open in focusguard.rs
+  });
+
+  // The event editor is a dialog in the browser's top layer: anything less opens behind it.
+  it("comes on top of the event editor, and a press in it closes nothing underneath", () => {
+    expect(read("src/components/GoogleAsk.tsx")).toMatch(/<dialog[\s\S]*google-dialog/);
+    expect(read("src/components/GoogleAsk.tsx")).toContain("dialog.current?.showModal()");
+    for (const f of ["src/components/EventCard.tsx", "src/hooks/useLeftDrawer.ts", "src/components/dot/DotView.tsx"]) expect(read(f), f).toContain(".google-dialog");
   });
 });

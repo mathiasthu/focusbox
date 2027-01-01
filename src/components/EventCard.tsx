@@ -82,7 +82,7 @@ function EventDetails({ event, latest, anchor, accountCanEdit, onClose, onDelete
     const onDown = (e: PointerEvent) => {
       const t = e.target as Element | null;
       if (ref.current?.contains(t)) return;
-      if (t?.closest?.("[data-cal-event]")) return;
+      if (t?.closest?.("[data-cal-event], .google-dialog")) return;
       onClose();
     };
     const onScroll = (e: Event) => {
