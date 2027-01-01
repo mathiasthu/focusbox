@@ -34,9 +34,9 @@ env:
     **Mac with Apple silicon (M1 or newer)**
 
     1. Download the file ending in `aarch64.dmg`, open it and drag Focusbox to Applications.
-    2. Open Focusbox once. Your Mac says it can't check the app. Click Done to close that message.
-    3. Open System Settings, then Privacy & Security. Scroll down and click Open Anyway.
-    4. Confirm it and enter your password. From then on Focusbox opens like any other app.
+    2. Open Focusbox once. Your Mac says it can't check the app. Click Done, not Move to Trash.
+    3. Within an hour, open System Settings, then Privacy & Security. Scroll down and click Open Anyway.
+    4. Confirm with Open and enter your password. From then on Focusbox opens like any other app.
 
     **Windows 11**
 
