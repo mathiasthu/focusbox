@@ -146,13 +146,14 @@
   right: 12px;
   z-index: 6;
 }
-/* The tools show once you are in the notes; until then it is just your page. */
+/* The tools show once you are in the notes; until then it is just your page. `data-keys` (keysInside.ts)
+   and not :focus-within: WebKit keeps that wrong after a swipe to another desktop and back. */
 .dt-notes .toolbar {
   border-bottom-color: transparent;
   background: none;
   transition: opacity 0.18s;
 }
-.dt-notes:not(:hover, :focus-within) .toolbar {
+.dt-notes:not(:hover, [data-keys]) .toolbar {
   opacity: 0;
 }
 

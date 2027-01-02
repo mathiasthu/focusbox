@@ -10,6 +10,7 @@ import type { VisibleTask } from "../../lib/taskMap";
 import type { RankedTask } from "../../lib/todayRank";
 import { CONNECT_WAITING } from "../../lib/todayBridge";
 import { connectedSources } from "../../lib/calendarSources";
+import { markKeysInside } from "../../lib/keysInside";
 import CalendarNotices from "../CalendarNotices";
 import type { Circle } from "../../lib/design";
 import type { DayStyle } from "../../lib/todaySettings";
@@ -112,6 +113,7 @@ export default function DotView(p: Props) {
   const [toast, setToast] = useState<Finished | null>(null);
   const [room, setRoom] = useState({ day: true, notes: true, low: false, tall: false });
   const notesCol = useRef<HTMLElement>(null);
+  useEffect(() => (notesCol.current ? markKeysInside(notesCol.current) : undefined), []);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const tick = () => setNow(Date.now());
@@ -234,6 +236,8 @@ export default function DotView(p: Props) {
     requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`.dt-${which} [data-close]`)?.focus({ preventScroll: true }));
   };
   const closeDrawer = useCallback(() => {
+    // Before its X goes: WebKit sends no blur for what is taken away, and the notes would stay marked.
+    if (notesCol.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
     setDrawer(null);
     setNotesOpen(false);
     const from = opener.current;
