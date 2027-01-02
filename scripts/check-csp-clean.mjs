@@ -78,8 +78,8 @@ for (const f of await jsFiles(DIST)) {
     if (host === "api.focusbox.net" || host === "app.focusbox.net") continue;
     if (host.endsWith(".stripe.com") || host === "stripe.com") continue; // billing redirect target (allow-listed)
     // Our own pages, opened in the browser: from the Google question (GoogleAsk.tsx), and the terms and the privacy
-    // policy before buying (PlanOffer.tsx, AccountSync.tsx). These addresses, not the host.
-    if (["https://focusbox.net/privacy#google", "https://focusbox.net/privacy", "https://focusbox.net/terms"].includes(m[0])) continue;
+    // policy before buying, and the form to withdraw (PlanOffer.tsx, AccountSync.tsx). These addresses, not the host.
+    if (["https://focusbox.net/privacy#google", "https://focusbox.net/privacy", "https://focusbox.net/terms", "https://focusbox.net/withdraw"].includes(m[0])) continue;
     if (host === "localhost" || host === "127.0.0.1") continue;
     if (host.endsWith(".w3.org") || host.endsWith(".schema.org")) continue; // XML namespaces (TipTap/prosemirror)
     if (host === "react.dev") continue; // React minified error-message URLs (string literal, not a connect target)

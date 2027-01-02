@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SyncController } from "../hooks/useSync";
 import type { PlanState } from "../lib/plan";
+import { WITHDRAW } from "../lib/planTexts";
 
 const none = async () => {};
 const base: SyncController = {
@@ -213,6 +214,16 @@ describe("the plan (40, 41)", () => {
   const paid = { billingEnabled: true, syncEnabled: true, hasPlan: true };
   const offer = { billingEnabled: true, syncEnabled: false, hasPlan: false };
 
+  it("has the button to withdraw wherever there is or was a plan to withdraw from", async () => {
+    const has = async (over: Record<string, unknown>) => buttons(await account(over, true)).includes(WITHDRAW);
+    expect(WITHDRAW).toBe("Withdraw from the contract here"); // the words of the EU rule
+    expect(await has({ ...paid, subscriptionStatus: "active" })).toBe(true);
+    expect(await has({ ...paid, subscriptionStatus: "trialing" })).toBe(true);
+    expect(await has({ ...paid, syncEnabled: false, subscriptionStatus: "past_due", status: "paused" })).toBe(true);
+    expect(await has({ ...offer, trialAvailable: false, subscriptionStatus: "canceled" })).toBe(true);
+    expect(await has({ ...paid, subscriptionStatus: "none" })).toBe(false); // included for free
+  });
+
   it("offers it with what it holds, what it costs and what to know before paying, yearly first", async () => {
     const html = await account(offer, true);
     const said = words(html);
@@ -222,7 +233,8 @@ describe("the plan (40, 41)", () => {
     expect(said).toContain("You can do that at any time in Settings, with Manage subscription.");
     expect(said).toContain("Google hasn't checked Focusbox yet, so it shows a warning");
     expect(said).toContain("Try it right after you buy, while you can still get your money back.");
-    expect(said).toContain("within 14 days after your first payment. Anywhere else you have 48 hours. Email info@focusbox.net.");
+    expect(said).toContain("within 14 days after your first payment. Anywhere else you have 48 hours. Fill in the form at focusbox.net/withdraw.");
+    expect(buttons(html)).not.toContain(WITHDRAW); // nothing bought yet
     expect(said).toContain("By buying the plan you accept the terms and the privacy policy .");
     expect(buttons(html).filter((b) => /plan/.test(b))).toEqual(BUY);
     expect(html).toMatch(/account__btn--primary"[^>]*>Yearly/);
@@ -363,7 +375,7 @@ describe("deleting the account", () => {
     vi.resetModules();
     const { whatGoes } = await import("./DeleteAccount");
     expect(whatGoes("subscribed", false)).toContain("ends your plan at once. The rest of the period isn't refunded");
-    expect(whatGoes("subscribed", false)).toContain("email info@focusbox.net before you delete it");
+    expect(whatGoes("subscribed", false)).toContain("focusbox.net/withdraw, before or after you delete the account");
     expect(whatGoes("subscribed", true)).toContain("You won't be billed for it.");
     expect(whatGoes("included", false)).toContain("the plan that is included with this account ends");
     expect(whatGoes("none", false)).not.toContain("plan");

@@ -69,9 +69,9 @@ The paid plan adds Google Calendar, iCloud Calendar, Todoist, suggestions for yo
 - The calendars, Todoist, suggestions and Ask Claude work in the Mac and Windows app. In the browser the plan only adds sync.
 - Suggestions need Todoist. Ask Claude needs your own API key, and Anthropic charges you for that separately.
 - Google hasn't checked Focusbox yet. It shows a warning when you connect Google Calendar, and only 100 new people can connect until it has. Try it right after you buy, while you can still get your money back.
-- If you live in the EU, you can get your money back within 14 days after your first payment. Anywhere else you have 48 hours. Email info@focusbox.net. The [terms](https://focusbox.net/terms#refunds) have the whole rule.
+- If you live in the EU, you can get your money back within 14 days after your first payment. Anywhere else you have 48 hours. Use the [withdrawal form](https://focusbox.net/withdraw). The [terms](https://focusbox.net/terms#refunds) have the whole rule.
 
-It costs **$7 a month or $60 a year**. The yearly plan starts with 7 free days if your account hasn't had the plan before. You buy it in the app, under **Settings → Account**.
+It costs **$7 a month or $60 a year**. The yearly plan starts with 7 free days if your account hasn't had the plan before. You buy it in the app, under **Settings → Account and plan**.
 
 ## Two looks
 
@@ -103,7 +103,7 @@ After that it keeps itself up to date. Or skip the install and [use it in the br
   your device, and the server never sees your password or keys. It can see your email
   address and subscription, when something was last saved and how large it is, and
   the internet address you connect from, but never the text. It starts when you sign
-  in with the plan under **Settings → Account**. You don't need it to use the app.
+  in with the plan under **Settings → Account and plan**. You don't need it to use the app.
 
 <details>
 <summary><b>What Todoist, Google Calendar, iCloud and Claude get when you connect them</b></summary>

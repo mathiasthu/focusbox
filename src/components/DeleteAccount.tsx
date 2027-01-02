@@ -11,7 +11,7 @@ export function whatGoes(view: PlanView, trial: boolean): string {
     case "subscribed":
     case "past_due":
       return `This permanently deletes your synced data and ends your plan at once. ${
-        trial ? "You won't be billed for it." : "The rest of the period isn't refunded. If you can still get your money back, email info@focusbox.net before you delete it."
+        trial ? "You won't be billed for it." : "The rest of the period isn't refunded, unless you can still withdraw from the contract. You do that at focusbox.net/withdraw, before or after you delete the account."
       }`;
     case "included":
       return "This permanently deletes your synced data, and the plan that is included with this account ends.";

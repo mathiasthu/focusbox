@@ -117,6 +117,7 @@ fn links_open_only_at_the_exact_addresses() {
         "https://focusbox.net/privacy#google",
         "https://focusbox.net/terms",
         "https://focusbox.net/privacy",
+        "https://focusbox.net/withdraw",
     ] {
         assert!(opens(good), "{good}");
     }

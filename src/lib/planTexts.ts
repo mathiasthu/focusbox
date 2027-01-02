@@ -24,7 +24,10 @@ export const PLAN_RENEWS = "It renews until you cancel. You can do that at any t
 export const PLAN_CLAUDE_KEY = "Ask Claude works with your own key, and Anthropic charges you for that separately.";
 export const PLAN_GOOGLE_LIMIT = "Google hasn't checked Focusbox yet, so it shows a warning, and only 100 new people can connect until it has. Try it right after you buy, while you can still get your money back.";
 /** Mathias, January 2, 2027. The whole rule is in the terms, under Refunds. */
-export const PLAN_REFUND = "If you live in the EU, you can get your money back within 14 days after your first payment. Anywhere else you have 48 hours. Email info@focusbox.net.";
+export const PLAN_REFUND = "If you live in the EU, you can get your money back within 14 days after your first payment. Anywhere else you have 48 hours. Fill in the form at focusbox.net/withdraw.";
+
+/** On the button that opens the form. The EU rule asks for these words (Article 11a of Directive 2011/83/EU). */
+export const WITHDRAW = "Withdraw from the contract here";
 
 /** What someone pays and when. The server decides about the free days: only on the yearly plan, and only
  * for an account that never had a subscription, a monthly one included. */

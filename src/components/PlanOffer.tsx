@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { SyncController } from "../hooks/useSync";
 import { PLAN_OFFLINE_MS, type PlanState } from "../lib/plan";
 import { buyPlan } from "../lib/payment";
-import { PLAN_CLAUDE_KEY, PLAN_GOOGLE_LIMIT, PLAN_MONTH, PLAN_PARTS, PLAN_REFUND, PLAN_RENEWS, PLAN_YEAR, planStarts } from "../lib/planTexts";
+import { PLAN_CLAUDE_KEY, PLAN_GOOGLE_LIMIT, PLAN_MONTH, PLAN_PARTS, PLAN_REFUND, PLAN_RENEWS, PLAN_YEAR, planStarts, WITHDRAW } from "../lib/planTexts";
 import { AccountError, type Plan } from "../lib/syncManager";
 import "./AccountSync.css"; // the list of what is in the plan
 
@@ -21,6 +21,7 @@ interface Props {
 // Fixed addresses; the capability allows exactly these.
 export const TERMS_URL = "https://focusbox.net/terms";
 export const PRIVACY_URL = "https://focusbox.net/privacy";
+export const WITHDRAW_URL = "https://focusbox.net/withdraw";
 
 async function openPage(url: string) {
   if ("__TAURI_INTERNALS__" in window) {
@@ -42,6 +43,15 @@ export function TermsLine({ by }: { by: "creating an account" | "buying the plan
     <span className="setting__hint">
       By {by} you accept the {link(TERMS_URL, "terms")} and the {link(PRIVACY_URL, "privacy policy")}.
     </span>
+  );
+}
+
+/** Opens the form on the website. It works without signing in, so also after the account is gone. */
+export function WithdrawButton() {
+  return (
+    <button type="button" className="account__btn" onClick={() => void openPage(WITHDRAW_URL)}>
+      {WITHDRAW}
+    </button>
   );
 }
 

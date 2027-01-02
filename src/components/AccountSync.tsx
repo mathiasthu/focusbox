@@ -7,7 +7,7 @@ import OwnerStash from "./OwnerStash";
 import LogOutChoice from "./LogOutChoice";
 import CopyButton from "./CopyButton";
 import NewPassword, { useNewPassword } from "./NewPassword";
-import { TermsLine } from "./PlanOffer";
+import { TermsLine, WithdrawButton } from "./PlanOffer";
 import { checkPassword, MIN_PASSWORD_LENGTH } from "../lib/passwordPolicy";
 import { AccountError, type Plan } from "../lib/syncManager";
 import { UnauthorizedError } from "../lib/api";
@@ -374,6 +374,7 @@ export default function AccountSync({ sync }: Props) {
             <button className="account__btn" onClick={() => void openPortal()} disabled={billingBusy}>
               Manage subscription
             </button>
+            <WithdrawButton />
           </div>
           <span className="setting__hint">{PLAN_REFUND}</span>
         </div>
@@ -399,6 +400,7 @@ export default function AccountSync({ sync }: Props) {
             >
               Update payment
             </button>
+            <WithdrawButton />
           </div>
         </div>
       )}
@@ -460,6 +462,11 @@ export default function AccountSync({ sync }: Props) {
               Monthly plan, {PLAN_MONTH}
             </button>
           </div>
+          {planEnded(sync.subscriptionStatus) && (
+            <div className="account__row">
+              <WithdrawButton />
+            </div>
+          )}
         </div>
       )}
       {billingError && (
