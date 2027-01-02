@@ -7,9 +7,10 @@ export function ownListShows(todayOn: boolean, todoist: boolean): boolean {
   return !todayOn || !todoist;
 }
 
-/** Until the keychain is read, what it was before: the wrong list would flash at every start. */
-export function todoistOn(status: { todoist: boolean } | null, before: boolean): boolean {
-  return status ? status.todoist : before;
+/** Until the keychain is read, what it was before: the wrong list would flash at every start. The
+ *  same when it couldn't be read, which happens right after the Mac starts. */
+export function todoistOn(status: { todoist: boolean; todoistUnread?: boolean } | null, before: boolean): boolean {
+  return status && !status.todoistUnread ? status.todoist : before;
 }
 
 /** Null: never read on this device. */

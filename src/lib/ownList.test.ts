@@ -19,4 +19,9 @@ describe("whether Todoist is connected", () => {
     expect(todoistOn(null, true)).toBe(true);
     expect(todoistOn(null, false)).toBe(false);
   });
+  it("a key that couldn't be read is not an answer: nothing changes lists over it", () => {
+    expect(todoistOn({ todoist: false, todoistUnread: true }, true)).toBe(true);
+    expect(todoistOn({ todoist: false, todoistUnread: true }, false)).toBe(false);
+    expect(todoistOn({ todoist: false, todoistUnread: false }, true)).toBe(false);
+  });
 });

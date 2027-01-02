@@ -728,6 +728,24 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_cannot_be_read_is_not_called_missing() {
+        use crate::today::todoist_token;
+        use tauri::async_runtime::block_on;
+        // A broken gate: every look at the credential store ends there.
+        let td = Arc::new(Todoist::default());
+        let held = td.clone();
+        let _ = std::thread::spawn(move || {
+            let _gate = held.keychain_gate.lock();
+            panic!("on purpose: the credential store stays shut");
+        })
+        .join();
+        assert_eq!(block_on(td.look_for_key()), None);
+        assert_eq!(block_on(todoist_token(&td)), Err("status".into()));
+        td.set_cached_token(None);
+        assert_eq!(block_on(todoist_token(&td)), Err("no_token".into()));
+    }
+
+    #[test]
     fn nothing_can_be_claimed_while_auth_blocked_or_once_gone() {
         let mut s = q(1);
         s.auth_blocked = true;

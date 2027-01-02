@@ -11,7 +11,9 @@
         { "url": "https://billing.stripe.com/*" },
         { "url": "https://buy.stripe.com/*" },
         { "url": "mailto:info@momentumminds.net" },
-        { "url": "https://focusbox.net/privacy#google" }
+        { "url": "https://focusbox.net/privacy#google" },
+        { "url": "https://focusbox.net/terms" },
+        { "url": "https://focusbox.net/privacy" }
       ]
     },
     {

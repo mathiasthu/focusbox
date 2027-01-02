@@ -54,7 +54,7 @@ interface Turn {
 /** Questions kept in the chat; "New chat" clears them. */
 const MAX_TURNS = 30;
 
-// The "Ask Focusbox" bar at the bottom of the timer column. Opens a small box with quick
+// The "Ask Claude" bar at the bottom of the timer column. Opens a small box with quick
 // questions; the first question turns it into a chat under the timer. Its size is all CSS
 // (.ask--chat and .app__focus--chat), so nothing that happens elsewhere can resize it.
 // AI only suggests. Two writes: "Add as subtasks", when tapped, and lines in the notes,
@@ -235,9 +235,9 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
       data-reading={chatting || undefined}
     >
       {open && (
-        <div className="ask__panel" role="dialog" aria-label="Ask Focusbox" >
+        <div className="ask__panel" role="dialog" aria-label="Ask Claude">
           <div className="ask__head">
-            <h2 className="ask__title">Ask Focusbox</h2>
+            <h2 className="ask__title">Ask Claude</h2>
             <span className="ask__meta">
               Claude {model === "sonnet" ? "Sonnet" : "Haiku"} · sees tasks + today's calendar
             </span>
@@ -253,7 +253,7 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
           <div className="ask__list" ref={listRef} aria-live="polite">
             {!hasKey && (
               <p className="ask__nokey">
-                Add a Claude API key in Settings to ask Focusbox.{" "}
+                Add a Claude API key in Settings to ask Claude.{" "}
                 <button type="button" className="ask__link" onClick={onOpenSettings}>
                   Open Settings
                 </button>
@@ -306,13 +306,13 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
         }}
       >
         <label htmlFor="ask-input" className="visually-hidden">
-          Ask Focusbox
+          Ask Claude
         </label>
         <input
           id="ask-input"
           ref={inputRef}
           className="ask__input"
-          placeholder="Ask Focusbox about today…"
+          placeholder="Ask Claude about today…"
           value={draft}
           autoComplete="off"
           maxLength={500}

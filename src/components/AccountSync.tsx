@@ -7,12 +7,13 @@ import OwnerStash from "./OwnerStash";
 import LogOutChoice from "./LogOutChoice";
 import CopyButton from "./CopyButton";
 import NewPassword, { useNewPassword } from "./NewPassword";
+import { TermsLine } from "./PlanOffer";
 import { checkPassword, MIN_PASSWORD_LENGTH } from "../lib/passwordPolicy";
 import { AccountError, type Plan } from "../lib/syncManager";
 import { UnauthorizedError } from "../lib/api";
 import { isTauri } from "../lib/store";
 import { SUPPORT_EMAIL } from "../lib/config";
-import { usePlan, type PlanState } from "../lib/plan";
+import { planOpen, usePlan, type PlanState } from "../lib/plan";
 import { PLAN_IN_BROWSER, planEnded, planText, planView } from "../lib/accountPlan";
 import { buyPlan, openPayment } from "../lib/payment";
 import {
@@ -22,6 +23,7 @@ import {
   PLAN_MONTH,
   PLAN_PARTS,
   PLAN_RENEWS,
+  PLAN_TRIAL_DAYS,
   PLAN_YEAR,
   planStarts,
 } from "../lib/planTexts";
@@ -69,6 +71,9 @@ function askingText(plan: PlanState): string {
     ? "The plan is closed because Focusbox couldn't check it for 30 days. Connect to the internet and check again. You don't have to buy it again."
     : "Focusbox is asking the server about your plan. Until it answers, everything stays as it is.";
 }
+
+/** What a wrong log-in says (messageFor in syncManager.ts). A new person can get it too: Enter logs in. */
+const WRONG_LOGIN = "Incorrect email or password.";
 
 /** Messages made for the user are shown as they are; anything else gets the general one. */
 const textOf = (e: unknown, otherwise: string) => (e instanceof AccountError ? e.message : otherwise);
@@ -179,7 +184,11 @@ export default function AccountSync({ sync }: Props) {
     else setLeaving(true);
   }
   const keepsHint = isTauri && (
-    <span className="setting__hint">Logging out keeps your tasks, notes and habits on this computer.</span>
+    <span className="setting__hint">
+      Logging out keeps your tasks, notes and habits on this computer.
+      {planOpen(plan) &&
+        " The calendars, Todoist, suggestions and Ask Claude close until you log in again. What you connected is kept."}
+    </span>
   );
   const logOutChoice = leaving && sync.email !== null && (
     <LogOutChoice
@@ -234,16 +243,12 @@ export default function AccountSync({ sync }: Props) {
           <span className="setting__hint">{expiredText(plan)}</span>
         ) : (
           <>
-            <span className="setting__hint">{PLAN_FREE} You don't need an account for those.</span>
+            <span className="setting__hint">{PLAN_FREE} You only need an account for the plan.</span>
             <span className="setting__hint">
-              The plan costs {PLAN_MONTH} or {PLAN_YEAR}. It has:
+              The plan costs {PLAN_MONTH}, or {PLAN_YEAR} after {PLAN_TRIAL_DAYS} free days. It renews until you
+              cancel. It has:
             </span>
             <PlanParts />
-            <span className="setting__hint">
-              To buy it, create an account or log in. With the plan, your tasks, notes, habits and settings are then
-              synced too, end-to-end encrypted. The server can see your email address, when you sync and how much data
-              there is, but never what you wrote.
-            </span>
           </>
         )}
         {afterwards && (
@@ -272,7 +277,13 @@ export default function AccountSync({ sync }: Props) {
           }}
           choosing={!relogin}
         />
-        {sync.lastError && <span className="account__error">{sync.lastError}</span>}
+        {sync.lastError && (
+          <span className="account__error">
+            {sync.lastError}
+            {!relogin && sync.lastError === WRONG_LOGIN && " New here? Press Create account below."}
+          </span>
+        )}
+        {!relogin && <TermsLine by="creating an account" />}
         <div className="account__row">
           {!relogin && (
             <button
@@ -304,6 +315,13 @@ export default function AccountSync({ sync }: Props) {
             </button>
           )}
         </div>
+        {!relogin && (
+          // Below the buttons, which would be out of view in a small window otherwise.
+          <span className="setting__hint">
+            With the plan, your tasks, notes, habits and settings are then synced too, end-to-end encrypted. The server
+            can see your email address, when you sync and how much data there is, but never what you wrote.
+          </span>
+        )}
         {relogin && keepsHint}
         {logOutChoice}
         <OwnerStash sync={sync} />
@@ -424,10 +442,10 @@ export default function AccountSync({ sync }: Props) {
           </span>
           <PlanParts />
           <span className="account__best-value">{planStarts(sync.trialAvailable)}</span>
-          <span className="setting__hint">{PLAN_RENEWS}</span>
           <span className="setting__hint">
-            {PLAN_CLAUDE_KEY} {PLAN_GOOGLE_LIMIT}
+            {PLAN_RENEWS} {PLAN_CLAUDE_KEY} {PLAN_GOOGLE_LIMIT}
           </span>
+          <TermsLine by="buying the plan" />
           <div className="account__row">
             <button
               className="account__btn account__btn--primary"

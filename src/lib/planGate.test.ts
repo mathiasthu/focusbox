@@ -111,7 +111,7 @@ describe("unfinished", () => {
     expect(unfinished(page([]))).toBe(false);
     expect(unfinished(page([], ["", "  "]))).toBe(false);
   });
-  it.each(["[data-unfinished]", "dialog[open]", ".today-cal__draft", ".cal-card", "[data-day-compose]", "#dt-add[readonly]"])("sees %s", (what) => {
+  it.each(["[data-unfinished]", "dialog[open]", ".today-cal__draft", ".cal-card", "[data-day-compose]", "#dt-add[readonly]", ".habits__add input:not(:placeholder-shown)", ".habit--editing"])("sees %s", (what) => {
     expect(unfinished(page([what]))).toBe(true);
   });
   it("a key or password half typed in Settings", () => {

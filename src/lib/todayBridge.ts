@@ -15,6 +15,8 @@ import type { CalendarSource } from "./calendarSources";
 
 export interface TodayStatus {
   todoist: boolean;
+  /** The saved keys couldn't be read, so `todoist: false` doesn't mean there is none. */
+  todoistUnread?: boolean;
   claude: boolean;
   /**
    * "unavailable": this build has no Google sign-in (no OAuth client compiled in) ·

@@ -448,7 +448,7 @@ export default function DotView(p: Props) {
               <>
                 {p.notices}
                 {crossedPrompt}
-                {today?.status && !today.status.todoist && !tasks.length && (
+                {today?.status && !today.status.todoist && !today.status.todoistUnread && !tasks.length && (
                   <p className="dt-note">
                     Connect Todoist to see your tasks here.{" "}
                     <button type="button" onClick={p.onConnections}>

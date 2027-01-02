@@ -60,6 +60,8 @@ export function turnClosed(m: PlanTurn | null, why: WhyClosed): PlanTurn | null 
   if (!m || m.closed === why) return m;
   // Logged out after it had ended: still ended, or buying it again would look like a log-in.
   if (m.closed === "over" && why === "out") return m;
+  // Logged in without a plan: this may be someone else, whose plan never ended.
+  if (m.closed === "out" && why === "over") return { closed: why, away: true };
   return { closed: why, away: m.closed !== null && why !== "over" ? m.away : false };
 }
 

@@ -27,6 +27,8 @@ export const ERASED_LOCAL_KEYS = [
   "focusbox-guard-projects",
   "focusbox-today-first",
   "focusbox-calendar-target", // a calendar's id is often someone's email address
+  "focusbox-plan-turn", // or the next start says the connections are kept, right after erasing them
+  "focusbox-today-todoist",
 ];
 
 /** The same for the desktop store (focusbox.json). */

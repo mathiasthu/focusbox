@@ -58,10 +58,10 @@ function keysInSource(): string[] {
 const HARMLESS = [
   "focusbox-accent", "focusbox-ask-note-hidden", "focusbox-chime", "focusbox-chime-sound", "focusbox-circle", "focusbox-column-widths",
   "focusbox-day-style", "focusbox-design", "focusbox-focus-guard", "focusbox-guard-offer", "focusbox-guard-paused-until",
-  "focusbox-guard-start-memory", "focusbox-habits-enabled", "focusbox-menubar-timer", "focusbox-phone-habits-enabled", "focusbox-phone-theme", "focusbox-plan-turn", "focusbox-player",
+  "focusbox-guard-start-memory", "focusbox-habits-enabled", "focusbox-menubar-timer", "focusbox-phone-habits-enabled", "focusbox-phone-theme", "focusbox-player",
   "focusbox-remind-start-timer", "focusbox-show-tasks", "focusbox-start-prompt-day", "focusbox-sync-notice-away", "focusbox-task-topics",
   "focusbox-tasks-out", "focusbox-tasks-view", "focusbox-theme", "focusbox-today-ask", "focusbox-today-enabled",
-  "focusbox-today-model", "focusbox-today-notes", "focusbox-today-tab", "focusbox-today-todoist", "focusbox-toolbar-pins", "focusbox-zoom",
+  "focusbox-today-model", "focusbox-today-notes", "focusbox-today-tab", "focusbox-toolbar-pins", "focusbox-zoom",
   // not storage: window, channel, event and tray names
   "focusbox-reload", "focusbox-task-panel", "focusbox-tasks", "focusbox-timer",
 ];

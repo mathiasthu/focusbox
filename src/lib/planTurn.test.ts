@@ -42,6 +42,12 @@ describe("the plan is gone", () => {
     expect(turnClosed({ closed: "expired", away: true }, "over")).toEqual({ closed: "over", away: false });
     expect(turnClosed({ closed: "expired", away: true }, "out")).toEqual({ closed: "out", away: true });
   });
+  it("says nothing to someone who logs in without a plan: it may never have been theirs", () => {
+    const m = turnClosed({ closed: "out", away: false }, "over");
+    expect(m).toEqual({ closed: "over", away: true });
+    expect(noticeFor(m)).toBeNull();
+    expect(turnOpen(m, "no").welcome).toBe(true); // buying it still welcomes
+  });
   it("remembers that it had ended when someone logs out afterwards, so buying it again still welcomes", () => {
     const m: PlanTurn = { closed: "over", away: true };
     expect(turnClosed(m, "out")).toBe(m);

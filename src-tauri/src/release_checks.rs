@@ -115,6 +115,8 @@ fn links_open_only_at_the_exact_addresses() {
         "https://buy.stripe.com/00w7sNcd1aCY6lEazB6g80O",
         "mailto:info@momentumminds.net",
         "https://focusbox.net/privacy#google",
+        "https://focusbox.net/terms",
+        "https://focusbox.net/privacy",
     ] {
         assert!(opens(good), "{good}");
     }
@@ -127,6 +129,8 @@ fn links_open_only_at_the_exact_addresses() {
         "http://checkout.stripe.com/",
         "https://focusbox.net/",
         "https://focusbox.net/privacy#google/../x",
+        "https://focusbox.net/terms/../x",
+        "https://focusbox.net/privacy.example.org/",
     ] {
         assert!(!opens(bad), "{bad}");
     }

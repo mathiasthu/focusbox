@@ -70,7 +70,7 @@ The paid plan adds Google Calendar, iCloud Calendar, Todoist, suggestions for yo
 - Suggestions need Todoist. Ask Claude needs your own API key, and Anthropic charges you for that separately.
 - Google hasn't checked Focusbox yet. It shows a warning when you connect Google Calendar, and only 100 new people can connect until it has. If you buy the plan before then and can't connect it, email info@focusbox.net and you get your money back.
 
-It costs **$7 a month or $60 a year**. The yearly plan starts with 7 free days, once per account. You buy it in the app, under **Settings → Account**.
+It costs **$7 a month or $60 a year**. The yearly plan starts with 7 free days if your account hasn't had the plan before. You buy it in the app, under **Settings → Account**.
 
 ## Two looks
 

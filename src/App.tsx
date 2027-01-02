@@ -1037,11 +1037,12 @@ export default function App() {
   // Where the tasks are: in Todoist, or in Focusbox's own list.
   const [todoistBefore, setTodoistBefore] = useState(() => lastTodoist() ?? (todayEnabled && planOpen(plan)));
   const todoist = todoistOn(todayView.status, todoistBefore);
+  const todoistRead = !!todayView.status && !todayView.status.todoistUnread;
   useEffect(() => {
-    if (!todayView.status) return;
+    if (!todoistRead) return;
     setTodoistBefore(todoist);
     rememberTodoist(todoist);
-  }, [todayView.status === null, todoist]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [todoistRead, todoist]);
   const ownList = ownListShows(todayOn, todoist);
   // The plan begins: show what it is for. After a sign-up the recovery key is read first.
   const [welcome, setWelcome] = useState(false);

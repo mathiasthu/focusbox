@@ -1,11 +1,12 @@
 // What Settings says in Today and Connections without the plan. Drawn to plain HTML: no clicks.
 import "../lib/testDomShim";
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import PlanOffer, { nextStep } from "./PlanOffer";
+import PlanOffer, { nextStep, PRIVACY_URL, TERMS_URL } from "./PlanOffer";
 import PlanNotice from "./PlanNotice";
-import { StillConnectedRows } from "./TodaySettings";
+import TodaySettings, { StillConnectedRows } from "./TodaySettings";
 import { PLAN_MONTH, PLAN_PARTS, PLAN_RENEWS, PLAN_YEAR, planStarts } from "../lib/planTexts";
 import type { TodayStatus } from "../lib/todayBridge";
 
@@ -31,6 +32,12 @@ describe("the offer", () => {
   it("promises no free days to an account that had them", () => {
     expect(draw("no", { ...me, trialAvailable: false })).toContain(planStarts(false));
   });
+  it("links to the terms beside the buy buttons, at addresses the app may open", () => {
+    expect(draw("no", me)).toContain("By buying the plan you accept the terms and the privacy policy .");
+    const main = JSON.parse(readFileSync(new URL("../../src-tauri/capabilities/default.json", import.meta.url), "utf8"));
+    const open = main.permissions.find((p: { identifier?: string }) => p.identifier === "opener:allow-open-url").allow.map((a: { url: string }) => a.url);
+    expect(open).toEqual(expect.arrayContaining([TERMS_URL, PRIVACY_URL]));
+  });
   it("leads to the account first, and sells only to someone who is signed in", () => {
     expect(nextStep("no", sync)).toBe("sign-in");
     expect(nextStep("no", me)).toBe("buy");
@@ -44,6 +51,21 @@ describe("the offer", () => {
       expect(said).toMatch(/internet/);
       expect(said).toMatch(/log in/i);
       for (const price of [PLAN_MONTH, PLAN_YEAR, PLAN_RENEWS]) expect(said).not.toContain(price);
+    }
+  });
+});
+
+describe("Settings, Today", () => {
+  it("calls it Ask Claude, as the offer does", () => {
+    const said = (classic: boolean) =>
+      renderToStaticMarkup(createElement(TodaySettings, {
+        enabled: true, onEnabledChange() {}, model: "haiku", onModelChange() {}, topicsOn: true, onTopicsChange() {}, notesMode: "off", classic,
+        onNotesModeChange() {}, dayStyle: "boxes", onDayStyleChange() {}, askOn: true, onAskChange() {}, projectNames: () => [], onFirstChange() {},
+        atICloud: false, onConnectionsChanged() {},
+      }));
+    for (const html of [said(true), said(false)]) {
+      expect(html).toContain("and Ask Claude.");
+      expect(html).not.toContain("Ask Focusbox");
     }
   });
 });

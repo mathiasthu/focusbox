@@ -38,11 +38,11 @@ export function formatDate(ms: number | null): string {
 export function planText(status: string, periodEnd: number | null): string {
   const date = formatDate(periodEnd);
   if (status === "trialing") {
-    return date ? `Free trial until ${date}, then billed unless you cancel.` : "Free trial";
+    return date ? `Free trial until ${date}. After that you pay, unless you have cancelled it.` : "Free trial";
   }
   return date ? `You have the plan. It renews on ${date}, unless you have cancelled it.` : "You have the plan.";
 }
 
 /** In the browser the plan is less than in the app. Said before someone buys it there. */
 export const PLAN_IN_BROWSER =
-  "The calendars, Todoist, suggestions and Ask Claude work in the Mac and Windows app. Here in the browser, the plan adds sync.";
+  "Here in the browser, the plan adds sync. The other parts work in the Mac and Windows app.";

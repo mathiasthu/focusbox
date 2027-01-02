@@ -191,6 +191,13 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   const onConfirmRef = useRef(onConfirm);
   onConfirmRef.current = onConfirm;
 
+  // The clock below stands still while the view is off. Opening it sets the time in that same render:
+  // one render with an old date, and the new look would put today's finished things away.
+  const [wasOn, setWasOn] = useState(enabled);
+  if (wasOn !== enabled) {
+    setWasOn(enabled);
+    setNow(Date.now());
+  }
   const today = dayKey(new Date(now));
 
   // The clock for the now line and the day heading. Local only, no network.
@@ -485,20 +492,10 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     };
   }, [enabled]);
 
-  // Midnight with the app open (it often stays open for days): start a fresh skip list
-  // and load the new day (which tasks are due changes, so this re-ranks once).
   const lastDay = useRef(today);
-  useEffect(() => {
-    if (!enabled) return;
-    if (lastDay.current === today) return;
-    lastDay.current = today;
-    skippedRef.current = loadSkipped(today);
-    loadDay(today);
-    void refreshRef.current();
-  }, [enabled, today, loadDay]);
 
   // Opening the view: show today's ranking at once (from a moment ago, or the cached one), then fetch,
-  // and rank again only what changed.
+  // and rank again only what changed. Above the midnight effect, or a new day would load twice.
   useEffect(() => {
     if (!enabled) return;
     const day = dayKey(new Date());
@@ -537,6 +534,17 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
       setPendingDone(null);
     };
   }, [enabled, refresh, clearRetry, loadDay, putRanked]);
+
+  // Midnight with the app open (it often stays open for days): start a fresh skip list
+  // and load the new day (which tasks are due changes, so this re-ranks once).
+  useEffect(() => {
+    if (!enabled) return;
+    if (lastDay.current === today) return;
+    lastDay.current = today;
+    skippedRef.current = loadSkipped(today);
+    loadDay(today);
+    void refreshRef.current();
+  }, [enabled, today, loadDay]);
 
   // ---- Done (closes in Todoist after the undo window) --------------------------------
 

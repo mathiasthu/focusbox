@@ -411,6 +411,8 @@ pub(crate) fn valid_request_id(id: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct TodayStatus {
     pub todoist: bool,
+    /// The credential store couldn't be read, so `todoist: false` doesn't mean there is no key.
+    pub todoist_unread: bool,
     pub claude: bool,
     /// See `google_state`: "unavailable", "disconnected", "connected" or "reconnect".
     pub google: String,
@@ -427,11 +429,20 @@ pub struct TodayStatus {
 #[tauri::command]
 pub async fn today_status(td: State<'_, Arc<Todoist>>, t: State<'_, Arc<Today>>) -> Result<TodayStatus, String> {
     let t = t.inner().clone();
-    let todoist = td.inner().clone().token_async().await.is_some();
+    let key = td.inner().look_for_key().await;
     let claude = t.claude_key().await.unwrap_or(None).is_some();
     let (google, google_email, can_edit) = t.google_status_full().await;
     let (icloud, icloud_email) = icloud::status(&t).await;
-    Ok(TodayStatus { todoist, claude, google, google_email, can_edit, icloud, icloud_email })
+    Ok(TodayStatus {
+        todoist: key == Some(true),
+        todoist_unread: key.is_none(),
+        claude,
+        google,
+        google_email,
+        can_edit,
+        icloud,
+        icloud_email,
+    })
 }
 
 // ---------------------------------------------------------------------------------------
@@ -500,8 +511,13 @@ pub fn parse_tasks(results: &[Value], projects: &std::collections::HashMap<Strin
         .collect()
 }
 
+/// "no_token": there is no key. "status": it couldn't be read, so nobody is told to add one.
 pub(crate) async fn todoist_token(td: &Arc<Todoist>) -> Result<String, String> {
-    td.token_async().await.ok_or_else(|| "no_token".to_string())
+    match td.token_async().await {
+        Some(token) => Ok(token),
+        None if td.has_key().is_none() => Err("status".into()),
+        None => Err("no_token".into()),
+    }
 }
 
 pub(crate) async fn get_paged(client: &reqwest::Client, token: &str, base: &str) -> Result<Vec<Value>, String> {

@@ -372,8 +372,8 @@ export default function TodaySettings({
         </div>
         <span className="setting__hint">
           {classic
-            ? "Three suggested tasks from Todoist under the timer, today's calendar on the left, and Ask Focusbox."
-            : "Your next task from Todoist beside the button, today's calendar on the left, and Ask Focusbox."}
+            ? "Three suggested tasks from Todoist under the timer, today's calendar on the left, and Ask Claude."
+            : "Your next task from Todoist beside the button, today's calendar on the left, and Ask Claude."}
         </span>
       </div>
       {enabled && (
@@ -418,9 +418,9 @@ export default function TodaySettings({
           </div>}
           <div className="setting setting--col">
             <div className="setting__row">
-              <span className="setting__label">Ask Focusbox</span>
+              <span className="setting__label">Ask Claude</span>
               <Segmented
-                label="Ask Focusbox"
+                label="Ask Claude"
                 value={askOn ? "on" : "off"}
                 options={[
                   { value: "on", label: "On" },
@@ -535,7 +535,7 @@ export function ConnectionsSettings({
           await b.todoistClearToken();
           changed("todoist");
         }}
-        hint="Used by the Today view and the Focus guard. Tasks from all projects. Focusbox closes or reopens the tasks and subtasks you tick, adds steps from Today's 3 as subtasks, and the Tasks tab adds, edits and deletes tasks. In Todoist: Settings, Integrations, Developer."
+        hint="With a key, your Todoist tasks show instead of Focusbox's own tasks. Those are kept and come back when you remove the key. Used by the Today view and the Focus guard. Tasks from all projects. Focusbox closes or reopens the tasks and subtasks you tick, adds steps from Today's 3 as subtasks, and the Tasks tab adds, edits and deletes tasks. In Todoist: Settings, Integrations, Developer."
         note="Focusbox is not created by, affiliated with, or supported by Todoist."
       />
       <KeyField
@@ -554,7 +554,8 @@ export function ConnectionsSettings({
           changed("claude");
         }}
         hint={
-          "Stored in the macOS Keychain, never synced. Without a key, Today's 3 uses a plain sort. " +
+          "Make a key in the Claude Console, under API keys. Anthropic charges you for its use. " +
+          "Kept in this computer's own password store, never synced. Without a key, Focusbox sorts your tasks by deadline, priority and days overdue. " +
           'With the Today view on, Claude gets your tasks (title, project, labels, priority, dates, length), and nothing from your notes. ' +
           "When you ask something, it also gets your question, the chat and the names and times of today's remaining events."
         }

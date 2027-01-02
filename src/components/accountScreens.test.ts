@@ -99,7 +99,7 @@ beforeEach(() => {
 const PARTS = ["Google and iCloud Calendar", "Todoist beside the timer", "Ask Claude, with your own Claude key", "Sync between your computers"];
 const BUY = ["Yearly plan, $60 a year", "Monthly plan, $7 a month"];
 /** Anything that asks for money. */
-const OFFER = /\$|plan costs|Yearly|Monthly|buy it, create/;
+const OFFER = /\$|plan costs|Yearly|Monthly|By buying/;
 
 describe("signed out", () => {
   it("says in one sentence what the server can see (51)", async () => {
@@ -111,19 +111,38 @@ describe("signed out", () => {
   it("says what is free, what the plan holds and costs, and that signing in syncs", async () => {
     const said = words(await account(signedOut, true));
     expect(said).toContain("The timer, tasks, notes and habits are free");
-    expect(said).toContain("The plan costs $7 a month or $60 a year.");
+    expect(said).toContain("The plan costs $7 a month, or $60 a year after 7 free days. It renews until you cancel.");
     for (const part of PARTS) expect(said).toContain(part);
     expect(said).toContain("With the plan, your tasks, notes, habits and settings are then synced too, end-to-end encrypted.");
     expect(buttons(await account(signedOut, true))).toEqual(expect.arrayContaining(["Create account", "Log in"]));
   });
 
   it("says in the browser version which parts need the app", async () => {
-    const note = "The calendars, Todoist, suggestions and Ask Claude work in the Mac and Windows app. Here in the browser, the plan adds sync.";
+    const note = "Here in the browser, the plan adds sync. The other parts work in the Mac and Windows app.";
     expect(words(await account(signedOut))).toContain(note);
     expect(words(await account(signedOut, true))).not.toContain(note);
     const free = { billingEnabled: true, syncEnabled: false, hasPlan: false };
     expect(words(await account(free))).toContain(note);
     expect(words(await account(free, true))).not.toContain(note);
+  });
+
+  it("has what the server can see below the buttons, so they stay in view", async () => {
+    const said = words(await account(signedOut));
+    expect(said.indexOf("The server can see")).toBeGreaterThan(said.indexOf("Forgot password?"));
+    expect(said).toContain("You only need an account for the plan.");
+  });
+
+  it("points a new person to Create account after a wrong log-in", async () => {
+    const hint = "Incorrect email or password. New here? Press Create account below.";
+    const failed = { status: "error" as const, lastError: "Incorrect email or password." };
+    expect(words(await account({ ...signedOut, ...failed }))).toContain(hint);
+    expect(words(await account({ signInExpired: true, ...failed }))).not.toContain("New here? Press"); // has an account
+    expect(words(await account({ ...signedOut, ...failed, lastError: "Couldn't reach the sync server." }))).not.toContain("New here? Press");
+  });
+
+  it("links to the terms and the privacy page where an account is made", async () => {
+    expect(words(await account(signedOut))).toContain("By creating an account you accept the terms and the privacy policy .");
+    expect(words(await account({ signInExpired: true, status: "needs-relogin" }))).not.toContain("you accept");
   });
 
   it("offers a password (21)", async () => {
@@ -165,6 +184,17 @@ describe("logging out (6b)", () => {
     expect(words(await account({}, false))).not.toContain(kept);
   });
 
+  it("says what closes, only to someone who has the plan", async () => {
+    const closes = "The calendars, Todoist, suggestions and Ask Claude close until you log in again. What you connected is kept.";
+    for (const over of [{}, { signInExpired: true, status: "needs-relogin" as const }]) {
+      for (const [state, there] of [["yes", true], ["unknown", true], ["no", false], ["expired", false]] as const) {
+        remembered = state;
+        expect(words(await account(over, true)).includes(closes), state).toBe(there);
+        expect(words(await account(over, false))).not.toContain(closes); // in the browser there is only sync
+      }
+    }
+  });
+
   async function choice(over: Partial<SyncController>) {
     const { default: LogOutChoice } = await import("./LogOutChoice");
     return text(LogOutChoice as ComponentType<never>, { sync: { ...base, ...over }, onClose() {}, onError() {} });
@@ -189,7 +219,10 @@ describe("the plan (40, 41)", () => {
     for (const part of PARTS) expect(said).toContain(part);
     expect(said).toContain("It renews by itself until you cancel.");
     expect(said).toContain("Anthropic charges you for that separately.");
+    expect(said).toContain("You can cancel at any time in Settings, Account and plan, with Manage subscription.");
     expect(said).toContain("Google hasn't checked Focusbox yet.");
+    expect(said).toContain("If you can't connect because of that, email info@focusbox.net and you get your money back.");
+    expect(said).toContain("By buying the plan you accept the terms and the privacy policy .");
     expect(buttons(html).filter((b) => /plan/.test(b))).toEqual(BUY);
     expect(html).toMatch(/account__btn--primary"[^>]*>Yearly/);
     expect(said).toContain("Not synced. Sync is part of the plan.");
@@ -197,8 +230,10 @@ describe("the plan (40, 41)", () => {
     expect(buttons(html)).not.toContain("Sync now"); // it couldn't do anything
   });
 
-  it("promises the trial only while there is one", async () => {
-    expect(words(await account({ ...offer, trialAvailable: true }))).toContain("The yearly plan starts with 7 free days and saves $24");
+  it("says what is paid and when, and promises the trial only while there is one", async () => {
+    const first = words(await account({ ...offer, trialAvailable: true }));
+    expect(first).toContain("The yearly plan is free for 7 days, then you pay $60. Cancel before that and you pay nothing.");
+    expect(first).toContain("The monthly plan has no free days: you pay $7 today.");
     const again = words(await account({ ...offer, trialAvailable: false, subscriptionStatus: "canceled" }));
     expect(again).not.toMatch(/trial|free days/i);
     expect(again).toContain("You pay today.");
@@ -213,7 +248,7 @@ describe("the plan (40, 41)", () => {
       `You have the plan. It renews on ${date}, unless you have cancelled it.`,
     );
     expect(words(await account({ ...paid, subscriptionStatus: "trialing", currentPeriodEnd: end }))).toContain(
-      `Free trial until ${date}, then billed unless you cancel.`,
+      `Free trial until ${date}. After that you pay, unless you have cancelled it.`,
     );
     const unknown = words(await account({ ...paid, subscriptionStatus: "active" }, true));
     expect(unknown).toContain("You have the plan. Manage subscription");

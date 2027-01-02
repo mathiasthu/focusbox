@@ -55,7 +55,7 @@ import {
 import { sameDoc } from "./merge";
 import { isNotesDoc } from "./notesDoc";
 import { checkedStripeUrl } from "./stripeUrl";
-import { noPlan, planActive, type PlanRecord } from "./plan";
+import { noPlan, planActive, planState, type PlanRecord } from "./plan";
 import type { NoteEdit } from "./store";
 import { clampStamp, KEY_HABITS, KEY_NOTES, newNotesConflictKey, type NotesValue } from "./syncTypes";
 import type { SyncPersist } from "./syncStore";
@@ -1037,6 +1037,9 @@ export class SyncManager {
       this.lastSyncedAt = this.d.now();
       this.backoffMs = 0;
       this.clearBackoff();
+      // The server answers again. If it hasn't said anything about the plan for too long, or the
+      // question at the start or the log-in got no answer, now is the time.
+      if (this.hasPlan === null || planState(this.d.plan.load(), this.d.now()) === "expired") void this.refreshAccount();
     } catch (e) {
       this.syncFailed(e, session);
     } finally {

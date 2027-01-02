@@ -18,6 +18,33 @@ interface Props {
   onAccount: () => void;
 }
 
+// Fixed addresses; the capability allows exactly these.
+export const TERMS_URL = "https://focusbox.net/terms";
+export const PRIVACY_URL = "https://focusbox.net/privacy";
+
+async function openPage(url: string) {
+  if ("__TAURI_INTERNALS__" in window) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+  } else {
+    window.open(url, "_blank", "noopener");
+  }
+}
+
+/** Beside every button that makes an account or opens the payment page. */
+export function TermsLine({ by }: { by: "creating an account" | "buying the plan" }) {
+  const link = (url: string, name: string) => (
+    <button type="button" className="account__link account__link--inline" onClick={() => void openPage(url)}>
+      {name}
+    </button>
+  );
+  return (
+    <span className="setting__hint">
+      By {by} you accept the {link(TERMS_URL, "terms")} and the {link(PRIVACY_URL, "privacy policy")}.
+    </span>
+  );
+}
+
 const DAYS = Math.round(PLAN_OFFLINE_MS / (24 * 60 * 60 * 1000));
 
 /** What the button does. Buying needs an account, and the server's word that there is something to buy. */
@@ -86,14 +113,17 @@ export default function PlanOffer({ plan, sync, onAccount }: Props) {
         {PLAN_CLAUDE_KEY} {PLAN_GOOGLE_LIMIT}
       </span>
       {go || (
-        <div className="account__row">
-          <button type="button" className="account__btn account__btn--primary" disabled={busy} onClick={() => void buy("annual")}>
-            Yearly plan, {PLAN_YEAR}
-          </button>
-          <button type="button" className="account__btn" disabled={busy} onClick={() => void buy("monthly")}>
-            Monthly plan, {PLAN_MONTH}
-          </button>
-        </div>
+        <>
+          <TermsLine by="buying the plan" />
+          <div className="account__row">
+            <button type="button" className="account__btn account__btn--primary" disabled={busy} onClick={() => void buy("annual")}>
+              Yearly plan, {PLAN_YEAR}
+            </button>
+            <button type="button" className="account__btn" disabled={busy} onClick={() => void buy("monthly")}>
+              Monthly plan, {PLAN_MONTH}
+            </button>
+          </div>
+        </>
       )}
       {error && (
         <span className="account__error" role="alert">

@@ -3507,6 +3507,55 @@ describe("SyncManager: the remembered plan", () => {
     await b.mgr.logout(); // the retry timer
   });
 
+  it("more than 30 days away: it opens by itself when the connection is back", async () => {
+    const api = shop(true);
+    const install = makeInstall();
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("month@e.com", "pw");
+    a.plan.value = { ...a.plan.value!, checkedAt: clock - PLAN_OFFLINE_MS - 1 };
+    api.accountError = offline;
+    api.transientFail = 1;
+    const b = restart(api, a, install);
+    await b.mgr.init();
+    expect(planState(b.plan.value, clock)).toBe("expired");
+    api.accountError = null;
+    const asked = api.accountAsked;
+    b.mgr.onOnline();
+    await b.mgr.syncNow();
+    await flush();
+    expect(planState(b.plan.value, clock)).toBe("yes");
+    expect(api.accountAsked).toBe(asked + 1);
+    await b.mgr.syncNow(); // known again: a sync asks nothing more
+    await flush();
+    expect(api.accountAsked).toBe(asked + 1);
+  });
+
+  it("the same after a sleep of a month, with the app still running", async () => {
+    const api = shop(true);
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("asleep@e.com", "pw");
+    a.plan.value = { ...a.plan.value!, checkedAt: clock - PLAN_OFFLINE_MS - 1 };
+    expect(a.mgr.snapshot().hasPlan).toBe(true);
+    await a.mgr.syncNow();
+    await flush();
+    expect(planState(a.plan.value, clock)).toBe("yes");
+  });
+
+  it("a log-in whose question got no answer asks again after the sync", async () => {
+    const api = shop(true);
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("twice@e.com", "pw");
+    await a.mgr.logout();
+    api.accountError = new ApiError(500, "down");
+    await a.mgr.login("twice@e.com", "pw");
+    await flush();
+    expect(planState(a.plan.value, clock)).toBe("no");
+    api.accountError = null;
+    await a.mgr.syncNow();
+    await flush();
+    expect(planState(a.plan.value, clock)).toBe("yes");
+  });
+
   it("the first start after the update closes nothing while the answer is on its way", async () => {
     const api = shop(true);
     const install = makeInstall();

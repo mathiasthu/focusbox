@@ -158,7 +158,11 @@ export default function UpNextCard({ today, timerRunning, notesLeft, notesMode, 
     return (
       <section className="upnext" aria-label="Up next">
         <span className="upnext__label">Up next</span>
-        <p className="upnext__why">Add your Todoist key to see what to do next.</p>
+        <p className="upnext__why">
+          {today.status.todoistUnread
+            ? "Focusbox couldn't read its saved Todoist key. It's still there. Start Focusbox again to see your tasks."
+            : "Add your Todoist key to see what to do next."}
+        </p>
         <div className="upnext__actions">
           <button type="button" className="upnext__btn upnext__btn--primary" onClick={onOpenSettings}>
             Open Settings

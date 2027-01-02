@@ -53,6 +53,8 @@ const HALF = [
   ".detail[data-day-guard]",
   "[data-day-compose]",
   "#dt-add[readonly]", // on its way to Todoist
+  ".habits__add input:not(:placeholder-shown)", // the classic look builds that column again
+  ".habit--editing",
 ].join(", ");
 
 export function unfinished(page: Document): boolean {

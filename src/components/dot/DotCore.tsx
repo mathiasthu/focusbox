@@ -484,7 +484,7 @@ export default function DotCore(props: Props) {
     <section className={`dt-core${compact ? " dt-core--compact" : ""}`} aria-label="Focus" ref={core} inert={props.behind}>
       <div className="dt-corner">
         {props.onAsk && (
-          <button type="button" className="iconbtn" data-ask aria-label="Ask Focusbox" title="Ask Focusbox" aria-pressed={!!props.ask} onClick={props.onAsk}>
+          <button type="button" className="iconbtn" data-ask aria-label="Ask Claude" title="Ask Claude" aria-pressed={!!props.ask} onClick={props.onAsk}>
             <MessageSquareIcon size={18} />
           </button>
         )}
