@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/mathiasthu/focusbox/releases/latest"><strong>Download for Mac and Windows</strong></a> or <a href="https://app.focusbox.net"><strong>use it in the browser</strong></a><br>
-  <sub>Free · Apple silicon Mac or Windows 11 · no account needed</sub>
+  <sub>Free today, <a href="#whats-free-and-what-wont-be">a paid plan comes later</a> · Apple silicon Mac or Windows 11 · no account needed</sub>
 </p>
 
 <p align="center">
@@ -46,6 +46,8 @@ The clip shows the new look, and [you can switch](#two-looks) to the classic one
 
 ## Extras, all off until you switch them on
 
+Today only sync costs money. Todoist, the calendars and Ask Claude go into [a paid plan](#whats-free-and-what-wont-be) later. The nudge and habits stay free.
+
 | | What it adds | Where |
 |---|---|---|
 | **Todoist, Google Calendar and iCloud Calendar** | Today's tasks and appointments beside the timer. Drag the suggested task to a time and it goes in your calendar. | Mac, Windows |
@@ -53,6 +55,12 @@ The clip shows the new look, and [you can switch](#two-looks) to the classic one
 | **Ask Claude** | Plan an afternoon or split a task into small steps. It needs your own Claude API key, which Anthropic charges for. Nothing changes in your calendar or Todoist until you press a button. | Mac, Windows |
 | **Habits** | A short daily list with a dot for each day. | Mac, Windows, browser |
 | **Sync** | The same tasks, notes, settings and habits on every computer, and the checklist from your notes on your phone. End-to-end encrypted, $2 a month or $20 a year. | Mac, Windows, browser |
+
+## What's free and what won't be
+
+The timer, tasks, notes, habits and the nudge "Is this part of the task?" on a Mac stay free.
+
+Later there's a paid plan at $7 a month or $60 a year, with the calendar, Todoist, suggestions for your next task, Ask Claude and sync. You can't buy it yet, and there's no date. Ask Claude works with your own API key, and Anthropic charges you for that separately.
 
 ## Two looks
 
@@ -84,7 +92,7 @@ After that it keeps itself up to date. Or skip the install and [use it in the br
   device, and the server never sees your password or keys. It can see your email
   address and subscription, when something was last saved and how large it is, and
   the internet address you connect from, but never the text. Turn it on in the app
-  under **Settings → Account**. The app is fully usable without it, forever.
+  under **Settings → Account**. You don't need it to use the app.
 
 <details>
 <summary><b>What Todoist, Google Calendar, iCloud and Claude get when you connect them</b></summary>
@@ -136,14 +144,14 @@ Both installers are produced in CI on every `v*` tag, see
 
 ## Support
 
-Focusbox is free. If it helps you, you can [chip in for its development](https://buy.stripe.com/00w7sNcd1aCY6lEazB6g80O).
+If Focusbox helps you, you can [chip in for its development](https://buy.stripe.com/00w7sNcd1aCY6lEazB6g80O).
 
 ## License
 
 Focusbox is **source-available** under the
 [Focusbox Community License](LICENSE):
 
-- **Use it free** — personal use and internal company use cost nothing, forever.
+- **Use it free** — today's code costs nothing for yourself or inside your company. Parts added later for the paid plan may get other terms.
 - **Build it yourself** — read the code, modify it, compile your own copy,
   share it for free.
 - **Selling it needs a license** — commercially distributing Focusbox or any

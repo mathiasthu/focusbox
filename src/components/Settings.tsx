@@ -493,7 +493,7 @@ function SettingsDialog({
                   <span className="support__heart">♥</span> Support Focusbox
                 </button>
                 <span className="setting__hint">
-                  It's free and the code is public — support is optional and always appreciated.
+                  The timer, tasks and notes stay free, and the code is public. Support is optional and always appreciated.
                 </span>
               </div>
             )}
