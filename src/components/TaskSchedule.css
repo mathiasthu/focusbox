@@ -119,6 +119,12 @@
   color: var(--ink-soft);
 }
 .schedule-shortcuts button:last-child { margin-left: auto; }
+/* Over the words of the form and the list: solid, so nothing shows through the days. */
+.tasks-add__pills .schedule-menu {
+  background: var(--paper);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 /* Four of them (Add task) in the same width. */
 .schedule-shortcuts:has(> :nth-child(4)) { justify-content: space-between; gap: 0; }
 .schedule-shortcuts:has(> :nth-child(4)) button { padding: 0 7px; margin: 0; }
