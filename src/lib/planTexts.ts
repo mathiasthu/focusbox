@@ -20,9 +20,11 @@ export const PLAN_PARTS = [
 export const PLAN_HOLDS = "The plan has Google and iCloud Calendar, Todoist, suggestions for your next task, Ask Claude and sync.";
 export const PLAN_FREE = "The timer, tasks, notes and habits are free, and on a Mac so is the question \"Is this part of the task?\"";
 /** Said before someone pays. */
-export const PLAN_RENEWS = "It renews by itself until you cancel. You can cancel at any time in Settings, Account and plan, with Manage subscription.";
+export const PLAN_RENEWS = "It renews until you cancel. You can do that at any time in Settings, with Manage subscription.";
 export const PLAN_CLAUDE_KEY = "Ask Claude works with your own key, and Anthropic charges you for that separately.";
-export const PLAN_GOOGLE_LIMIT = "Google hasn't checked Focusbox yet. It shows a warning when you connect, and only 100 new people can connect until it has. If you can't connect because of that, email info@focusbox.net and you get your money back.";
+export const PLAN_GOOGLE_LIMIT = "Google hasn't checked Focusbox yet, so it shows a warning, and only 100 new people can connect until it has. Try it right after you buy, while you can still get your money back.";
+/** Mathias, January 2, 2027. The whole rule is in the terms, under Refunds. */
+export const PLAN_REFUND = "If you live in the EU, you can get your money back within 14 days after your first payment. Anywhere else you have 48 hours. Email info@focusbox.net.";
 
 /** What someone pays and when. The server decides about the free days: only on the yearly plan, and only
  * for an account that never had a subscription, a monthly one included. */

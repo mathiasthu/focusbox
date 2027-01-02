@@ -22,6 +22,7 @@ import {
   PLAN_GOOGLE_LIMIT,
   PLAN_MONTH,
   PLAN_PARTS,
+  PLAN_REFUND,
   PLAN_RENEWS,
   PLAN_TRIAL_DAYS,
   PLAN_YEAR,
@@ -374,6 +375,7 @@ export default function AccountSync({ sync }: Props) {
               Manage subscription
             </button>
           </div>
+          <span className="setting__hint">{PLAN_REFUND}</span>
         </div>
       )}
       {view === "included" && (
@@ -443,7 +445,7 @@ export default function AccountSync({ sync }: Props) {
           <PlanParts />
           <span className="account__best-value">{planStarts(sync.trialAvailable)}</span>
           <span className="setting__hint">
-            {PLAN_RENEWS} {PLAN_CLAUDE_KEY} {PLAN_GOOGLE_LIMIT}
+            {PLAN_RENEWS} {PLAN_REFUND} {PLAN_CLAUDE_KEY} {PLAN_GOOGLE_LIMIT}
           </span>
           <TermsLine by="buying the plan" />
           <div className="account__row">

@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { SyncController } from "../hooks/useSync";
 import { PLAN_OFFLINE_MS, type PlanState } from "../lib/plan";
 import { buyPlan } from "../lib/payment";
-import { PLAN_CLAUDE_KEY, PLAN_GOOGLE_LIMIT, PLAN_MONTH, PLAN_PARTS, PLAN_RENEWS, PLAN_YEAR, planStarts } from "../lib/planTexts";
+import { PLAN_CLAUDE_KEY, PLAN_GOOGLE_LIMIT, PLAN_MONTH, PLAN_PARTS, PLAN_REFUND, PLAN_RENEWS, PLAN_YEAR, planStarts } from "../lib/planTexts";
 import { AccountError, type Plan } from "../lib/syncManager";
 import "./AccountSync.css"; // the list of what is in the plan
 
@@ -107,7 +107,7 @@ export default function PlanOffer({ plan, sync, onAccount }: Props) {
         ))}
       </ul>
       <span className="setting__hint">
-        {planStarts(sync.trialAvailable)} {PLAN_RENEWS}
+        {planStarts(sync.trialAvailable)} {PLAN_RENEWS} {PLAN_REFUND}
       </span>
       <span className="setting__hint">
         {PLAN_CLAUDE_KEY} {PLAN_GOOGLE_LIMIT}

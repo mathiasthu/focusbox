@@ -68,7 +68,8 @@ The paid plan adds Google Calendar, iCloud Calendar, Todoist, suggestions for yo
 - It renews by itself until you cancel. You can cancel at any time.
 - The calendars, Todoist, suggestions and Ask Claude work in the Mac and Windows app. In the browser the plan only adds sync.
 - Suggestions need Todoist. Ask Claude needs your own API key, and Anthropic charges you for that separately.
-- Google hasn't checked Focusbox yet. It shows a warning when you connect Google Calendar, and only 100 new people can connect until it has. If you buy the plan before then and can't connect it, email info@focusbox.net and you get your money back.
+- Google hasn't checked Focusbox yet. It shows a warning when you connect Google Calendar, and only 100 new people can connect until it has. Try it right after you buy, while you can still get your money back.
+- If you live in the EU, you can get your money back within 14 days after your first payment. Anywhere else you have 48 hours. Email info@focusbox.net. The [terms](https://focusbox.net/terms#refunds) have the whole rule.
 
 It costs **$7 a month or $60 a year**. The yearly plan starts with 7 free days if your account hasn't had the plan before. You buy it in the app, under **Settings → Account**.
 

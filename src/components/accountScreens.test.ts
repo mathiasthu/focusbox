@@ -217,11 +217,12 @@ describe("the plan (40, 41)", () => {
     const html = await account(offer, true);
     const said = words(html);
     for (const part of PARTS) expect(said).toContain(part);
-    expect(said).toContain("It renews by itself until you cancel.");
+    expect(said).toContain("It renews until you cancel.");
     expect(said).toContain("Anthropic charges you for that separately.");
-    expect(said).toContain("You can cancel at any time in Settings, Account and plan, with Manage subscription.");
-    expect(said).toContain("Google hasn't checked Focusbox yet.");
-    expect(said).toContain("If you can't connect because of that, email info@focusbox.net and you get your money back.");
+    expect(said).toContain("You can do that at any time in Settings, with Manage subscription.");
+    expect(said).toContain("Google hasn't checked Focusbox yet, so it shows a warning");
+    expect(said).toContain("Try it right after you buy, while you can still get your money back.");
+    expect(said).toContain("within 14 days after your first payment. Anywhere else you have 48 hours. Email info@focusbox.net.");
     expect(said).toContain("By buying the plan you accept the terms and the privacy policy .");
     expect(buttons(html).filter((b) => /plan/.test(b))).toEqual(BUY);
     expect(html).toMatch(/account__btn--primary"[^>]*>Yearly/);
@@ -362,6 +363,7 @@ describe("deleting the account", () => {
     vi.resetModules();
     const { whatGoes } = await import("./DeleteAccount");
     expect(whatGoes("subscribed", false)).toContain("ends your plan at once. The rest of the period isn't refunded");
+    expect(whatGoes("subscribed", false)).toContain("email info@focusbox.net before you delete it");
     expect(whatGoes("subscribed", true)).toContain("You won't be billed for it.");
     expect(whatGoes("included", false)).toContain("the plan that is included with this account ends");
     expect(whatGoes("none", false)).not.toContain("plan");
