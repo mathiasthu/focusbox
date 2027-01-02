@@ -25,6 +25,10 @@
 //! main window and reads the result off the next config push, with a 5 second wait
 //! ([`ANSWER_TIMEOUT`]) that is measured on the wall clock and ends the nudge if the hidden
 //! window never answers. No Tauri command was added for it.
+//!
+//! "Save it for later" goes to Todoist, or without the plan or a key to Focusbox's own task list. Only
+//! the main window writes that list, and it may be loading or about to close, so the text is kept here
+//! (in [`PARKED_FILE`] too) from `guard://park` until `guard_parked` says that it is in the list.
 
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
@@ -35,6 +39,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
+use crate::todoist::{self, QueueItem, Todoist};
 
 /// Focusbox's own bundle id. Always on-task: the nudge itself, Settings, the notes.
 pub const SELF_BUNDLE_ID: &str = "com.mathiass.focusbox";
@@ -71,6 +77,8 @@ const MAX_TEXT_CHARS: usize = 500;
 /// Log entries older than this are dropped on startup.
 const LOG_RETENTION_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 const LOG_FILE: &str = "focusguard-log.jsonl";
+/// What was saved for later and isn't in Focusbox's own task list yet. Gone when nothing waits.
+const PARKED_FILE: &str = "parked-here.json";
 /// The nudge window's label. Its capability (`capabilities/nudge.json`) is scoped to it.
 pub const NUDGE_LABEL: &str = "nudge";
 
@@ -210,6 +218,8 @@ pub struct GuardConfig {
     pub start: StartConfig,
     /// The new look: going back after a drift is always one press, without a typed reason.
     pub no_reason: bool,
+    /// No plan: "Save it for later" goes to Focusbox's own task list, also when a Todoist key is saved.
+    pub park_local: bool,
 }
 
 impl Default for GuardConfig {
@@ -229,6 +239,7 @@ impl Default for GuardConfig {
             paused_until: 0,
             start: StartConfig::default(),
             no_reason: false,
+            park_local: false,
         }
     }
 }
@@ -1023,6 +1034,16 @@ pub fn reason_needed(kind: &NudgeKind, action: &str) -> bool {
 /// drift is free. Switching to another task still asks, and so does the start nudge.
 pub fn reason_needed_for(cfg: &GuardConfig, kind: &NudgeKind, action: &str) -> bool {
     reason_needed(kind, action) && !(cfg.no_reason && matches!(kind, NudgeKind::Drift { .. }) && action != "switch")
+}
+
+/// Where "Save it for later" puts it: "tasks" (Focusbox's own list) or "todoist". "" while it isn't
+/// known whether there is a Todoist key.
+pub fn saves_to(park_local: bool, has_key: Option<bool>) -> &'static str {
+    match (park_local, has_key) {
+        (true, _) | (_, Some(false)) => "tasks",
+        (_, Some(true)) => "todoist",
+        (_, None) => "",
+    }
 }
 
 fn clip(s: &str) -> String {
@@ -1905,6 +1926,8 @@ pub struct NudgePayload {
     pub first_step: Option<String>,
     /// "Remind me in 10 minutes" needs a typed reason (the third in a row).
     pub snooze_reason_required: bool,
+    /// Drift only, see [`saves_to`]: the question names the place.
+    pub saves_to: String,
 }
 
 /// What an open wait on the main window is waiting for.
@@ -2430,6 +2453,8 @@ pub struct GuardState {
     inner: Mutex<Inner>,
     log_path: Mutex<Option<PathBuf>>,
     log_lock: Mutex<()>,
+    /// Saved for later, until the main window has it in Focusbox's own task list.
+    parked: Mutex<Vec<QueueItem>>,
 }
 
 impl Default for GuardState {
@@ -2438,6 +2463,7 @@ impl Default for GuardState {
             inner: Mutex::new(Inner::default()),
             log_path: Mutex::new(None),
             log_lock: Mutex::new(()),
+            parked: Mutex::new(Vec::new()),
         }
     }
 }
@@ -2466,6 +2492,79 @@ impl GuardState {
             }
         }
         result
+    }
+
+    /// Beside the log, in the app data dir.
+    fn parked_path(&self) -> Option<PathBuf> {
+        self.log_path.lock().ok()?.as_ref().map(|p| p.with_file_name(PARKED_FILE))
+    }
+
+    fn load_parked(&self) {
+        if let (Some(path), Ok(mut items)) = (self.parked_path(), self.parked.lock()) {
+            *items = todoist::load_queue(&path);
+        }
+    }
+
+    fn store_parked(&self, items: &[QueueItem]) -> Result<(), String> {
+        let Some(path) = self.parked_path() else { return Ok(()) };
+        if !items.is_empty() {
+            return todoist::save_queue(&path, items);
+        }
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Change what waits, here and in the file. When the file can't be written it still waits here.
+    fn change_parked<T>(&self, change: impl FnOnce(&mut Vec<QueueItem>) -> T) -> T {
+        let mut items = self.parked.lock().unwrap_or_else(|e| e.into_inner());
+        let before = items.len();
+        let result = change(&mut items);
+        if items.len() != before {
+            if let Err(e) = self.store_parked(&items) {
+                eprintln!("Focusbox: what was saved for later is only in memory: {e}");
+            }
+        }
+        result
+    }
+
+    /// Saved for later in Focusbox's own task list.
+    pub(crate) fn keep_parked(&self, text: &str) -> QueueItem {
+        let item = QueueItem { id: uuid::Uuid::new_v4().to_string(), text: clip(text), created_at: now_epoch_ms() };
+        self.change_parked(|items| items.push(item.clone()));
+        item
+    }
+
+    /// The main window has these in its list and on disk. Returns what still waits.
+    fn parked_left(&self, saved: &[String]) -> Vec<QueueItem> {
+        self.change_parked(|items| {
+            items.retain(|i| !saved.contains(&i.id));
+            items.clone()
+        })
+    }
+
+    pub(crate) fn erase_parked(&self) -> Result<(), String> {
+        let mut items = self.parked.lock().map_err(|_| "lock poisoned".to_string())?;
+        items.clear();
+        self.store_parked(&items)
+    }
+
+    /// Keep it, then tell the main window, which answers through `guard_parked`.
+    fn keep_and_tell<R: Runtime>(&self, app: &AppHandle<R>, text: &str) -> QueueItem {
+        let item = self.keep_parked(text);
+        let _ = app.emit_to("main", "guard://park", &item);
+        item
+    }
+
+    /// What the nudge window shows. `has_key`: see [`Todoist::has_key`].
+    fn nudge_payload(&self, has_key: Option<bool>) -> Option<NudgePayload> {
+        let inner = self.inner.lock().ok()?;
+        let mut payload = inner.payload()?;
+        if payload.kind == "drift" {
+            payload.saves_to = saves_to(inner.cfg.park_local, has_key).into();
+        }
+        Some(payload)
     }
 
     /// Put a preview up. False (and nothing changes) while a real nudge is open.
@@ -2563,6 +2662,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) {
         if let Ok(mut p) = state.log_path.lock() {
             *p = Some(path);
         }
+        state.load_parked();
     }
     if platform::SUPPORTED {
         let app = app.clone();
@@ -3274,8 +3374,17 @@ pub async fn guard_preview_nudge<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn get_nudge_state(state: State<'_, Arc<GuardState>>) -> Option<NudgePayload> {
-    state.inner.lock().ok().and_then(|i| i.payload())
+pub fn get_nudge_state(state: State<'_, Arc<GuardState>>, td: State<'_, Arc<Todoist>>) -> Option<NudgePayload> {
+    // Never reads the key here: that can show a system prompt, behind the nudge.
+    state.nudge_payload(td.has_key())
+}
+
+/// What was saved for later and isn't in Focusbox's own task list yet. `saved`: these are now, and on
+/// disk. The main window calls it when it has loaded and after every `guard://park`. Async so its file
+/// I/O never runs on the main thread.
+#[tauri::command]
+pub async fn guard_parked(state: State<'_, Arc<GuardState>>, saved: Vec<String>) -> Result<Vec<QueueItem>, String> {
+    Ok(state.parked_left(&saved))
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -3292,7 +3401,8 @@ pub struct AllowEvent {
 /// `reason` (see [`reason_needed`]); `switch` always does.
 ///
 /// - `back`: dismiss and return to the last on-task app.
-/// - `park`: send `text` to Todoist (queued if offline), then back to task.
+/// - `park`: send `text` to Todoist (queued if offline), or put it in Focusbox's own task list (see
+///   [`saves_to`]), then back to task.
 /// - `switch`: `reason` required. Logs it and tells the main window to clear the Focus
 ///   card; the guard then waits for the next focus.
 /// - `allow`: add the off-task site (or app, if no site) to this task's allow-list, then
@@ -3300,16 +3410,17 @@ pub struct AllowEvent {
 /// - `close`: only when no nudge is open (a window left behind by a race); closes it.
 ///
 /// Returns "ok", or for `park` the Todoist outcome ("sent" | "queued" | "rejected" |
-/// "no_token" | "auth_blocked").
+/// "no_token" | "auth_blocked"), or "local" for Focusbox's own list.
 #[tauri::command]
 pub async fn nudge_resolve<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, Arc<GuardState>>,
+    td: State<'_, Arc<Todoist>>,
     action: String,
     reason: Option<String>,
     text: Option<String>,
 ) -> Result<String, String> {
-    let (kind, needs_reason, task, task_key, back_bundle) = {
+    let (kind, needs_reason, task, task_key, back_bundle, park_local) = {
         let inner = state.inner.lock().map_err(|_| "guard state poisoned".to_string())?;
         let Some(kind) = inner.machine.nudge().cloned() else {
             drop(inner);
@@ -3329,6 +3440,7 @@ pub async fn nudge_resolve<R: Runtime>(
             inner.cfg.task_text.clone(),
             inner.cfg.task_key.clone(),
             inner.machine.last_on_task_bundle().map(str::to_string),
+            inner.cfg.park_local,
         )
     };
     let reason = reason.map(|r| clip(&r)).filter(|r| !r.is_empty());
@@ -3348,8 +3460,15 @@ pub async fn nudge_resolve<R: Runtime>(
         }
         (NudgeKind::Drift { app: off, .. }, "park") => {
             let what = text.map(|t| clip(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| off.label());
+            let key = if park_local { None } else { td.look_for_key().await };
             // Toast on the nudge's monitor (the nudge is still up at this point).
-            result = crate::todoist::park_and_confirm(&app, &what, NUDGE_LABEL).await?;
+            result = if saves_to(park_local, key) == "tasks" {
+                state.keep_and_tell(&app, &what);
+                crate::toast::show_toast(&app, "local", &what, NUDGE_LABEL);
+                "local".into()
+            } else {
+                todoist::park_and_confirm(&app, &what, NUDGE_LABEL).await?
+            };
             state.log(LogEntry {
                 ts: now_epoch_ms(),
                 kind: "park".into(),
@@ -3500,6 +3619,7 @@ mod tests {
             paused_until: 0,
             start: StartConfig::default(),
             no_reason: false,
+            park_local: false,
         }
     }
 
@@ -3954,6 +4074,105 @@ mod tests {
         // An older window doesn't send the field: the classic rule applies.
         let old: GuardConfig = serde_json::from_str("{}").unwrap();
         assert!(!old.no_reason);
+    }
+
+    #[test]
+    fn saving_for_later_goes_to_todoist_only_with_the_plan_and_a_key() {
+        for has_key in [Some(true), Some(false), None] {
+            assert_eq!(saves_to(true, has_key), "tasks", "without the plan never to Todoist");
+        }
+        assert_eq!(saves_to(false, Some(true)), "todoist");
+        assert_eq!(saves_to(false, Some(false)), "tasks");
+        assert_eq!(saves_to(false, None), "", "not known: the question names no place");
+        // An older window doesn't send the field.
+        let old: GuardConfig = serde_json::from_str("{}").unwrap();
+        assert!(!old.park_local);
+        let new: GuardConfig = serde_json::from_str(r#"{"parkLocal":true}"#).unwrap();
+        assert!(new.park_local);
+    }
+
+    #[test]
+    fn the_question_says_where_it_saves() {
+        let state = GuardState::default();
+        {
+            let mut i = state.inner.lock().unwrap();
+            i.cfg = GuardConfig { park_local: true, ..cfg() };
+            let c = i.cfg.clone();
+            run(&mut i.machine, &c, &app("com.google.Chrome", Some("youtube.com")), 0, 30_000);
+            assert!(i.machine.nudge().is_some());
+        }
+        assert_eq!(state.nudge_payload(Some(true)).unwrap().saves_to, "tasks");
+        state.inner.lock().unwrap().cfg.park_local = false;
+        assert_eq!(state.nudge_payload(Some(true)).unwrap().saves_to, "todoist");
+        assert_eq!(state.nudge_payload(None).unwrap().saves_to, "");
+    }
+
+    #[test]
+    fn what_was_saved_here_waits_until_the_main_window_has_it() {
+        let (state, log) = state_logging_to_tmp("parked");
+        let file = log.with_file_name(PARKED_FILE);
+        let a = state.keep_parked("Call the dentist");
+        let b = state.keep_parked("Order paper");
+        assert_ne!(a.id, b.id);
+        assert!(!log.exists(), "the activity is another file");
+
+        // The app quit before the window had them: the next start finds them.
+        let next = GuardState::default();
+        *next.log_path.lock().unwrap() = Some(log.clone());
+        next.load_parked();
+        assert_eq!(next.parked_left(&[]), [a.clone(), b.clone()]);
+        assert_eq!(next.parked_left(&[]), [a.clone(), b.clone()], "asking takes nothing away");
+
+        // One is in the list now. An id nobody knows is no problem.
+        assert_eq!(next.parked_left(&[a.id.clone(), "gone".into()]), [b.clone()]);
+        let again = GuardState::default();
+        *again.log_path.lock().unwrap() = Some(log.clone());
+        again.load_parked();
+        assert_eq!(again.parked_left(&[]), [b.clone()]);
+
+        assert!(again.parked_left(&[b.id]).is_empty());
+        assert!(!file.exists(), "nothing waits, so nothing stays behind");
+    }
+
+    #[test]
+    fn what_was_saved_here_is_kept_in_memory_when_the_file_cannot_be_written() {
+        let (state, log) = state_logging_to_tmp("parked-full");
+        // A file where the folder should be.
+        fs::write(log.parent().unwrap(), "x").unwrap();
+        let a = state.keep_parked("Call the dentist");
+        assert_eq!(state.parked_left(&[]), [a.clone()]);
+        assert!(state.parked_left(&[a.id]).is_empty());
+    }
+
+    #[test]
+    fn erasing_takes_what_waits_too() {
+        let (state, log) = state_logging_to_tmp("parked-erase");
+        state.keep_parked("Call the dentist");
+        assert_eq!(state.erase_parked(), Ok(()));
+        assert!(state.parked_left(&[]).is_empty());
+        assert!(!log.with_file_name(PARKED_FILE).exists());
+        assert_eq!(state.erase_parked(), Ok(()), "nothing left to erase is not an error");
+    }
+
+    #[test]
+    fn the_main_window_is_told_what_was_saved() {
+        use tauri::Listener;
+        let app = tauri::test::mock_app();
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let other = tauri::WebviewWindowBuilder::new(&app, "tasks", Default::default()).build().unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        for (w, name) in [(&main, "main"), (&other, "tasks")] {
+            let heard = heard.clone();
+            w.listen("guard://park", move |e| heard.lock().unwrap().push((name, e.payload().to_string())));
+        }
+        let state = GuardState::default();
+        let item = state.keep_and_tell(app.handle(), "Call the dentist");
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.len(), 1, "only the main window writes the list: {heard:?}");
+        assert_eq!(heard[0].0, "main");
+        let said: serde_json::Value = serde_json::from_str(&heard[0].1).unwrap();
+        assert_eq!((said["id"].as_str(), said["text"].as_str()), (Some(item.id.as_str()), Some("Call the dentist")));
+        assert_eq!(state.parked_left(&[]), [item], "telling is not enough: it waits for the answer");
     }
 
     #[test]

@@ -7,6 +7,7 @@ import { applyZoom, getStoredZoom, ZOOM_DEFAULT } from "./lib/zoom";
 import { installScrollbarFade } from "./lib/scrollbars";
 import { installTextSelection } from "./lib/textSelection";
 import { startWebUpdates } from "./lib/webUpdates";
+import { takeBillingReturn } from "./lib/billingReturn";
 import { Rescue } from "./components/ErrorScreen";
 
 // Apply the saved theme + accent before first paint to avoid a flash.
@@ -52,6 +53,10 @@ const loaders: Record<"tasks" | "nudge" | "toast" | "app", () => Promise<{ defau
   toast: () => import("./components/Toast"),
   app: () => import("./App"),
 };
+
+// Back from the payment page. Before the app starts, because that looks for the payment then.
+const back = view === null ? takeBillingReturn() : null;
+if (back) void import("./components/BillingReturn").then(({ showBillingReturn }) => showBillingReturn(back));
 
 // Start before any lazy chunk can fail. The native desktop has its own updater.
 if (import.meta.env.PROD && !("__TAURI_INTERNALS__" in window) && "serviceWorker" in navigator) {

@@ -2,6 +2,25 @@ import { useState } from "react";
 import type { SyncController } from "../hooks/useSync";
 import { AccountError } from "../lib/syncManager";
 import { isTauri } from "../lib/store";
+import { planView, type PlanView } from "../lib/accountPlan";
+
+/** What goes with the account at the server. The plan ends at once, also in a period that is paid
+ * for; the terms say when that is refunded. */
+export function whatGoes(view: PlanView, trial: boolean): string {
+  switch (view) {
+    case "subscribed":
+    case "past_due":
+      return `This permanently deletes your synced data and ends your plan at once. ${
+        trial ? "You won't be billed for it." : "The rest of the period isn't refunded, except where the law says so."
+      }`;
+    case "included":
+      return "This permanently deletes your synced data, and the plan that is included with this account ends.";
+    case "asking":
+      return "This permanently deletes your synced data and ends your plan at once, if you have one.";
+    default:
+      return "This permanently deletes your account and your synced data.";
+  }
+}
 
 export default function DeleteAccount({
   sync,
@@ -42,7 +61,7 @@ export default function DeleteAccount({
   return (
     <div className="account__danger">
       <span className="setting__hint">
-        This permanently deletes your synced data and cancels your subscription.{" "}
+        {whatGoes(planView(sync), sync.subscriptionStatus === "trialing")}{" "}
         {eraseLocal
           ? "What is on this device is erased too, and nothing can bring it back."
           : `Your tasks, notes and habits stay on this device. If you later create another account here, they're set aside for you to restore, under "Data from other accounts on this device".`}{" "}

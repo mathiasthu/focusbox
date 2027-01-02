@@ -62,6 +62,8 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits, 
     onClose();
   }
 
+  const title = calendar || tasks ? "Your whole day" : "Your habits";
+
   // Closed is closed at once, for the keyboard and for what lies behind. Only the picture takes a
   // moment to go; a timer ends it, because a hidden window never finishes an animation.
   const [shown, setShown] = useState(open);
@@ -104,9 +106,9 @@ export default function DayPage({ open, onClose, from, calendar, tasks, habits, 
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     // Not a dialog: what lies behind is inert already, and the Q key for a new task skips dialogs.
-    <div className="dt-page" role="region" aria-label="Your whole day" hidden={!shown} inert={!open} ref={page}>
+    <div className="dt-page" role="region" aria-label={title} hidden={!shown} inert={!open} ref={page}>
       <header>
-        <h2>Your whole day</h2>
+        <h2>{title}</h2>
         <div className="dt-date" role="group" aria-label="Calendar date">
           {connected && (
             <button className="dt-date-step" aria-label="Previous calendar day" onClick={() => changeDate(adjacentDay(date, -1))}>

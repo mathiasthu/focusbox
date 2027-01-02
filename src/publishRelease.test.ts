@@ -103,7 +103,7 @@ describe("the text on the download page", () => {
 
   it("says what it is, then how to open it on a Mac and on Windows, and why there is a warning", () => {
     const order = [
-      "calendar", "Is this part of the task?", "drag Focusbox to Applications", "Click Done", "Privacy & Security", "Open Anyway", "password",
+      "focus timer", "Is this part of the task?", "$7 a month or $60 a year", "drag Focusbox to Applications", "Click Done", "Privacy & Security", "Open Anyway", "password",
       "Windows 11", "More info, then Run anyway", "Smart App Control", "isn't registered with Apple or Microsoft", "updates itself", "https://app.focusbox.net",
     ].map((part) => text.indexOf(part));
     expect(order).not.toContain(-1);

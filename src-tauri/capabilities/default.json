@@ -31,6 +31,7 @@
     "allow-guard-supported",
     "allow-guard-set-config",
     "allow-guard-log-newtask",
+    "allow-guard-parked",
     "allow-guard-stats",
     "allow-guard-preview-nudge",
     "allow-guard-running-apps",

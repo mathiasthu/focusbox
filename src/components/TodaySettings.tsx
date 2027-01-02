@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { CONNECT_BOXES, errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayStatus } from "../lib/todayBridge";
+import { CONNECT_BOXES, errorText, getBridge, GOOGLE_UNAVAILABLE, type TodayBridge, type TodayStatus } from "../lib/todayBridge";
 import { getFirstProjects, storeFirstProjects, withFirstProject, withoutFirstProject, type DayStyle, type NotesMode, type TodayModel } from "../lib/todaySettings";
 import { NO_FIRST, type FirstProjects } from "../lib/todayRank";
 import Dropdown from "./Dropdown";
@@ -8,6 +8,7 @@ import { Chip } from "./FocusGuardSettings";
 import CalendarTargetSetting from "./CalendarTargetSetting";
 import ICloudSetting from "./ICloudSetting";
 import { canEditSource } from "../lib/calendarSources";
+import { PLAN_GOOGLE_LIMIT } from "../lib/planTexts";
 
 interface Props {
   enabled: boolean;
@@ -78,6 +79,7 @@ function KeyField({
   onSave,
   onRemove,
   hint,
+  note,
 }: {
   label: string;
   saved: boolean;
@@ -85,6 +87,8 @@ function KeyField({
   onSave: (v: string) => Promise<string>;
   onRemove: () => Promise<void>;
   hint: string;
+  /** A line of its own under the hint. */
+  note?: string;
 }) {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -152,6 +156,7 @@ function KeyField({
         {message ?? (saved ? "Key saved" : "No key saved")}
       </span>
       <span className="setting__hint">{hint}</span>
+      {note && <span className="setting__hint">{note}</span>}
     </div>
   );
 }
@@ -221,6 +226,7 @@ function GoogleRow({ status, onChanged }: { status: TodayStatus; onChanged: (kin
       <div className="today-settings__text">
         <span className="setting__label">Google Calendar</span>
         <span className="setting__hint">{hint}</span>
+        {(state === "disconnected" || state === "reconnect") && <span className="setting__hint">{PLAN_GOOGLE_LIMIT}</span>}
       </div>
       {state === "connected" ? (
         <div className="today-settings__actions">
@@ -530,6 +536,7 @@ export function ConnectionsSettings({
           changed("todoist");
         }}
         hint="Used by the Today view and the Focus guard. Tasks from all projects. Focusbox closes or reopens the tasks and subtasks you tick, adds steps from Today's 3 as subtasks, and the Tasks tab adds, edits and deletes tasks. In Todoist: Settings, Integrations, Developer."
+        note="Focusbox is not created by, affiliated with, or supported by Todoist."
       />
       <KeyField
         label="Claude API key"
@@ -557,3 +564,87 @@ export function ConnectionsSettings({
     </div>
   );
 }
+
+type Connection = "todoist" | "claude" | "google" | "icloud";
+
+const REMOVE: Record<Connection, (b: TodayBridge) => Promise<void>> = {
+  todoist: (b) => b.todoistClearToken(),
+  claude: (b) => b.claudeClearKey(),
+  google: (b) => b.googleDisconnect(),
+  icloud: (b) => b.icloudDisconnect(),
+};
+
+/** The same, drawn: one row for each thing that is still connected, and nothing when nothing is. */
+export function StillConnectedRows({
+  status,
+  busy,
+  error,
+  onRemove,
+}: {
+  status: TodayStatus;
+  busy: Connection | null;
+  error: string | null;
+  onRemove: (what: Connection) => void;
+}) {
+  const as = (email: string | null | undefined) => (email ? `Connected as ${email}` : "Connected");
+  const there = (state: string | undefined) => state === "connected" || state === "reconnect";
+  const rows = [
+    status.todoist && { id: "todoist" as const, label: "Todoist", text: "Key saved", button: "Remove" },
+    status.claude && { id: "claude" as const, label: "Claude", text: "Key saved", button: "Remove" },
+    there(status.google) && { id: "google" as const, label: "Google Calendar", text: as(status.googleEmail), button: "Disconnect" },
+    there(status.icloud) && { id: "icloud" as const, label: "iCloud Calendar", text: as(status.icloudEmail), button: "Disconnect" },
+  ].filter((r) => !!r);
+  if (!rows.length && !error) return null;
+  return (
+    <div className="setting setting--col">
+      <span className="setting__label">Still saved on this computer</span>
+      <span className="setting__hint">Kept for when you have the plan. Until then Focusbox reads nothing from them.</span>
+      <div className="today-settings still-connected">
+        {rows.map((r) => (
+          <div key={r.id} className="today-settings__row">
+            <div className="today-settings__text">
+              <span className="setting__label">{r.label}</span>
+              <span className="setting__hint today-settings__account">{r.text}</span>
+            </div>
+            <button type="button" className="account__btn" aria-label={`${r.button} ${r.label}`} disabled={busy !== null} onClick={() => onRemove(r.id)}>
+              {r.button}
+            </button>
+          </div>
+        ))}
+      </div>
+      {error && (
+        <span className="account__status account__status--error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Settings, Connections without the plan: what is still saved can be taken away. Without this someone
+ *  whose plan ended would have no way to do that. */
+export function StillConnected() {
+  const [status, setStatus] = useState<TodayStatus | null>(null);
+  const [busy, setBusy] = useState<Connection | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const read = () =>
+    getBridge()
+      .then((b) => b.status())
+      .then(setStatus, () => setError("Couldn't read what is still connected. Close Settings and try again."));
+  useEffect(() => void read(), []);
+  async function remove(what: Connection) {
+    setBusy(what);
+    setError(null);
+    try {
+      await REMOVE[what](await getBridge());
+      await read();
+    } catch (e) {
+      setError(`Couldn't remove it: ${errorText(e)}.`);
+    } finally {
+      setBusy(null);
+    }
+  }
+  return <StillConnectedRows status={status ?? NOTHING} busy={busy} error={error} onRemove={(what) => void remove(what)} />;
+}
+
+const NOTHING: TodayStatus = { todoist: false, claude: false, google: "disconnected", googleEmail: null };

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-guard-parked"
+description = "Enables the guard_parked command without any pre-configured scope."
+commands.allow = ["guard_parked"]
+
+[[permission]]
+identifier = "deny-guard-parked"
+description = "Denies the guard_parked command without any pre-configured scope."
+commands.deny = ["guard_parked"]

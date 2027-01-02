@@ -67,9 +67,6 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
     const listeners = [
       listen("tasks-window-closed", closed),
       listen("tasks-changed", () => latest.current.changed()),
-      // Sent by the Tasks window when it is docked or closed on purpose. Quitting the app
-      // also ends that window, but sends nothing, so the window comes back next time.
-      listen("tasks-docked", () => rememberOut(false)),
     ];
     return () => {
       live = false;
@@ -148,7 +145,7 @@ export default function TasksPanel({ active, onFloat, onDock, ...list }: Props) 
     </div>
   );
   // The wrapper fills the column (TasksPanel.css), so a short list has no seam under it.
-  return <div>
+  return <div data-unfinished={(busy && !detached) || undefined}>
     {detached ? <div className="tasks-away">
       <p>Tasks is in a separate window.</p>
       <button className="btn btn--sm" onClick={dock}>Dock tasks</button>

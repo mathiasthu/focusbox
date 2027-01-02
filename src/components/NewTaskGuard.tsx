@@ -1,7 +1,8 @@
 // Focus guard: "you're already on something" prompt, shown when a different line is
 // focused (drag-drop or the toolbar button) while the current Focus task is unfinished.
-// Park it sends the NEW line to Todoist and keeps the current focus; the line itself stays
-// in the notes untouched. Switch (unless "Block completely" is on) needs a typed reason.
+// Park it puts the NEW line in Todoist, or in Focusbox's own task list without it, and keeps the
+// current focus; the line itself stays in the notes untouched. Switch (unless "Block completely" is
+// on) needs a typed reason.
 import { useEffect, useState } from "react";
 import { isValidReason, MIN_REASON_CHARS, parkResultMessage } from "../lib/focusGuard";
 
@@ -54,7 +55,7 @@ export default function NewTaskGuard({ current, next, blockCompletely, onPark, o
           {blockCompletely ? " Park it for later." : " Park it for later, or switch with a reason."}
         </p>
         <div className="account__row">
-          <button type="button" className="account__btn account__btn--primary" disabled={busy} onClick={() => void park()}>
+          <button type="button" className="account__btn account__btn--primary" disabled={busy || !next.trim()} onClick={() => void park()}>
             Park it
           </button>
           <button type="button" className="account__btn" disabled={busy} onClick={onCancel}>

@@ -7,6 +7,7 @@
 // confirm it).
 import { invoke } from "@tauri-apps/api/core";
 import { mendText } from "./cutText";
+import { currentPlan, planOpen } from "./plan";
 import type { TodayTask } from "./todayRank";
 import type { CalEvent } from "./todayCalendar";
 import type { ListTask, TaskList, TaskPatch } from "./todoistTasks";
@@ -186,11 +187,39 @@ const real: TodayBridge = {
   calendarOpen: (link) => invoke("calendar_open_event", { link }),
 };
 
+/** What needs no plan: seeing what is still connected, and taking it away. */
+const WITHOUT_PLAN: ReadonlySet<string> = new Set<keyof TodayBridge>([
+  "status",
+  "todoistClearToken",
+  "claudeClearKey",
+  "googleDisconnect",
+  "icloudDisconnect",
+]);
+
+let keptOpen = false;
+/** The plan is gone but this window hasn't closed the paid parts yet (usePlanGate): a Done or an
+ *  event that was being written can still go out. */
+export function keepBridgeOpen(on: boolean): void {
+  keptOpen = on;
+}
+
+/** A second lock behind the one on the screen, so a part that is forgotten there asks nothing of
+ *  Todoist, the calendars or Claude. The plan is looked up at every call. */
+function behindPlan(b: TodayBridge): TodayBridge {
+  const open = () => keptOpen || planOpen(currentPlan());
+  return Object.fromEntries(
+    Object.entries(b as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>).map(([name, call]) => [
+      name,
+      WITHOUT_PLAN.has(name) ? call : (...args: unknown[]) => (open() ? call(...args) : Promise.reject("no_plan")),
+    ]),
+  ) as unknown as TodayBridge;
+}
+
 let bridge: Promise<TodayBridge> | null = null;
 
 export function getBridge(): Promise<TodayBridge> {
   if (!bridge) {
-    bridge =
+    const bare: Promise<TodayBridge> =
       import.meta.env.MODE === "mock"
         ? import("./todayMock").then((m) => {
             // The preview's two windows share one in-memory Todoist.
@@ -201,6 +230,7 @@ export function getBridge(): Promise<TodayBridge> {
             return m.mockBridge;
           })
         : Promise.resolve(real);
+    bridge = bare.then(behindPlan);
   }
   return bridge;
 }
@@ -218,6 +248,7 @@ export function isRetryable(e: unknown): boolean {
  */
 export function errorText(e: unknown, service = "the service"): string {
   const code = String(e ?? "");
+  if (code === "no_plan") return "This is part of the plan. See Settings, Connections";
   if (service === "iCloud") {
     if (code === "reconnect" || code === "not_connected") return "iCloud signed Focusbox out. Sign in again in Settings, Connections";
     if (code === "forbidden") return "iCloud didn't allow that. Check that this calendar can be edited";

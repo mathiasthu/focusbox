@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { errorText, getBridge, GOOGLE_UNAVAILABLE, isRetryable, statusAfterEventsError, type TodayStatus } from "./todayBridge";
+import { errorText, getBridge, GOOGLE_UNAVAILABLE, isRetryable, keepBridgeOpen, statusAfterEventsError, type TodayBridge, type TodayStatus } from "./todayBridge";
+import { isPermanent } from "./stepSyncQueue";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({ text: "", stopReason: "end_turn" })) }));
 
@@ -71,5 +72,64 @@ describe("errorText names the service and doesn't blame the connection", () => {
   it("only network, outage and rate-limit errors retry by themselves", () => {
     for (const c of ["offline", "timeout", "rate_limited", "status", "bad_response"]) expect(isRetryable(c)).toBe(true);
     for (const c of ["auth", "no_token", "reconnect", "not_connected", "no_client", null]) expect(isRetryable(c)).toBe(false);
+  });
+});
+
+describe("without the plan", () => {
+  const plan = (active: boolean | null) =>
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => (k === "focusbox-plan" && active !== null ? JSON.stringify({ account: "a", active, checkedAt: Date.now() }) : null),
+      setItem: () => {},
+    });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    keepBridgeOpen(false);
+    vi.mocked(invoke).mockClear();
+  });
+  /** What still works: seeing what is connected, and taking it away. */
+  const FREE = ["status", "todoistClearToken", "claudeClearKey", "googleDisconnect", "icloudDisconnect"];
+
+  it("everything but looking at and removing a connection says so, and nothing reaches Rust", async () => {
+    plan(false);
+    const b = await getBridge();
+    const names = Object.keys(b) as (keyof TodayBridge)[];
+    expect(names.length).toBeGreaterThan(25);
+    for (const name of names) {
+      vi.mocked(invoke).mockClear();
+      const answer = (b[name] as (...a: unknown[]) => Promise<unknown>)("a", "b", "google", "d", "e");
+      if (FREE.includes(name)) {
+        await answer;
+        expect(invoke, name).toHaveBeenCalledTimes(1);
+      } else {
+        await expect(answer, name).rejects.toBe("no_plan");
+        expect(invoke, name).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("opens with the plan, and before the first answer", async () => {
+    const b = await getBridge();
+    for (const there of [true, null]) {
+      plan(there);
+      await b.tasks();
+    }
+    plan(false);
+    await expect(b.tasks()).rejects.toBe("no_plan");
+  });
+
+  it("lets what is under way finish as long as the window says so", async () => {
+    plan(false);
+    const b = await getBridge();
+    keepBridgeOpen(true);
+    await b.closeTask("t", "r");
+    keepBridgeOpen(false);
+    await expect(b.closeTask("t", "r")).rejects.toBe("no_plan");
+  });
+
+  it("has its own sentence, isn't retried by itself, and never drops a waiting tick", () => {
+    expect(errorText("no_plan", "Todoist")).toMatch(/plan/);
+    expect(errorText("no_plan", "iCloud")).toMatch(/plan/);
+    expect(isRetryable("no_plan")).toBe(false);
+    expect(isPermanent("no_plan")).toBe(false);
   });
 });

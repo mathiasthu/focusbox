@@ -24,6 +24,7 @@ macro_rules! app_commands {
             crate::focusguard::get_nudge_state,
             crate::focusguard::nudge_resolve,
             crate::focusguard::guard_log_newtask,
+            crate::focusguard::guard_parked,
             crate::focusguard::guard_stats,
             crate::focusguard::guard_preview_nudge,
             crate::focusguard::guard_running_apps,
@@ -331,6 +332,7 @@ mod acl_tests {
             "app_store_write",
             "guard_set_config",
             "guard_log_newtask",
+            "guard_parked",
             "guard_stats",
             "guard_preview_nudge",
             "todoist_set_token",
@@ -374,6 +376,8 @@ mod acl_tests {
         assert_eq!(call_with(&main, "calendar_delete_event", stale), Err("\"event_changed\"".into()));
         // Read-only, no arguments: safe to actually run here.
         assert!(call(&main, "guard_running_apps").is_ok());
+        // Nothing was saved for later in this test, and there is no file behind it.
+        assert_eq!(call_with(&main, "guard_parked", serde_json::json!({ "saved": [] })), Ok(serde_json::json!([])));
         let one = crate::device_data::CLIPBOARD_TEST.lock();
         assert!(call(&main, "copied_text_mark").is_ok());
         drop(one);
@@ -388,7 +392,7 @@ mod acl_tests {
             let r = call(&tasks, cmd);
             assert!(r.is_err() && !denied(r.clone()), "tasks must reach {cmd}: {r:?}");
         }
-        for cmd in ["app_store_read", "app_store_write", "today_status", "google_events",
+        for cmd in ["app_store_read", "app_store_write", "guard_parked", "today_status", "google_events",
                     "icloud_connect", "icloud_disconnect", "icloud_events", "icloud_calendars", "icloud_show_calendar",
                     "calendar_update_event", "claude_set_key", "todoist_set_token", "app_relaunch",
                     "erase_device_data", "clear_copied_text", "copied_text_mark",
@@ -411,6 +415,7 @@ mod acl_tests {
             "park",
             "guard_supported",
             "guard_log_newtask",
+            "guard_parked",
             "guard_preview_nudge",
             "guard_running_apps",
             "guard_in_meeting",
@@ -466,6 +471,7 @@ mod acl_tests {
             "guard_set_config",
             "guard_stats",
             "guard_log_newtask",
+            "guard_parked",
             "guard_preview_nudge",
             "get_nudge_state",
             "nudge_resolve",

@@ -16,7 +16,9 @@
 //   in a ref (source of truth for callbacks) plus a state copy, saved to localStorage.
 // - Claude ranks when there is a key; with no key, or when the call fails or answers badly,
 //   the local sort is used (todayAi.rankWithFallback).
-// Nothing here runs while the feature is off: no Keychain read, no call, no timer.
+// Nothing here runs while the feature is off: no Keychain read, no call, no timer. And nothing can be
+// read from it either: what was loaded stays in memory for when it opens again (a plan that comes back
+// within the hour loads once and doesn't ask Claude again), but the answer is empty until then.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { dayKey } from "../lib/habits";
 import { errorText, getBridge, isRetryable, newRequestId, statusAfterEventsError, type TodayStatus } from "../lib/todayBridge";
@@ -166,6 +168,8 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   const stepsRef = useRef<{ day: string; steps: Record<string, string> }>({ day: "", steps: {} });
   /** The full ranking as last set, for callbacks created once. */
   const rankedRef = useRef<RankedTask[] | null>(null);
+  /** The day it is for. */
+  const rankedDay = useRef("");
   const seq = useRef(0);
   const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<PendingDone | null>(null);
@@ -239,6 +243,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
   const putRanked = useCallback(
     (list: RankedTask[] | null) => {
       rankedRef.current = list;
+      rankedDay.current = dayKey(new Date());
       setRanked(list);
       reconcileTo(list);
     },
@@ -390,6 +395,7 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
 
   /** A calendar account connected or disconnected: re-read the status and the events, no re-rank. */
   const refreshGoogle = useCallback(async () => {
+    if (!enabledRef.current) return; // closed while the sign-in was open in the browser
     const b = await getBridge();
     let st: TodayStatus | null = null;
     try {
@@ -491,14 +497,22 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     void refreshRef.current();
   }, [enabled, today, loadDay]);
 
-  // Opening the view: show today's cached ranking at once, then fetch and re-rank.
+  // Opening the view: show today's ranking at once (from a moment ago, or the cached one), then fetch,
+  // and rank again only what changed.
   useEffect(() => {
     if (!enabled) return;
     const day = dayKey(new Date());
+    const again = rankedDay.current === day && rankedRef.current !== null;
     lastDay.current = day;
     skippedRef.current = loadSkipped(day);
+    if (!again) {
+      rankedFor.current = { sig: "", uselessAt: null };
+      rankedRef.current = null;
+      setRanked(null);
+      setCalendar((prev) => ({ owner: prev.owner, ...NO_DAYS }));
+    }
     loadDay(day);
-    const cache = loadJson<Cache>(K_CACHE);
+    const cache = again ? null : loadJson<Cache>(K_CACHE);
     if (cache && cache.day === day && Array.isArray(cache.ranked)) {
       putRanked(cache.ranked);
       setSource(cache.source);
@@ -510,8 +524,11 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
       // Switched off: no retry may reach the network.
       clearRetry();
       retryAttempt.current = 0;
-      rankedFor.current = { sig: "", uselessAt: null };
       setRetrying(false);
+      // Nothing is on the timer from here any more, and what is connected may change meanwhile.
+      setActiveId(null);
+      setStatus(null);
+      setError(null);
       // Switched off inside the undo window: drop the Done, as if Undo was tapped.
       // Nothing for this feature may reach the network while it is off.
       if (doneTimer.current) clearTimeout(doneTimer.current);
@@ -661,18 +678,21 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     reconcileTo(rankedRef.current);
   }, [setPick, reconcileTo]);
 
-  const hide = [...(pendingDone ? [pendingDone.item.task.id] : []), ...closing];
-  const visible = ranked ? ranked.filter((r) => !hide.includes(r.task.id)) : null;
-  const v = view(pick, ranked, hide);
+  const hide = enabled ? [...(pendingDone ? [pendingDone.item.task.id] : []), ...closing] : [];
+  const loaded = enabled ? ranked : null;
+  const days = enabled ? calendar : { owner: null, ...NO_DAYS };
+  const tasksNow = () => (enabledRef.current ? tasksRef.current : []);
+  const visible = loaded ? loaded.filter((r) => !hide.includes(r.task.id)) : null;
+  const v = view(pick, loaded, hide);
   const three = { ...v, urgent: urgentCount(
       v.rest.filter((x) => !skippedRef.current.includes(x.task.id)),
-      tasksRef.current,
+      tasksNow(),
       today,
     ) };
   const current = v.current ? { ...v.current, firstStep: v.current.firstStep ?? steps[v.current.task.id] } : null;
 
   return {
-    status,
+    status: enabled ? status : null,
     ranked: visible,
     source,
     ranking,
@@ -681,16 +701,16 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     /** A failed load will be tried again by itself. */
     retrying,
     /** Due-today tasks left out by the parked / claude-done / Ideas rules. */
-    hidden: hiddenToday(tasksRef.current, today),
+    hidden: hiddenToday(tasksNow(), today),
     aiNote,
-    calendarOwner: calendar.owner,
-    events: calendar.events,
+    calendarOwner: days.owner,
+    events: days.events,
     /** Calendar accounts that could not be loaded this time. */
-    eventsFailed: failedSources(calendar),
-    unreadCalendars: Object.values(calendar.unread).flat(),
+    eventsFailed: failedSources(days),
+    unreadCalendars: Object.values(days.unread).flat(),
     pendingDone,
     completingIds: hide,
-    activeId,
+    activeId: enabled ? activeId : null,
     setActiveId,
     now,
     today,
@@ -720,8 +740,8 @@ export function useToday(enabled: boolean, model: TodayModel, onConfirm?: (items
     notToday,
     pickMore,
     /** For "Add as subtasks": the current tasks, to check an id still exists. */
-    tasks: () => tasksRef.current,
-    localFallback: () => localRank(tasksRef.current, today, skippedRef.current, firstRef.current),
+    tasks: tasksNow,
+    localFallback: () => localRank(tasksNow(), today, skippedRef.current, firstRef.current),
   };
 }
 

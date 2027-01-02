@@ -11,6 +11,7 @@ import {
   getGuardProjects,
   isValidReason,
   MIN_REASON_CHARS,
+  parkPrompt,
   parkResultMessage,
   projectsIn,
   type NudgePayload,
@@ -386,7 +387,7 @@ export default function Nudge() {
         {mode === "park" && (
           <>
             <label className="nudge__field">
-              <span>What came up? It goes to your Todoist inbox, so you can let it go for now.</span>
+              <span>{parkPrompt(state.savesTo)}</span>
               <input
                 className="nudge__input"
                 autoFocus={!needsReason}

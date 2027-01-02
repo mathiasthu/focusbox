@@ -133,6 +133,8 @@ export function useNotesThree({ enabled, mode, editorRef, status, tasks, three }
   const threeRef = useRef(three);
   threeRef.current = three;
   const chain = useRef<Promise<unknown>>(Promise.resolve());
+  /** Confirmed threes that are still on their way into the notes and Todoist. */
+  const running = useRef(0);
   const queue = useRef<StepSyncQueue | null>(null);
   const ticks = useRef<Map<string, boolean>>(new Map());
 
@@ -223,7 +225,11 @@ export function useNotesThree({ enabled, mode, editorRef, status, tasks, three }
   /** The three were just confirmed: put them in the notes. Safe to call twice. */
   const run = useCallback((rows: RankedTask[]) => {
     if (!enabledRef.current || modeRef.current === "off" || !rows.length) return;
-    chain.current = chain.current.then(() => doRun(rows)).catch((e) => console.error("Focusbox: Today's 3 in Notes failed", e));
+    running.current++;
+    chain.current = chain.current
+      .then(() => doRun(rows))
+      .catch((e) => console.error("Focusbox: Today's 3 in Notes failed", e))
+      .finally(() => void running.current--);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -256,5 +262,5 @@ export function useNotesThree({ enabled, mode, editorRef, status, tasks, three }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return { run, jump, baseline, noteChanged };
+  return { run, jump, baseline, noteChanged, busy: () => running.current > 0 };
 }

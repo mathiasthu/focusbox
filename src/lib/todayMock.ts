@@ -479,6 +479,7 @@ export function mockNudgePayload(which: string | null): NudgePayload | null {
     rows: [],
     firstStep: "Open the deck and export it as PDF",
     snoozeReasonRequired: false,
+    savesTo: params.get("plan") === "0" ? "tasks" : "todoist",
   };
   switch (which) {
     case "pick":

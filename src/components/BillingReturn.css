@@ -1,0 +1,17 @@
+/* Back from the payment page (BillingReturn.tsx). */
+.billing-return {
+  margin: auto;
+  color: inherit;
+}
+.billing-return::backdrop {
+  background: rgba(20, 14, 8, 0.42);
+}
+.billing-return p {
+  margin: 0 0 12px;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.billing-return .account__row {
+  margin-top: 18px;
+}

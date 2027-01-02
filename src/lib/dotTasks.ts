@@ -1,7 +1,7 @@
 // The new look shows one task at a time. This decides which ones there are and in what order:
 // 1. what was typed on an empty start screen, 2. lines of the notes picked with "Do this", 3. Todoist
-// (Today's 3 first), 4. Focusbox's own list when the Today view is off. The rest of the notes stays
-// notes. Pure logic.
+// (Today's 3 first), 4. Focusbox's own list when the tasks don't come from Todoist. The rest of the
+// notes stays notes. Pure logic.
 import { matchTask } from "./notesPlan";
 import { norm } from "./notesThree";
 import type { RankedTask } from "./todayRank";

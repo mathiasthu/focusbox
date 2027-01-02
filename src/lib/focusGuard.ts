@@ -15,6 +15,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isDemo } from "./demo";
 import { oldGuardProjects } from "./oldBuiltIns";
+import type { Parked } from "./parked";
 import { isTauri, storeGet, storeSet } from "./store";
 import { START_OFF, type StartConfigPayload } from "./startNudge";
 
@@ -765,6 +766,9 @@ export interface GuardConfigPayload {
   start: StartConfigPayload;
   /** The new look: going back after a drift never asks for a typed reason. */
   noReason?: boolean;
+  /** Without the plan "Save it for later" never goes to Todoist. With it, the guard looks whether there
+   * is a key: it knows that also while the Today view is off. */
+  parkLocal?: boolean;
 }
 
 /** The task the guard watches: an unfinished Focus line wins, else the title of the task the
@@ -792,7 +796,11 @@ export interface NudgePayload {
   rows: string[];
   firstStep: string | null;
   snoozeReasonRequired: boolean;
+  savesTo: SavesTo;
 }
+
+/** Where "Save it for later" puts it: Focusbox's own list, or Todoist. Empty while that isn't known. */
+export type SavesTo = "tasks" | "todoist" | "";
 
 export function buildGuardConfig(
   prefs: GuardPrefs,
@@ -1005,10 +1013,33 @@ export async function todoistClearToken(): Promise<void> {
   await invoke("todoist_clear_token");
 }
 
-/** "sent" | "queued" | "rejected" | "no_token" | "auth_blocked". Throws if it couldn't
- * even be queued. Only the new item is sent; any older backlog is left to Rust's retry loop. */
+/** The line about Todoist under the guard's settings, or null when there is nothing to say. `fix`: it can
+ * be solved in Connections. Nobody without the plan is asked for a key. */
+export function todoistHint(s: TodoistStatus, plan: boolean): { text: string; fix: boolean } | null {
+  if (plan && s.authBlocked) return { text: "Todoist refused the saved key, so parked tasks can't be sent.", fix: true };
+  if (!s.queued) return null;
+  const waiting = `${s.queued} parked ${s.queued === 1 ? "task is" : "tasks are"} waiting`;
+  return plan && !s.configured ? { text: `${waiting} for a Todoist key.`, fix: true } : { text: `${waiting} to go to Todoist.`, fix: false };
+}
+
+/** "sent" | "queued" | "rejected" | "no_token" | "auth_blocked", or "local": there is no Todoist key, so
+ * nothing was kept and it is for Focusbox's own list. Throws if it couldn't even be queued. Only the new
+ * item is sent; any older backlog is left to Rust's retry loop. */
 export async function parkTask(text: string): Promise<string> {
   return invoke<string>("park", { text });
+}
+
+/** What was saved for later from the question and isn't in the task list yet (parked.ts). `saved`: these
+ * are now, and on disk, so the guard can let go of them. */
+export async function guardParked(saved: string[]): Promise<Parked[]> {
+  if (!available()) return [];
+  return invoke<Parked[]>("guard_parked", { saved });
+}
+
+/** Above the field for what came up. */
+export function parkPrompt(savesTo: SavesTo): string {
+  const where = { tasks: "It goes to your task list", todoist: "It goes to your Todoist inbox", "": "It's saved for later" }[savesTo];
+  return `What came up? ${where}, so you can let it go for now.`;
 }
 
 /** What the top-of-screen park confirmation says for a park result. */
@@ -1018,8 +1049,10 @@ export function toastCopy(result: string): { title: string; ok: boolean } {
       return { title: "Parked in Todoist", ok: true };
     case "queued":
       return { title: "Saved, goes to Todoist when you're online", ok: false };
+    case "local":
+      return { title: "Saved in your tasks", ok: true };
     case "no_token":
-      return { title: "Saved. Add your Todoist key in Settings", ok: false };
+      return { title: "Saved. Your Todoist key can't be read now", ok: false };
     case "auth_blocked":
       return { title: "Todoist key rejected. Saved until fixed", ok: false };
     case "rejected":
@@ -1046,8 +1079,10 @@ export function parkResultMessage(result: string): string {
       return "Parked in Todoist.";
     case "queued":
       return "Saved. It goes to Todoist when you're back online.";
+    case "local":
+      return "Saved in your tasks.";
     case "no_token":
-      return "Saved. Add your Todoist key in Settings to send it.";
+      return "Saved. It goes to Todoist when your key can be read again.";
     case "rejected":
       return "Todoist refused it.";
     case "auth_blocked":

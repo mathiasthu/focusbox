@@ -586,6 +586,20 @@
 .dt-habits button:active i {
   transform: scale(0.88);
 }
+.dt .dt-habits h3:has(button) {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.dt .dt-habits button.dt-habits__weeks {
+  width: auto;
+  min-height: 0;
+  margin: -4px 0 -4px auto;
+  padding: 4px 6px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-soft);
+}
 .dt .dt-habits button.dt-habits__add {
   flex: none;
   align-items: center;

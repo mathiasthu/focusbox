@@ -55,6 +55,7 @@ import {
 import { sameDoc } from "./merge";
 import { isNotesDoc } from "./notesDoc";
 import { checkedStripeUrl } from "./stripeUrl";
+import { noPlan, planActive, type PlanRecord } from "./plan";
 import type { NoteEdit } from "./store";
 import { clampStamp, KEY_HABITS, KEY_NOTES, newNotesConflictKey, type NotesValue } from "./syncTypes";
 import type { SyncPersist } from "./syncStore";
@@ -178,7 +179,20 @@ export interface SyncSnapshot {
   currentPeriodEnd: number | null; // epoch ms
   /** may this account still start the free trial? */
   trialAvailable: boolean;
+  /** Does this account have the plan, by the server's last answer? Null until there is one in
+   * this run. For the account screens; whether the paid parts are open is usePlan() (plan.ts),
+   * which also knows the answer of an earlier run. */
+  hasPlan: boolean | null;
+  /** "waiting": a payment page was opened and the account is being asked until the plan is there.
+   * "over": that took too long. */
+  paymentWait: "waiting" | "over" | null;
 }
+
+/** How often, and for how long, a payment is looked for after the payment page opened. */
+const PAYMENT_CHECK_MS = 5_000;
+const PAYMENT_WAIT_MS = 10 * 60_000;
+/** An answer that takes longer than this is asked for again. */
+const PAYMENT_ANSWER_MS = 15_000;
 
 export type AccountErrorCode =
   | "wrong_password"
@@ -219,6 +233,8 @@ export interface SyncManagerDeps {
   now: () => number;
   persist: {
     load: () => Promise<SyncPersist | null>;
+    /** The last load found nothing because reading failed, not because nobody is signed in. */
+    unreadable?: () => boolean;
     save: (p: SyncPersist) => Promise<void>;
     clear: () => Promise<void>;
     newDeviceId: () => string;
@@ -230,6 +246,13 @@ export interface SyncManagerDeps {
   owner: {
     load: () => Promise<OwnerRecord | null>;
     save: (r: OwnerRecord) => Promise<void>;
+  };
+  /** What this computer remembers about the paid plan (plan.ts). Only a real answer of the server
+   * and "nobody is signed in" are saved. `forget` goes back to "no answer yet". */
+  plan?: {
+    load: () => PlanRecord | null;
+    save: (r: PlanRecord) => void;
+    forget: () => void;
   };
   getLocal: () => LocalSnapshot;
   onMerged: (m: MergedSnapshot) => void;
@@ -345,6 +368,10 @@ export class SyncManager {
   private subscriptionStatus = "none";
   private currentPeriodEnd: number | null = null;
   private trialAvailable = true;
+  private hasPlan: boolean | null = null;
+  private paymentWait: SyncSnapshot["paymentWait"] = null;
+  private paymentUntil = 0;
+  private paymentTimer: unknown = null;
 
   /**
    * Counts sign-ins and sign-outs. Everything that waits for an answer remembers the number it
@@ -381,6 +408,7 @@ export class SyncManager {
       flushLocal: async () => true,
       eraseDevice: async () => {},
       restart: () => {},
+      plan: { load: () => null, save: () => {}, forget: () => {} },
       ...deps,
     };
   }
@@ -420,6 +448,8 @@ export class SyncManager {
       subscriptionStatus: this.subscriptionStatus,
       currentPeriodEnd: this.currentPeriodEnd,
       trialAvailable: this.trialAvailable,
+      hasPlan: this.hasPlan,
+      paymentWait: this.paymentWait,
     };
   }
 
@@ -437,6 +467,8 @@ export class SyncManager {
       await this.establishOwnerBaseline();
       await this.refreshStashes();
       this.status = "signed-out";
+      // Not after a read that failed: that person is signed in, and what was remembered stays.
+      if (!this.d.persist.unreadable?.()) this.d.plan.save(noPlan(this.d.now()));
       this.emit();
       return;
     }
@@ -459,6 +491,9 @@ export class SyncManager {
       this.emit();
       return;
     }
+    // A start that couldn't read the saved sign-in took this computer for signed out and wrote
+    // "no plan". That isn't an answer about this account, so it is open again until there is one.
+    if (this.othersPlan(this.adk)) this.d.plan.forget();
     const local = this.localOverride ?? this.d.getLocal();
     this.appliedNoteEdit = this.noteEditToken();
     // An untick can match the previous *or current* baseline. The preceding tick
@@ -701,10 +736,14 @@ export class SyncManager {
     this.keptRefused = false;
     this.nextRecovery = null;
     this.nextRecoveryUnsure = false;
+    this.endPaymentWait();
   }
 
   async logout(): Promise<void> {
     this.resetSession();
+    // Here and not in resetSession: that also runs when a start can't set another account's data
+    // aside. The sign-in stays saved then, and so does its plan.
+    this.d.plan.save(noPlan(this.d.now()));
     await this.d.persist.clear();
     this.emit();
   }
@@ -765,11 +804,23 @@ export class SyncManager {
     // still restorable, so the list has to survive sign-out the same way the marker does.
     this.dataSetAsideThisSession = false;
     this.dataSetAsideReason = null;
+    this.forgetAccount();
+  }
+
+  /** What the server said about the account, back to "not asked yet". */
+  private forgetAccount(): void {
     this.billingEnabled = false;
     this.syncEnabled = true;
     this.subscriptionStatus = "none";
     this.currentPeriodEnd = null;
     this.trialAvailable = true;
+    this.hasPlan = null;
+  }
+
+  /** Is the plan that is remembered here another account's, or nobody's? */
+  private othersPlan(adk: Uint8Array): boolean {
+    const known = this.d.plan.load();
+    return known !== null && known.account !== ownerTagFromAdk(adk);
   }
 
   // ---- the web app in several tabs ----
@@ -1025,6 +1076,7 @@ export class SyncManager {
     this.status = "needs-relogin";
     this.signInExpired = true;
     this.lastError = null; // it isn't a wrong password; the screen says what to do
+    this.endPaymentWait(); // no answer can come any more; logging in asks again
   }
 
   /** A failure worth auto-retrying: a network error, a 5xx, too many requests at once, or
@@ -1064,11 +1116,14 @@ export class SyncManager {
     void this.syncNow();
   }
 
-  /** Fetch subscription status from the server (non-fatal on failure). */
-  async refreshAccount(): Promise<void> {
+  /** Fetch subscription status from the server (non-fatal on failure). The only place that
+   * remembers the plan: without an answer, what was remembered stays. */
+  async refreshAccount(timeoutMs?: number): Promise<void> {
     if (!this.email || !(await this.stillSignedIn(true))) return;
     try {
-      const acct = await this.authedCall((token) => this.d.api.getAccount(token));
+      const session = this.session;
+      const acct = await this.authedCall((token) => this.d.api.getAccount(token, timeoutMs));
+      this.checkSession(session);
       this.billingEnabled = acct.billing_enabled;
       this.syncEnabled = acct.sync_enabled;
       this.subscriptionStatus = acct.subscription_status;
@@ -1076,6 +1131,11 @@ export class SyncManager {
         ? Date.parse(acct.current_period_end)
         : null;
       this.trialAvailable = acct.trial_available !== false;
+      this.hasPlan = planActive({ syncEnabled: acct.sync_enabled, subscriptionStatus: acct.subscription_status });
+      if (this.adk) {
+        this.d.plan.save({ account: ownerTagFromAdk(this.adk), active: this.hasPlan, checkedAt: this.d.now() });
+      }
+      if (this.hasPlan) this.endPaymentWait();
       if (this.signInExpired) {
         // It works again, for example because another tab logged in.
         this.signInExpired = false;
@@ -1094,16 +1154,66 @@ export class SyncManager {
   }
 
   /** Create a Stripe Checkout session. Returns the address for the UI to open, already checked:
-   * open exactly this string. */
+   * open exactly this string. From here on the payment is looked for (waitForPayment); call
+   * cancelPaymentWait when the page couldn't be opened. */
   async startCheckout(plan: Plan): Promise<string> {
     try {
       const { url } = await this.authedCall((token) => this.d.api.createCheckout(token, plan));
-      return this.stripeAddress(url, "checkout");
+      const address = this.stripeAddress(url, "checkout");
+      this.waitForPayment();
+      return address;
     } catch (e) {
       if (!(e instanceof ApiError) || e.code !== "already_subscribed") throw e;
       await this.refreshAccount();
       throw new AccountError("already_subscribed", "You already have a subscription.");
     }
+  }
+
+  /**
+   * Ask for the account every few seconds until it has the plan. The payment happens in a browser,
+   * and someone who paid should find the app open without having to press anything. It goes on
+   * while the window is hidden, because that is where it is during a payment.
+   */
+  waitForPayment(): void {
+    if (!this.adk || this.hasPlan) return;
+    this.paymentWait = "waiting";
+    this.paymentUntil = this.d.now() + PAYMENT_WAIT_MS;
+    this.nextPaymentCheck();
+    this.emit();
+  }
+
+  /** One round of that, also behind "Check again". */
+  async checkPayment(): Promise<void> {
+    const session = this.session;
+    await this.refreshAccount(PAYMENT_ANSWER_MS); // errors stay inside: then this was just a round
+    if (session !== this.session) return;
+    if (this.hasPlan) return this.syncNow(); // it stood still without the plan
+    if (this.paymentWait !== "waiting") return;
+    if (this.d.now() < this.paymentUntil) this.nextPaymentCheck();
+    else {
+      this.endPaymentWait();
+      this.paymentWait = "over";
+      this.emit();
+    }
+  }
+
+  cancelPaymentWait(): void {
+    this.endPaymentWait();
+    this.emit();
+  }
+
+  private nextPaymentCheck(): void {
+    if (this.paymentTimer !== null) this.d.scheduler.clear(this.paymentTimer);
+    this.paymentTimer = this.d.scheduler.set(() => {
+      this.paymentTimer = null;
+      void this.checkPayment();
+    }, PAYMENT_CHECK_MS);
+  }
+
+  private endPaymentWait(): void {
+    if (this.paymentTimer !== null) this.d.scheduler.clear(this.paymentTimer);
+    this.paymentTimer = null;
+    this.paymentWait = null;
   }
 
   /** Create a Stripe Customer Portal session. Same promise as startCheckout. */
@@ -1988,6 +2098,10 @@ export class SyncManager {
     times: { notesUpdatedAt: number; settingsUpdatedAt: number },
   ): void {
     this.newSession();
+    // Someone else can sign in on an expired sign-in, without a log-out in between. What the
+    // server said about the account before doesn't count for this one.
+    this.forgetAccount();
+    if (this.othersPlan(adk)) this.d.plan.save(noPlan(this.d.now()));
     this.email = email;
     this.accessToken = access;
     this.refreshToken = refresh;

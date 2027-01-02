@@ -130,7 +130,7 @@ export type Plan = "monthly" | "annual";
 
 /** Authenticated account management (billing + account-level credentials). */
 export interface BillingApi {
-  getAccount(token: string): Promise<AccountInfo>;
+  getAccount(token: string, timeoutMs?: number): Promise<AccountInfo>;
   createCheckout(token: string, plan: Plan): Promise<{ url: string }>;
   createPortal(token: string): Promise<{ url: string }>;
   deleteAccount(token: string): Promise<void>;
@@ -295,8 +295,13 @@ export function createHttpApi(
         noReply: true,
       });
     },
-    async getAccount(token) {
-      return request(baseUrl, "/v1/account/me", fetchImpl, { token });
+    async getAccount(token, timeoutMs) {
+      const r = await request<AccountInfo | null>(baseUrl, "/v1/account/me", fetchImpl, { token, timeoutMs });
+      // This answer opens or closes the paid plan, so something that isn't ours must not count as one.
+      if (typeof r?.sync_enabled !== "boolean" || typeof r.subscription_status !== "string") {
+        throw new TypeError("the answer was not readable");
+      }
+      return r;
     },
     async createCheckout(token, plan) {
       return request(baseUrl, "/v1/billing/checkout", fetchImpl, {

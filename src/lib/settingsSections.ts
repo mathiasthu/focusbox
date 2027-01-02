@@ -8,7 +8,7 @@ export const SETTINGS_SECTIONS = [
   { id: "timer", label: "Timer" },
   { id: "guard", label: "Focus guard" },
   { id: "connections", label: "Connections" },
-  { id: "account", label: "Account & sync" },
+  { id: "account", label: "Account and plan" },
 ] as const;
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];

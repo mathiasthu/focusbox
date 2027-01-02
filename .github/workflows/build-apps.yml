@@ -29,7 +29,11 @@ env:
   # What people read on the download page. One line per paragraph: GitHub shows every line break here.
   # scripts/publish-release.sh adds the checksums under it.
   RELEASE_BODY: |
-    Focusbox puts your calendar, your tasks and a focus timer in one window. On a Mac it can also ask "Is this part of the task?" when you drift off to another app or site.
+    Focusbox is a focus timer with tasks and notes. On a Mac it can also ask "Is this part of the task?" when you drift off to another app or site.
+
+    **Free and paid**
+
+    The timer, tasks, notes, habits and the question are free, without an account. Google Calendar, iCloud Calendar, Todoist, suggestions for your next task, Ask Claude and sync need the paid plan. You need an account for it, and it renews until you cancel. It costs $7 a month or $60 a year. Read https://focusbox.net/#price before you buy it.
 
     **Mac with Apple silicon (M1 or newer)**
 
@@ -55,7 +59,7 @@ env:
 
     **In your browser**
 
-    There is also a browser version: https://app.focusbox.net. It has the timer, tasks and notes, without your calendar.
+    There is also a browser version: https://app.focusbox.net. It has the timer, tasks, notes and habits. Of the paid plan, only sync works there.
 
 jobs:
   # Tests and the CSP gate run BEFORE anything is signed, and they run without any

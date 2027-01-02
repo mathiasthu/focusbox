@@ -873,7 +873,7 @@ body.col-resizing * {
 }
 
 /* ---------- Account / cloud sync ---------- */
-/* The sign-in / account block is the one row under the "Account & sync" heading, so it
+/* The sign-in / account block is the one row under the "Account and plan" heading, so it
    needs no top divider (see .settings__group + .setting). */
 .account__input {
   width: 100%;
@@ -4420,6 +4420,11 @@ p.nudge__heading {
   flex-direction: column;
   gap: 12px;
   padding: 4px 0 8px;
+}
+/* What is still connected without the plan (TodaySettings.tsx, StillConnected). */
+.still-connected {
+  width: 100%;
+  padding: 2px 0 0;
 }
 .today-settings__group {
   padding-top: 8px;

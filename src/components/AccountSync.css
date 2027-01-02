@@ -1,0 +1,12 @@
+/* The plan on the account screen (AccountSync.tsx). */
+.plan-parts {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0 0 0 16px;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+.plan-parts li::marker {
+  color: var(--accent);
+}

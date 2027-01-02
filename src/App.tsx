@@ -25,6 +25,13 @@ import HabitTracker from "./components/HabitTracker";
 import HabitsPill from "./components/HabitsPill";
 import UndoToast from "./components/UndoToast";
 import SyncNotice from "./components/SyncNotice";
+import PlanNotice from "./components/PlanNotice";
+import { loadPlan, planOpen, usePlan } from "./lib/plan";
+import { unfinished } from "./lib/planGate";
+import { lastTodoist, ownListShows, rememberTodoist, todoistOn } from "./lib/ownList";
+import { rememberOut } from "./lib/taskPanel";
+import { usePlanGate } from "./hooks/usePlanGate";
+import { usePlanTurn } from "./hooks/usePlanTurn";
 import { useHabitDelete } from "./hooks/useHabitDelete";
 import TodayColumn from "./components/TodayColumn";
 import UpNextCard from "./components/UpNextCard";
@@ -100,6 +107,7 @@ import type { StartFromOutside } from "./components/dot/DotView";
 import type { Added } from "./components/dot/DotCore";
 import type { SyncedTask } from "./lib/syncTypes";
 import { newTaskId, reconcileTasks, visibleTasks, type VisibleTask } from "./lib/taskMap";
+import { takeParked, withParked, type Parked } from "./lib/parked";
 import { tasksFromOtherTab } from "./lib/merge";
 import { appendTaskLines } from "./lib/notesEdit";
 import { addLinesToNotes } from "./lib/notesAsk";
@@ -158,6 +166,7 @@ import {
   isGuardSupported,
   loadGuardLists,
   logNewTask,
+  guardParked,
   parkTask,
   pushGuardConfig,
   saveAllowOverrides,
@@ -201,6 +210,9 @@ const TasksTab = loadLater(() => import("./components/TasksPanel"));
 const DotView = loadLater(() => import("./components/dot/DotView"));
 if (runningDesign === "dot" && !usesPhoneTheme()) void DotView.preload();
 const PRELOAD_AFTER_MS = 3000;
+const NO_TASKS: VisibleTask[] = [];
+/** How long "Saved in your tasks" can be undone. */
+const PARKED_MS = 6000;
 
 export default function App() {
   const demo = isDemo();
@@ -220,6 +232,8 @@ export default function App() {
   // Section Settings opens on; undefined = General. Set by call sites that open it for a reason.
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | undefined>(undefined);
   const [settingsUnavailable, setSettingsUnavailable] = useState(false);
+  // Asked for a section while Settings is already open: it starts again there.
+  const [settingsOpened, setSettingsOpened] = useState(0);
   // Opened from "Connect iCloud Calendar": straight to its fields, which are below the fold.
   const [atICloud, setAtICloud] = useState(false);
   const openICloud = () => {
@@ -236,6 +250,7 @@ export default function App() {
     }
     setSettingsUnavailable(false);
     setSettingsSection(section);
+    setSettingsOpened((n) => n + 1);
     setSettingsOpen(true);
   };
   const [desktopMode, setDesktopMode] = useState<ThemeMode>(getStoredMode);
@@ -330,6 +345,7 @@ export default function App() {
   const [promptNow, setPromptNow] = useState(() => Date.now());
   // Focus guard (macOS desktop only). Device-local, never synced — see focusGuard.ts.
   const [guardSupported, setGuardSupported] = useState(false);
+  const [guardHeard, setGuardHeard] = useState(false); // its events arrive here
   const [guardPrefs, setGuardPrefs] = useState<GuardPrefs>(getGuardPrefs);
   // What was added per task and the user's projects. Null until both are read: no config goes to
   // the watcher before that, or it would question sites that are allowed.
@@ -999,11 +1015,48 @@ export default function App() {
   // (or the page hides), because a tombstone is final in sync. See useHabitDelete.
   const habitDelete = useHabitDelete(habits, updateHabits, () => void flushHabits());
 
+  // The paid plan: the calendars, Todoist, suggestions and Ask. Locked here and nowhere else: without
+  // it the Today view is off. The user's own switch is left alone, so it all returns with the plan.
+  const plan = usePlan();
+  const hasToday = todayAvailable && !mobileWeb && !demo;
+  const paidOpen = usePlanGate(plan, {
+    flush: () => todayView.flushDone(),
+    calm: () =>
+      timerStatus === "set timer" &&
+      !todayView.pendingDone &&
+      todayView.completingIds.length === 0 &&
+      !todayView.ranking && // it is being paid for
+      !notesThree.busy() &&
+      !unfinished(document),
+  });
   // Today view. With the switch Off (the default) `todayOn` is false and useToday does
   // nothing: no Keychain read, no network call, no timer, and none of its UI renders.
-  const todayOn = todayEnabled && todayAvailable && !mobileWeb && !demo;
+  const todayOn = todayEnabled && paidOpen && hasToday;
   const leftDrawer = useLeftDrawer(todayOn);
   const todayView = useToday(todayOn, todayModel, (rows) => notesThree.run(rows));
+  // Where the tasks are: in Todoist, or in Focusbox's own list.
+  const [todoistBefore, setTodoistBefore] = useState(() => lastTodoist() ?? (todayEnabled && planOpen(plan)));
+  const todoist = todoistOn(todayView.status, todoistBefore);
+  useEffect(() => {
+    if (!todayView.status) return;
+    setTodoistBefore(todoist);
+    rememberTodoist(todoist);
+  }, [todayView.status === null, todoist]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ownList = ownListShows(todayOn, todoist);
+  // The plan begins: show what it is for. After a sign-up the recovery key is read first.
+  const [welcome, setWelcome] = useState(false);
+  const planTurn = usePlanTurn({
+    plan,
+    open: paidOpen,
+    signedOut: loadPlan()?.account === "",
+    begins: () => setWelcome(hasToday),
+  });
+  useEffect(() => {
+    if (!welcome || sync.recoveryKey) return;
+    setWelcome(false);
+    setTodayEnabled(true);
+    void openSettings("connections");
+  }, [welcome, sync.recoveryKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // Today's 3 in Notes: write the confirmed three into the notes, sync step ticks to Todoist,
   // jump to a task's line when its timer starts.
   const notesThree = useNotesThree({
@@ -1062,12 +1115,20 @@ export default function App() {
     !dot, // the new look shows the user's own words only
   );
   useEffect(() => {
-    if (isTauri && (!todayOn || todayView.status?.todoist === false)) {
-      void import("@tauri-apps/api/event").then(({ emitTo }) => emitTo("tasks", "tasks-disabled")).catch(() => {
-        // No detached window is open.
-      });
-    }
-  }, [todayOn, todayView.status?.todoist]);
+    if (!isTauri || (todayOn && !todayView.status)) return;
+    const event = todayOn && todayView.status?.todoist ? "tasks-enabled" : "tasks-disabled";
+    void import("@tauri-apps/api/event").then(({ emitTo }) => emitTo("tasks", event)).catch(() => {
+      // No detached window is open.
+    });
+  }, [todayOn, todayView.status?.todoist]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Sent by the Tasks window when it is docked or closed on purpose. Quitting the app also ends that
+  // window, but sends nothing, so it comes back next time. Listened to here, because the Tasks panel
+  // is gone while the plan is, and the window can be closed then too.
+  useEffect(() => {
+    if (!isTauri) return;
+    const off = import("@tauri-apps/api/event").then(({ listen }) => listen("tasks-docked", () => rememberOut(false)));
+    return () => void off.then((stop) => stop());
+  }, []);
   const startReady = todayOn && todayView.status?.todoist === true;
   const startConfig = buildStartConfig(
     guardPrefs,
@@ -1078,13 +1139,28 @@ export default function App() {
     focusTask && !focusTask.done ? (dotFocus?.text ?? focusTask.text) : "",
   );
   const startKey = JSON.stringify(startConfig);
+  // "Save it for later" goes to Todoist with the plan, else to Focusbox's own list. So it does with the
+  // plan but without a key, which Rust looks up: only Rust knows it while the Today view is off.
+  const parkLocal = !paidOpen;
+  function keepParked(items: Parked[]) {
+    const next = withParked(tasksNow.current, items);
+    if (next) updateTasks(next);
+  }
+  // Saved from a line in the notes: the list may be out of sight, so it says where it went.
+  const [parked, setParked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!parked) return;
+    const t = window.setTimeout(() => setParked(null), PARKED_MS);
+    return () => window.clearTimeout(t);
+  }, [parked]);
   useEffect(() => {
     if (!guardSupported || !loaded || !guardLists) return;
     void pushGuardConfig({
       ...buildGuardConfig({ ...guardPrefs, enabled: guardPrefs.enabled && !guardHeld }, guardTaskNow, guardTimer, guardLists, alwaysAllow, pausedUntil, startConfig),
       noReason: dot,
+      parkLocal,
     });
-  }, [guardSupported, loaded, guardPrefs, guardHeld, guardTaskNow?.text, guardTaskNow?.done, guardTimer, guardLists, alwaysAllow, pausedUntil, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [guardSupported, loaded, parkLocal, guardPrefs, guardHeld, guardTaskNow?.text, guardTaskNow?.done, guardTimer, guardLists, alwaysAllow, pausedUntil, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!guardSupported) return;
     storeStartMemory(startMemory);
@@ -1104,6 +1180,7 @@ export default function App() {
   const guardEventsRef = useRef({
     onSwitch: () => {},
     onAllow: (_: { taskKey: string; app?: string | null; domain?: string | null }) => {},
+    onPark: (_: Parked[]) => {},
     onStartFresh: (_: { id: number }) => {},
     onStartConfirm: () => {},
     onStartTimer: (_: { taskId: string | null }) => {},
@@ -1119,6 +1196,15 @@ export default function App() {
       handleTimerReset();
     },
     onAllow: (e) => changeOverrides((o) => addOverride(o, e.taskKey, { app: e.app, domain: e.domain })),
+    onPark: (waiting) => {
+      // Before the list is read it looks empty, and a save would put that over the real one.
+      if (!loaded) return;
+      const keep = async (items: Parked[]) => {
+        keepParked(items);
+        return flushState();
+      };
+      takeParked(waiting, keep, guardParked).catch((err) => console.error("Focusbox: what was saved for later still waits", err));
+    },
     // Rust wants fresh data before it shows the nudge. The answer is the next config push
     // (freshId changes), which goes out after the re-render and so carries the reloaded
     // data. A failed reload still answers: Rust shows the last data it has.
@@ -1171,6 +1257,7 @@ export default function App() {
           listen<{ taskKey: string; app?: string | null; domain?: string | null }>("guard://allow", (ev) =>
             guardEventsRef.current.onAllow(ev.payload),
           ),
+          listen<Parked>("guard://park", (ev) => guardEventsRef.current.onPark([ev.payload])),
           listen<{ id: number }>("guard://start-fresh", (ev) => guardEventsRef.current.onStartFresh(ev.payload)),
           listen("guard://start-confirm", () => guardEventsRef.current.onStartConfirm()),
           listen<{ taskId: string | null }>("guard://start-timer", (ev) => guardEventsRef.current.onStartTimer(ev.payload)),
@@ -1178,8 +1265,9 @@ export default function App() {
           listen<StartMemory>("guard://start-memory", (ev) => guardEventsRef.current.onStartMemory(ev.payload)),
           listen("guard://start-day", () => guardEventsRef.current.onStartDay()),
         ]);
-        if (dead) subs.forEach((u) => u());
-        else unlisteners.push(...subs);
+        if (dead) return subs.forEach((u) => u());
+        unlisteners.push(...subs);
+        setGuardHeard(true);
       })
       .catch((err) => console.error("Focusbox: focus guard events unavailable", err));
     return () => {
@@ -1187,6 +1275,14 @@ export default function App() {
       unlisteners.forEach((u) => u());
     };
   }, [guardSupported]);
+  // What was saved for later while this window couldn't take it: it was loading, or the app quit.
+  useEffect(() => {
+    if (!guardHeard || !loaded) return;
+    guardParked([]).then(
+      (waiting) => guardEventsRef.current.onPark(waiting),
+      (err) => console.error("Focusbox: couldn't ask what was saved for later", err),
+    );
+  }, [guardHeard, loaded]);
 
   // Calendar block "Now": only while the timer runs on the current Today task.
   const nowUntil =
@@ -1335,7 +1431,7 @@ export default function App() {
   }
   /** A new task: into Todoist for today, or Focusbox's own list. */
   async function dotAdd(text: string): Promise<Added> {
-    if (!todayOn) {
+    if (ownList) {
       updateTasks([...visibleTasks(tasksNow.current), { id: newTaskId(), text, done: false }]);
       return { ok: true, note: "" };
     }
@@ -1526,7 +1622,19 @@ export default function App() {
       onDismiss={() => notesPlan.answered(crossedOff.key)}
     />
   );
-  const syncNotice = <SyncNotice expired={sync.signInExpired} onLogIn={() => openSettings("account")} />;
+  // One line at a time. A plan that closed because the sign-in ran out is in the sync line already.
+  const planGone = hasToday && !(sync.signInExpired && plan === "expired") ? planTurn.notice : null;
+  const syncNotice = planGone ? (
+    <PlanNotice
+      why={planGone}
+      todoist={todoist}
+      onPlan={() => void openSettings("connections")}
+      onAccount={() => void openSettings("account")}
+      onPutAway={planTurn.putAway}
+    />
+  ) : (
+    <SyncNotice expired={sync.signInExpired} onLogIn={() => openSettings("account")} />
+  );
   const saveNotice = saveFailing || habitSaveIssue === "retry" ? (
     <UndoToast
       message="Your last changes aren't saved on this device"
@@ -1573,7 +1681,8 @@ export default function App() {
           circle={circle}
           day={todayOn ? todayView.today : today}
           picked={dotPicked}
-          own={ownTasks}
+          own={ownList ? ownTasks : NO_TASKS}
+          todoist={todoist}
           habits={showHabits ? habits : null}
           onHabits={updateHabits}
           goneHabits={habitDelete.pendingIds}
@@ -1786,10 +1895,11 @@ export default function App() {
             )}
           </div>
         )}
-        {/* With the Today view on, Todoist is the task source, so Focusbox's own list hides. */}
-        {showTasks && !todayOn && <TaskList tasks={visibleTasks(tasks)} onChange={updateTasks} />}
-        {/* Working on a line from the notes: Today's 3 waits until the timer stops or it's done. */}
-        {todayOn && !(guardTimer === "running" && focusTask && !focusTask.done && !todayTaskOnTimer) && (
+        {/* With Todoist connected and the Today view on, the tasks come from there. */}
+        {showTasks && ownList && <TaskList tasks={visibleTasks(tasks)} onChange={updateTasks} />}
+        {/* Working on a line from the notes: Today's 3 waits until the timer stops or it's done. Without
+            Todoist it only asks to connect it, which is no use over a list with tasks in it. */}
+        {todayOn && !(showTasks && ownList && ownTasks.some((t) => !t.done)) && !(guardTimer === "running" && focusTask && !focusTask.done && !todayTaskOnTimer) && (
           <UpNextCard
             today={todayView}
             timerRunning={guardTimer === "running"}
@@ -1819,6 +1929,7 @@ export default function App() {
 
       {settingsOpen && (
         <Settings
+          key={settingsOpened}
           open={settingsOpen}
           mobileWeb={mobileWeb}
           onCheckUpdates={updatesSupported() && !demo ? checkUpdatesNow : undefined}
@@ -1833,7 +1944,7 @@ export default function App() {
           zoom={zoomSupported() && !demo ? zoom : null}
           onZoomChange={changeZoom}
           showTasks={showTasks}
-          todayOn={todayOn}
+          todoistShown={todayOn && todoist}
           onShowTasksChange={changeShowTasks}
           habitsEnabled={habitsEnabled}
           onHabitsEnabledChange={changeHabitsEnabled}
@@ -1853,6 +1964,7 @@ export default function App() {
           onOpenGuardStats={() => setGuardStatsOpen(true)}
           guardPreviewTask={guardTaskNow && !guardTaskNow.done ? guardTaskNow.text : ""}
           guardExtras={{
+            paidOpen,
             alwaysAllow,
             onAlwaysAllowChange: setAlwaysAllow,
             lists: guardLists ?? { overrides: {}, projects: [] },
@@ -1882,6 +1994,8 @@ export default function App() {
               ? null
               : { timerBusy: timerStatus === "focusing" || timerStatus === "paused", onRestart: restartForDesign }
           }
+          plan={plan}
+          paidOpen={paidOpen}
           today={
             todayAvailable && !mobileWeb
               ? {
@@ -1922,8 +2036,14 @@ export default function App() {
           next={newTaskPrompt.text}
           blockCompletely={guardPrefs.blockCompletely}
           onPark={async () => {
-            // A copy goes to Todoist; the line stays in the notes and the focus stays put.
-            const result = await parkTask(newTaskPrompt.text);
+            // A copy goes to Todoist, or to Focusbox's own list; the line stays in the notes and the
+            // focus stays put.
+            const result = parkLocal ? "local" : await parkTask(newTaskPrompt.text);
+            if (result === "local") {
+              const id = newTaskId();
+              keepParked([{ id, text: newTaskPrompt.text }]);
+              setParked(id);
+            }
             // Every outcome except "rejected" is parked (sent or kept for later), and the
             // top-of-screen toast says which, so the prompt just closes. A rejection keeps
             // it open with the reason.
@@ -1950,6 +2070,16 @@ export default function App() {
           message="Habit deleted"
           actionLabel="Undo"
           onAction={habitDelete.undo}
+          lifted={updatePopup}
+        />
+      ) : parked ? (
+        <UndoToast
+          message="Saved in your tasks"
+          actionLabel="Undo"
+          onAction={() => {
+            updateTasks(visibleTasks(tasksNow.current).filter((t) => t.id !== parked));
+            setParked(null);
+          }}
           lifted={updatePopup}
         />
       ) : (

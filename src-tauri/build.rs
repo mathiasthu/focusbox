@@ -15,6 +15,7 @@ const COMMANDS: &[&str] = &[
     "get_nudge_state",
     "nudge_resolve",
     "guard_log_newtask",
+    "guard_parked",
     "guard_stats",
     "guard_preview_nudge",
     "guard_running_apps",

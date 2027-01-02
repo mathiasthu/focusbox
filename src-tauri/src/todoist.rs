@@ -157,10 +157,11 @@ pub fn drain_with<F: FnMut(&QueueItem) -> SendResult>(state: &mut QueueState, mu
     outcomes
 }
 
-fn load_queue(path: &Path) -> Vec<QueueItem> {
+/// Also for what waits for Focusbox's own task list (focusguard.rs).
+pub(crate) fn load_queue(path: &Path) -> Vec<QueueItem> {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            eprintln!("Focusbox: {QUEUE_FILE} is unreadable, starting empty: {e}");
+            eprintln!("Focusbox: {} is unreadable, starting empty: {e}", path.display());
             Vec::new()
         }),
         Err(_) => Vec::new(),
@@ -168,18 +169,19 @@ fn load_queue(path: &Path) -> Vec<QueueItem> {
 }
 
 /// Temp file + fsync + rename, same as appstore.rs: a crash mid-write leaves the old queue.
-fn save_queue(path: &Path, items: &[QueueItem]) -> Result<(), String> {
+pub(crate) fn save_queue(path: &Path, items: &[QueueItem]) -> Result<(), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("could not create app data dir: {e}"))?;
     }
     let bytes = serde_json::to_vec_pretty(items).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
     {
-        let mut f = fs::File::create(&tmp).map_err(|e| format!("could not write {QUEUE_FILE}: {e}"))?;
-        f.write_all(&bytes).map_err(|e| format!("could not write {QUEUE_FILE}: {e}"))?;
-        f.sync_all().map_err(|e| format!("could not flush {QUEUE_FILE}: {e}"))?;
+        let mut f = fs::File::create(&tmp).map_err(|e| format!("could not write {name}: {e}"))?;
+        f.write_all(&bytes).map_err(|e| format!("could not write {name}: {e}"))?;
+        f.sync_all().map_err(|e| format!("could not flush {name}: {e}"))?;
     }
-    fs::rename(&tmp, path).map_err(|e| format!("could not replace {QUEUE_FILE}: {e}"))
+    fs::rename(&tmp, path).map_err(|e| format!("could not replace {name}: {e}"))
 }
 
 fn now_ms() -> u64 {
@@ -333,6 +335,18 @@ impl Todoist {
         tauri::async_runtime::spawn_blocking(move || me.token()).await.ok().flatten()
     }
 
+    /// Whether a key is saved. None while that isn't known: not looked up yet, or the credential store
+    /// couldn't be read. Never reads it itself.
+    pub(crate) fn has_key(&self) -> Option<bool> {
+        self.cached_token().map(|t| t.is_some())
+    }
+
+    /// The same, after looking it up.
+    pub(crate) async fn look_for_key(self: &Arc<Self>) -> Option<bool> {
+        self.token_async().await;
+        self.has_key()
+    }
+
     fn set_cached_token(&self, t: Option<String>) {
         if let Ok(mut c) = self.token.lock() {
             *c = TokenCache::Known(t);
@@ -462,8 +476,8 @@ fn clip(s: &str) -> String {
 /// never waits on it. Shared by the `park` command and the nudge.
 ///
 /// Returns "sent" | "queued" (kept, will retry) | "rejected" (Todoist refused the item) |
-/// "no_token" (kept; nothing sends it until a key is saved) | "auth_blocked" (kept; the
-/// saved key was refused, so nothing sends until it is replaced).
+/// "no_token" (kept; the key couldn't be read, and nothing sends it until it can) | "auth_blocked"
+/// (kept; the saved key was refused, so nothing sends until it is replaced).
 pub async fn park_text<R: Runtime>(app: &AppHandle<R>, text: &str) -> Result<String, String> {
     let text = clip(text);
     if text.is_empty() {
@@ -575,9 +589,13 @@ pub(crate) async fn clear_token(td: &Arc<Todoist>) -> Result<(), String> {
     Ok(())
 }
 
-/// Park a task from the main window (the "new task while one is active" prompt).
+/// Park a task from the main window (the "new task while one is active" prompt). "local": there is no
+/// key, so nothing was kept here and the window puts it in Focusbox's own task list.
 #[tauri::command]
-pub async fn park<R: Runtime>(app: AppHandle<R>, text: String) -> Result<String, String> {
+pub async fn park<R: Runtime>(app: AppHandle<R>, td: State<'_, Arc<Todoist>>, text: String) -> Result<String, String> {
+    if td.look_for_key().await == Some(false) {
+        return Ok("local".into());
+    }
     park_and_confirm(&app, &text, "main").await
 }
 
@@ -696,6 +714,17 @@ mod tests {
         s.apply("id1", SendResult::Retry);
         assert!(s.in_flight.is_empty(), "reporting back releases the claim");
         assert_eq!(s.pending().len(), 1, "and a retry makes it pending again");
+    }
+
+    #[test]
+    fn a_key_is_only_called_missing_after_looking() {
+        let td = Arc::new(Todoist::default());
+        assert_eq!(td.has_key(), None);
+        td.set_cached_token(None);
+        assert_eq!(td.has_key(), Some(false));
+        td.set_cached_token(Some("t".into()));
+        assert_eq!(td.has_key(), Some(true));
+        assert_eq!(tauri::async_runtime::block_on(td.look_for_key()), Some(true));
     }
 
     #[test]

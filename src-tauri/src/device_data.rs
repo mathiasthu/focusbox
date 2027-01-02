@@ -9,9 +9,10 @@ use crate::focusguard::GuardState;
 use crate::today::{self, Today};
 use crate::todoist::{self, Todoist};
 
-/// Empty the focus guard's activity file (task titles, app and site names) and the queue of
-/// parked items that were not sent. With `include_keys` also remove the saved Todoist and
-/// Claude keys and the Google and iCloud sign-ins, the way their own buttons in Settings do.
+/// Empty the focus guard's activity file (task titles, app and site names), the queue of parked
+/// items that were not sent and what still waited for Focusbox's own task list. With `include_keys`
+/// also remove the saved Todoist and Claude keys and the Google and iCloud sign-ins, the way their
+/// own buttons in Settings do.
 #[tauri::command]
 pub async fn erase_device_data(
     guard: State<'_, Arc<GuardState>>,
@@ -23,7 +24,11 @@ pub async fn erase_device_data(
 }
 
 async fn erase(guard: &GuardState, td: &Arc<Todoist>, t: &Arc<Today>, include_keys: bool) -> Result<(), String> {
-    let mut done = vec![("activity", guard.erase_log()), ("parked items", td.erase_queue())];
+    let mut done = vec![
+        ("activity", guard.erase_log()),
+        ("items saved for later", guard.erase_parked()),
+        ("parked items", td.erase_queue()),
+    ];
     if include_keys {
         done.push(("Todoist key", todoist::clear_token(td).await));
         done.push(("Claude key", today::clear_claude_key(t).await));
@@ -156,11 +161,13 @@ mod tests {
             files.sort();
             files
         };
-        // The log, a copy an interrupted clean-up left, the queue and the app's own store.
+        // The log, a copy an interrupted clean-up left, the queue, what waits for the task list and the
+        // app's own store.
         std::fs::write(dir.join("focusguard-log.jsonl.tmp"), "Write the quote").unwrap();
         std::fs::write(dir.join("focusbox.json"), "{}").unwrap();
-        assert_eq!(left(&dir).len(), 4);
-        assert!(left(&dir).iter().filter(|(_, text)| text.contains("Write the quote")).count() == 3);
+        guard.keep_parked("Write the quote");
+        assert_eq!(left(&dir).len(), 5);
+        assert!(left(&dir).iter().filter(|(_, text)| text.contains("Write the quote")).count() == 4);
 
         todoist::set_test_token(&td, "todoist-1");
         today::set_test_keys(&t, "claude-1");

@@ -227,7 +227,13 @@ export default function AskBar({ today, model, onStart, onOpenSettings, onAddNot
   }
 
   return (
-    <div className={`ask${open ? " ask--open" : ""}${chatting ? " ask--chat" : ""}`} ref={rootRef}>
+    // A question on its way in or out, and an answer on the screen, are left alone when the plan ends.
+    <div
+      className={`ask${open ? " ask--open" : ""}${chatting ? " ask--chat" : ""}`}
+      ref={rootRef}
+      data-unfinished={busy || !!draft.trim() || undefined}
+      data-reading={chatting || undefined}
+    >
       {open && (
         <div className="ask__panel" role="dialog" aria-label="Ask Focusbox" >
           <div className="ask__head">
@@ -448,7 +454,7 @@ function AnswerCard({
       {label && <span className="upnext__label">{label}</span>}
       {answer.title && <span className="ask__card-title ask__card-title--small">{answer.title}</span>}
       {editing ? (
-        <ol className="ask__steps ask__steps--edit">
+        <ol className="ask__steps ask__steps--edit" data-unfinished>
           {steps.map((s, i) => (
             <li key={i}>
               <input

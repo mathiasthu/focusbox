@@ -4,9 +4,23 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "../lib/store";
 import { getTaskTopicsOn } from "../lib/taskTopics";
 import { followAppearance } from "../lib/theme";
+import { planOpen, usePlan, type PlanState } from "../lib/plan";
+import { usePlanGate } from "../hooks/usePlanGate";
 import type { TaskList } from "../lib/todoistTasks";
 import TasksTab from "./TasksTab";
 import "./TasksPanel.css";
+
+/** Why there are no tasks here, or null when there are. `off`: the main window says Todoist isn't
+ *  connected, or the Today view is switched off. */
+export function awayText(plan: PlanState, open: boolean, off: boolean): string | null {
+  // The main window can be a moment earlier, and "disconnected" would be untrue.
+  if (!open || (off && !planOpen(plan))) {
+    return plan === "expired"
+      ? "Focusbox couldn't check your plan for a while. Connect to the internet, or log in again in Settings, Account. Your tasks are still in Todoist."
+      : "Todoist is part of the plan. Your tasks are still in Todoist. See Settings, Connections in Focusbox.";
+  }
+  return off ? "Tasks is disconnected. Reconnect in Focusbox to see your list." : null;
+}
 
 export default function TasksWindow() {
   // main.tsx applied the theme once before the first paint; this window stays open for
@@ -50,12 +64,21 @@ export default function TasksWindow() {
   }, []);
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
-  const [disabled, setDisabled] = useState(false);
+  // The main window says when its own list is gone and when it is back. The plan this window looks
+  // up itself, so it follows also when that message is missed.
+  const [off, setOff] = useState(false);
   useEffect(() => {
     if (!isTauri) return;
-    const off = listen("tasks-disabled", () => setDisabled(true));
-    return () => { void off.then(stop => stop()); };
+    const both = [listen("tasks-disabled", () => setOff(true)), listen("tasks-enabled", () => setOff(false))];
+    return () => both.forEach(p => void p.then(stop => stop()));
   }, []);
+  const plan = usePlan();
+  const latestBusy = useRef(false);
+  latestBusy.current = busy;
+  const open = usePlanGate(plan, { calm: () => !latestBusy.current });
+  // Something half written stays on the screen until it is saved or cancelled.
+  const why = awayText(plan, open, off);
+  const disabled = why !== null && !busy;
   const [warning, setWarning] = useState(false);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000);
@@ -82,10 +105,11 @@ export default function TasksWindow() {
     });
     return () => { void off.then(stop => stop()); };
   }, []);
+  const close = () => (isTauri ? void getCurrentWindow().close() : window.close());
   if (disabled) {
     return <div className="tasks-away">
-      <p>Tasks is disconnected. Reconnect in Focusbox to see your list.</p>
-      <button className="btn btn--sm" onClick={() => void getCurrentWindow().close()}>Close</button>
+      <p>{why}</p>
+      <button className="btn btn--sm" onClick={close}>Close</button>
     </div>;
   }
   function changed() {
@@ -95,7 +119,7 @@ export default function TasksWindow() {
   return <div className="tasks-host tasks-host--window">
     <div className="tasks-bar">
       <h2>Tasks</h2>
-      <button className="btn btn--sm" disabled={busy} onClick={() => isTauri ? void getCurrentWindow().close() : window.close()}>Dock</button>
+      <button className="btn btn--sm" disabled={busy} onClick={close}>Dock</button>
     </div>
     {warning && <p role="alert">Finish editing or cancel before closing Tasks.</p>}
     {started && <TasksTab now={now} {...snapshot} onChanged={changed} onBusyChange={setBusy} kept={kept} />}

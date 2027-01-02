@@ -68,6 +68,15 @@ describe("createHttpApi: a connection that fails", () => {
     await expect(createHttpApi(BASE, f.impl).getManifest("t")).rejects.toBeInstanceOf(TypeError);
   });
 
+  it("doesn't take an answer that isn't about the account for a no", async () => {
+    for (const body of [null, {}, { ok: true }, { sync_enabled: "yes", subscription_status: "none" }, { sync_enabled: true }]) {
+      const f = fakeFetch(() => json(200, body));
+      await expect(createHttpApi(BASE, f.impl).getAccount("t")).rejects.toBeInstanceOf(TypeError);
+    }
+    const ours = { email: "a@e.com", billing_enabled: true, sync_enabled: false, subscription_status: "none", current_period_end: null };
+    await expect(createHttpApi(BASE, fakeFetch(() => json(200, ours)).impl).getAccount("t")).resolves.toEqual(ours);
+  });
+
   it("gives up on a request that is never answered", async () => {
     vi.useFakeTimers();
     const impl = (() => new Promise(() => {})) as unknown as FetchImpl; // ignores the abort signal

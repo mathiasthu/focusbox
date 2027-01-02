@@ -22,7 +22,12 @@ const STORE_KEY = "sync"; // Tauri plugin-store key (in focusbox.json)
 /** Browser fallback. Tabs watch this key to log out together (useSync). */
 export const SYNC_LS_KEY = "focusbox-sync";
 
+/** The last read of the saved sign-in failed, so "nothing there" says nothing about being signed out. */
+let unreadable = false;
+export const syncUnreadable = () => unreadable;
+
 export async function loadSync(): Promise<SyncPersist | null> {
+  unreadable = false;
   try {
     if (isTauri) {
       return (await storeGet<SyncPersist>(STORE_KEY)) ?? null;
@@ -31,6 +36,7 @@ export async function loadSync(): Promise<SyncPersist | null> {
     return raw ? (JSON.parse(raw) as SyncPersist) : null;
   } catch (err) {
     console.error("Focusbox: failed to load sync identity.", err);
+    unreadable = true;
     return null;
   }
 }

@@ -8,9 +8,24 @@ import LogOutChoice from "./LogOutChoice";
 import CopyButton from "./CopyButton";
 import NewPassword, { useNewPassword } from "./NewPassword";
 import { checkPassword, MIN_PASSWORD_LENGTH } from "../lib/passwordPolicy";
-import { AccountError } from "../lib/syncManager";
+import { AccountError, type Plan } from "../lib/syncManager";
 import { UnauthorizedError } from "../lib/api";
 import { isTauri } from "../lib/store";
+import { SUPPORT_EMAIL } from "../lib/config";
+import { usePlan, type PlanState } from "../lib/plan";
+import { PLAN_IN_BROWSER, planEnded, planText, planView } from "../lib/accountPlan";
+import { buyPlan, openPayment } from "../lib/payment";
+import {
+  PLAN_CLAUDE_KEY,
+  PLAN_FREE,
+  PLAN_GOOGLE_LIMIT,
+  PLAN_MONTH,
+  PLAN_PARTS,
+  PLAN_RENEWS,
+  PLAN_YEAR,
+  planStarts,
+} from "../lib/planTexts";
+import "./AccountSync.css";
 
 function relativeTime(ts: number | null): string {
   if (!ts) return "";
@@ -24,42 +39,35 @@ function relativeTime(ts: number | null): string {
   return `${Math.round(hrs / 24)}d ago`;
 }
 
-function formatDate(ms: number | null): string {
-  if (!ms) return "";
-  try {
-    return new Date(ms).toLocaleDateString();
-  } catch {
-    return "";
-  }
+/** What the plan holds, and in the browser version how much of it works there. */
+function PlanParts() {
+  return (
+    <>
+      <ul className="plan-parts">
+        {PLAN_PARTS.map((part) => (
+          <li key={part}>{part}</li>
+        ))}
+      </ul>
+      {!isTauri && <span className="setting__hint">{PLAN_IN_BROWSER}</span>}
+    </>
+  );
 }
 
-/** The plan the account has, with the date when it is known. */
-export function planText(status: string, periodEnd: number | null): string {
-  const date = formatDate(periodEnd);
-  if (status === "trialing") {
-    return date ? `Free trial until ${date}, then billed unless you cancel.` : "Free trial";
+/** Above the log-in form when the sign-in ran out. Never an offer to buy: most people who read this
+ * have the plan already. */
+function expiredText(plan: PlanState): string {
+  if (plan === "no") return "Your session expired. Log in again to use your account.";
+  if (plan === "expired") {
+    return "Your session expired, and the plan closed because Focusbox couldn't check it for 30 days. Log in again and it opens. You don't have to buy it again.";
   }
-  return date ? `Subscribed, renews ${date}` : "Subscribed";
+  return "Your session expired. Log in again to keep the plan open and your devices in step.";
 }
 
-/** What the two plans cost to start. Only the yearly one has a trial, and only once. */
-export function offerText(trialAvailable: boolean): string {
-  return trialAvailable
-    ? "★ Best value, annual: 7-day free trial, then 2 months free compared to monthly. Monthly bills today, no trial."
-    : "★ Best value, annual: 2 months free compared to monthly. Both bill today.";
-}
-
-/** Open a payment page in the browser. The sync manager has checked that it is Stripe's own
- * (stripeUrl.ts); this must stay exactly the address it returned. */
-async function openPayment(url: string) {
-  if (isTauri) {
-    const { openUrl } = await import("@tauri-apps/plugin-opener");
-    await openUrl(url);
-  } else {
-    // Web: same-tab redirect. Stripe success/cancel/return URLs point back to app.focusbox.net,
-    // and useSync's window `focus` handler refreshes account + syncs on return.
-    window.location.assign(url);
-  }
+/** While there is no answer yet about the account. */
+function askingText(plan: PlanState): string {
+  return plan === "expired"
+    ? "The plan is closed because Focusbox couldn't check it for 30 days. Connect to the internet and check again. You don't have to buy it again."
+    : "Focusbox is asking the server about your plan. Until it answers, everything stays as it is.";
 }
 
 /** Messages made for the user are shown as they are; anything else gets the general one. */
@@ -83,7 +91,10 @@ export default function AccountSync({ sync }: Props) {
   // A message about something that ended the sign-in: the part of the screen it came from is
   // gone by the time it arrives.
   const [afterwards, setAfterwards] = useState<string | null>(null);
-  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const plan = usePlan();
+  const [checking, setChecking] = useState(false);
+  // "Check again" had an answer, and it was no.
+  const [notYet, setNotYet] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [rotated, setRotated] = useState(false);
   const [rotateError, setRotateError] = useState<string | null>(null);
@@ -95,12 +106,13 @@ export default function AccountSync({ sync }: Props) {
   const canSignup = !busy && !!email.trim() && pw.acceptable;
   const loginDisabled = busy || !email.trim() || !password.value;
 
-  async function openBilling(address: () => Promise<string>) {
+  async function openBilling(open: () => Promise<void>) {
     if (billingBusy) return;
     setBillingBusy(true);
     setBillingError(null);
+    setNotYet(false);
     try {
-      await openPayment(await address());
+      await open();
     } catch (e) {
       console.error("Focusbox: couldn't open the payment page.", e);
       setBillingError(textOf(e, "Couldn't open the payment page. Please try again."));
@@ -109,17 +121,25 @@ export default function AccountSync({ sync }: Props) {
     }
   }
 
-  // "Sync now": a never-subscribed account can't sync, so explain the paywall instead of
-  // silently doing nothing (a gated syncNow() is a no-op server-side). past_due is left to
-  // its own visible "update payment" block + status line so we don't stack a third message.
-  function handleSyncNow() {
-    if (sync.billingEnabled && !sync.syncEnabled && sync.subscriptionStatus !== "past_due") {
-      setSyncMsg("Subscribe to turn on sync — your tasks and notes stay on this device until you do.");
-      return;
+  const openPortal = () => openBilling(async () => openPayment(await sync.openPortal()));
+  const buy = (which: Plan) => openBilling(() => buyPlan(sync, which));
+
+  async function checkAgain() {
+    if (checking) return;
+    setChecking(true);
+    setNotYet(false);
+    try {
+      await sync.checkPayment();
+      setNotYet(true); // with a yes, the part of the screen that says this is gone
+    } finally {
+      setChecking(false);
     }
-    setSyncMsg(null);
-    sync.syncNow();
   }
+  const checkButton = (
+    <button className="account__btn" onClick={() => void checkAgain()} disabled={checking}>
+      {checking ? "Checking…" : "Check again"}
+    </button>
+  );
 
   async function run(action: (e: string, p: string) => Promise<void>) {
     if (busy) return;
@@ -210,12 +230,22 @@ export default function AccountSync({ sync }: Props) {
     const creating = password.isSuggested;
     return (
       <div className="setting setting--col account">
-        <span className="setting__label">Cloud sync</span>
-        <span className="setting__hint">
-          {relogin
-            ? "Your session expired. Log in again to keep syncing."
-            : "Optional end-to-end-encrypted sync of your tasks, notes, habits, and settings across devices. The server can see your email address, when you sync and how much data there is, but never what you wrote."}
-        </span>
+        {relogin ? (
+          <span className="setting__hint">{expiredText(plan)}</span>
+        ) : (
+          <>
+            <span className="setting__hint">{PLAN_FREE} You don't need an account for those.</span>
+            <span className="setting__hint">
+              The plan costs {PLAN_MONTH} or {PLAN_YEAR}. It has:
+            </span>
+            <PlanParts />
+            <span className="setting__hint">
+              To buy it, create an account or log in. With the plan, your tasks, notes, habits and settings are then
+              synced too, end-to-end encrypted. The server can see your email address, when you sync and how much data
+              there is, but never what you wrote.
+            </span>
+          </>
+        )}
         {afterwards && (
           <span className="account__error" role="alert">
             {afterwards}
@@ -282,31 +312,28 @@ export default function AccountSync({ sync }: Props) {
   }
 
   // Signed in.
+  const view = planView(sync);
   // Billing is on but this account may not write to sync right now.
   const gated = sync.billingEnabled && !sync.syncEnabled;
-  const pastDue = sync.subscriptionStatus === "past_due";
-  // Gated because they've never subscribed (or it lapsed/canceled) — not a card failure.
-  const needsSubscribe = gated && !pastDue;
 
   const statusText =
-    sync.status === "syncing"
-      ? "Syncing…"
-      : sync.status === "paused"
-        ? needsSubscribe
-          ? "Sync paused — subscribe to start syncing"
-          : pastDue
-            ? "Sync paused — payment failed"
-            : "Sync paused"
-        : sync.status === "error"
-          ? sync.lastError ?? "Sync error"
-          : sync.lastSyncedAt
-            ? `Synced ${relativeTime(sync.lastSyncedAt)}`
-            : "Synced";
-  const statusBad = sync.status === "error" || sync.status === "paused";
+    view === "none"
+      ? "Not synced. Sync is part of the plan."
+      : sync.status === "syncing"
+        ? "Syncing…"
+        : sync.status === "paused"
+          ? view === "past_due"
+            ? "Sync is paused until your payment goes through"
+            : "Sync is paused"
+          : sync.status === "error"
+            ? sync.lastError ?? "Sync error"
+            : sync.lastSyncedAt
+              ? `Synced ${relativeTime(sync.lastSyncedAt)}`
+              : "Synced";
+  const statusBad = view !== "none" && (sync.status === "error" || sync.status === "paused");
 
   return (
     <div className="setting setting--col account">
-      <span className="setting__label">Cloud sync</span>
       <span className="account__email">{sync.email}</span>
       <span className={`account__status${statusBad ? " account__status--error" : ""}`}>
         {statusText}
@@ -314,56 +341,107 @@ export default function AccountSync({ sync }: Props) {
       <NotesConflicts sync={sync} />
       <OwnerStash sync={sync} />
 
-      {sync.billingEnabled &&
-        (sync.syncEnabled ? (
-          <div className="account__billing">
-            <span className="setting__hint">
-              {planText(sync.subscriptionStatus, sync.currentPeriodEnd)}
-            </span>
-            <button className="account__btn" onClick={() => void openBilling(sync.openPortal)} disabled={billingBusy}>
+      {view === "asking" && (
+        <div className="account__billing">
+          <span className="setting__hint">{askingText(plan)}</span>
+          <div className="account__row">{checkButton}</div>
+        </div>
+      )}
+      {view === "subscribed" && (
+        <div className="account__billing">
+          <span className="setting__hint">{planText(sync.subscriptionStatus, sync.currentPeriodEnd)}</span>
+          {!isTauri && <span className="setting__hint">{PLAN_IN_BROWSER}</span>}
+          <div className="account__row">
+            <button className="account__btn" onClick={() => void openPortal()} disabled={billingBusy}>
               Manage subscription
             </button>
           </div>
-        ) : sync.subscriptionStatus === "past_due" ? (
-          <div className="account__billing">
-            <span className="account__error">
-              Payment failed — sync is paused. Update your card to resume.
-            </span>
+        </div>
+      )}
+      {view === "included" && (
+        <div className="account__billing">
+          <span className="setting__hint">The plan is included with this account.</span>
+          {!isTauri && <span className="setting__hint">{PLAN_IN_BROWSER}</span>}
+        </div>
+      )}
+      {view === "past_due" && (
+        <div className="account__billing">
+          <span className="account__error">
+            The payment for your plan failed.{" "}
+            {isTauri && "The rest of the plan stays open while Stripe tries your card again. "}
+            Update your card to keep the plan.
+          </span>
+          <div className="account__row">
             <button
               className="account__btn account__btn--primary"
-              onClick={() => void openBilling(sync.openPortal)}
+              onClick={() => void openPortal()}
               disabled={billingBusy}
             >
               Update payment
             </button>
           </div>
-        ) : (
-          <div className="account__billing">
-            <span className="setting__hint">
-              Sync your tasks, notes, habits, and settings across devices — end-to-end encrypted.
-              Cancel anytime.
-            </span>
-            <div className="account__row">
-              <button
-                className="account__btn account__btn--primary"
-                onClick={() => void openBilling(() => sync.startCheckout("annual"))}
-                disabled={billingBusy}
-              >
-                Annual · $20/yr
-              </button>
-              <button
-                className="account__btn"
-                onClick={() => void openBilling(() => sync.startCheckout("monthly"))}
-                disabled={billingBusy}
-              >
-                Monthly · $2/mo
-              </button>
-            </div>
-            <span className="account__best-value">
-              {offerText(sync.trialAvailable)}
-            </span>
+        </div>
+      )}
+      {view === "none" && sync.paymentWait === "waiting" && (
+        <div className="account__billing">
+          <span className="setting__label">Waiting for your payment</span>
+          <span className="setting__hint" role="status">
+            {notYet
+              ? "It isn't there yet. Focusbox keeps looking."
+              : isTauri
+                ? "Pay on the page that opened in your browser. After that the plan opens here by itself, usually within a few seconds."
+                : "Your payment is on its way from Stripe. The plan opens here by itself, usually within a few seconds."}
+          </span>
+          <div className="account__row">
+            {checkButton}
+            <button
+              className="account__btn"
+              onClick={() => {
+                setNotYet(false);
+                sync.cancelPaymentWait();
+              }}
+            >
+              Cancel waiting
+            </button>
           </div>
-        ))}
+        </div>
+      )}
+      {view === "none" && sync.paymentWait !== "waiting" && (
+        <div className="account__billing">
+          {sync.paymentWait === "over" && (
+            <>
+              <span className="account__error" role="status">
+                {notYet ? "Still nothing." : "Focusbox hasn't seen your payment."} If you did pay, don't pay again:
+                check once more, or write to {SUPPORT_EMAIL}.
+              </span>
+              <div className="account__row">{checkButton}</div>
+            </>
+          )}
+          <span className="setting__hint">
+            {planEnded(sync.subscriptionStatus) &&
+              `Your plan has ended. Your tasks, notes and habits are still here${isTauri ? ", and what you connected is kept" : ""}. `}
+            The plan has:
+          </span>
+          <PlanParts />
+          <span className="account__best-value">{planStarts(sync.trialAvailable)}</span>
+          <span className="setting__hint">{PLAN_RENEWS}</span>
+          <span className="setting__hint">
+            {PLAN_CLAUDE_KEY} {PLAN_GOOGLE_LIMIT}
+          </span>
+          <div className="account__row">
+            <button
+              className="account__btn account__btn--primary"
+              onClick={() => void buy("annual")}
+              disabled={billingBusy}
+            >
+              Yearly plan, {PLAN_YEAR}
+            </button>
+            <button className="account__btn" onClick={() => void buy("monthly")} disabled={billingBusy}>
+              Monthly plan, {PLAN_MONTH}
+            </button>
+          </div>
+        </div>
+      )}
       {billingError && (
         <span className="account__error" role="alert">
           {billingError}
@@ -371,13 +449,11 @@ export default function AccountSync({ sync }: Props) {
       )}
 
       <div className="account__row">
-        <button
-          className="account__btn"
-          onClick={handleSyncNow}
-          disabled={sync.status === "syncing"}
-        >
-          Sync now
-        </button>
+        {!gated && (
+          <button className="account__btn" onClick={() => sync.syncNow()} disabled={sync.status === "syncing"}>
+            Sync now
+          </button>
+        )}
         {!leaving && (
           <button className="account__btn" onClick={logOut}>
             Log out
@@ -386,7 +462,6 @@ export default function AccountSync({ sync }: Props) {
       </div>
       {keepsHint}
       {logOutChoice}
-      {needsSubscribe && syncMsg && <span className="account__error">{syncMsg}</span>}
 
       <div className="account__recovery-rotate">
         {sync.newRecoveryKey ? (

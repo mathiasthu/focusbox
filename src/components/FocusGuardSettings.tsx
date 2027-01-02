@@ -25,6 +25,7 @@ import {
   GRACE_OPTIONS,
   IDLE_OPTIONS,
   previewNudge,
+  todoistHint,
   todoistStatus,
   type GuardLists,
   type GuardPrefs,
@@ -41,12 +42,14 @@ interface Props {
   /** The current Focus card's text, for "Preview nudge" ("" when there is none). */
   previewTask: string;
   extras: GuardExtras;
-  /** Switches Settings to the Connections section (where the Todoist key lives). */
+  /** Switches Settings to the Connections section, where the Todoist key lives, or the plan without it. */
   onOpenConnections: () => void;
 }
 
 /** The always-allowed list, the projects, the per-task overrides and "Pause guard", owned by App.tsx. */
 export interface GuardExtras {
+  /** The paid parts are open. The start nudge is one of them: it asks about Todoist's suggestions. */
+  paidOpen: boolean;
   alwaysAllow: AlwaysAllow;
   onAlwaysAllowChange: (next: AlwaysAllow) => void;
   lists: GuardLists;
@@ -357,25 +360,20 @@ function OnOff({ label, value, onChange }: { label: string; value: boolean; onCh
   );
 }
 
-/** The guard uses the Todoist key saved under Connections. No second field here: if the
- * key is missing or refused, say so in one line and point there. */
-function TodoistKeyHint({ onOpenConnections }: { onOpenConnections: () => void }) {
+/** The guard uses the Todoist key saved under Connections. No second field here: if something waits
+ * for Todoist or the key was refused, say so in one line and point there. */
+function TodoistKeyHint({ paidOpen, onOpenConnections }: { paidOpen: boolean; onOpenConnections: () => void }) {
   const [status, setStatus] = useState<TodoistStatus | null>(null);
   useEffect(() => {
     void todoistStatus().then(setStatus);
   }, []);
 
-  if (!status) return null;
-  const problem = status.authBlocked
-    ? "Todoist refused the saved key, so parked tasks can't be sent."
-    : !status.configured
-      ? "Parked tasks need a Todoist key."
-      : null;
-  if (!problem && status.queued === 0) return null;
+  const hint = status && todoistHint(status, paidOpen);
+  if (!hint) return null;
   return (
     <span className="setting__hint">
-      {problem ?? `${status.queued} parked ${status.queued === 1 ? "task is" : "tasks are"} waiting to send.`}
-      {problem && (
+      {hint.text}
+      {hint.fix && (
         <>
           {" "}
           <button type="button" className="account__link" onClick={onOpenConnections}>
@@ -484,12 +482,19 @@ export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previ
 
           <div className="setting__row">
             <span className="guard-settings__label">Start nudge</span>
-            <OnOff label="Start nudge" value={sn.enabled} onChange={(v) => setStart({ enabled: v })} />
+            {extras.paidOpen ? (
+              <OnOff label="Start nudge" value={sn.enabled} onChange={(v) => setStart({ enabled: v })} />
+            ) : (
+              <button type="button" className="account__btn" onClick={onOpenConnections}>
+                See the plan
+              </button>
+            )}
           </div>
           <span className="setting__hint">
-            During work hours, asks you to start today's next task when no timer has run for 10 minutes. Needs the Today view.
+            During work hours, asks you to start today's next task when no timer has run for 10 minutes.{" "}
+            {extras.paidOpen ? "Needs the Today view." : "This is part of the plan, because it asks about your tasks in Todoist."}
           </span>
-          {sn.enabled && (
+          {extras.paidOpen && sn.enabled && (
             <>
               <div className="setting__row">
                 <span className="guard-settings__label">Work hours</span>
@@ -548,7 +553,7 @@ export default function FocusGuardSettings({ prefs, onChange, onOpenStats, previ
 
       <NudgeLook previewTask={previewTask} />
 
-      <TodoistKeyHint onOpenConnections={onOpenConnections} />
+      <TodoistKeyHint paidOpen={extras.paidOpen} onOpenConnections={onOpenConnections} />
 
       <button type="button" className="account__btn" onClick={onOpenStats}>
         Stats

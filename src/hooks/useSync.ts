@@ -7,8 +7,10 @@ import { eraseDevice } from "../lib/eraseDevice";
 import { checkPassword } from "../lib/passwordPolicy";
 import { flushHabits, stopSavingHabits } from "../lib/habitsStore";
 import { flushState, isTauri, stopSaving, type NoteEdit } from "../lib/store";
-import { clearSync, loadSync, newDeviceId, saveSync, SYNC_LS_KEY } from "../lib/syncStore";
+import { clearSync, loadSync, newDeviceId, saveSync, SYNC_LS_KEY, syncUnreadable } from "../lib/syncStore";
 import { loadOwner, saveOwner } from "../lib/syncOwner";
+import { K_PLAN, loadPlan, savePlan } from "../lib/plan";
+import { billingReturn } from "../lib/billingReturn";
 import {
   SyncManager,
   type ConflictContent,
@@ -30,6 +32,17 @@ async function resolveFetch(): Promise<FetchImpl> {
     return mod.fetch as FetchImpl;
   }
   return fetch;
+}
+
+/** Back to "no answer yet". Every window reads the plan again on a storage event; the browser only
+ * sends those to the other ones, so this window gets its own. */
+function forgetPlan(): void {
+  try {
+    localStorage.removeItem(K_PLAN);
+  } catch {
+    return; // no storage, so nothing was remembered
+  }
+  window.dispatchEvent(new StorageEvent("storage", { key: K_PLAN }));
 }
 
 /** The last gate for a new password, whichever button or key led here. Logging in is never
@@ -54,7 +67,11 @@ export interface SyncController extends SyncSnapshot {
   notifyHabitsChanged: () => void;
   notifyNotesChanged: (at: number, quick?: boolean) => NoteEdit | undefined;
   notifySettingsChanged: (at: number, themeChanged?: boolean) => void;
+  /** Returns the address of the payment page. Use buyPlan (lib/payment.ts), which also opens it. */
   startCheckout: (plan: Plan) => Promise<string>;
+  /** See SyncManager.checkPayment: "Check again", also without a payment page. */
+  checkPayment: () => Promise<void>;
+  cancelPaymentWait: () => void;
   openPortal: () => Promise<string>;
   listConflicts: () => Promise<ConflictMeta[]>;
   getConflict: (key: string) => Promise<ConflictContent>;
@@ -98,6 +115,8 @@ const SIGNED_OUT: SyncSnapshot = {
   subscriptionStatus: "none",
   currentPeriodEnd: null,
   trialAvailable: true,
+  hasPlan: null,
+  paymentWait: null,
 };
 
 /**
@@ -133,8 +152,9 @@ export function useSync(args: {
           api,
           now: () => Date.now(),
           preserveRemoteTheme: usesPhoneTheme,
-          persist: { load: loadSync, save: saveSync, clear: clearSync, newDeviceId, shared: !isTauri },
+          persist: { load: loadSync, unreadable: syncUnreadable, save: saveSync, clear: clearSync, newDeviceId, shared: !isTauri },
           owner: { load: loadOwner, save: saveOwner },
+          plan: { load: loadPlan, save: savePlan, forget: forgetPlan },
           getLocal: () => getLocalRef.current(),
           onMerged: (m) => onMergedRef.current(m),
           flushLocal: async () => !(await Promise.all([flushState(), flushHabits()])).includes(false),
@@ -157,6 +177,9 @@ export function useSync(args: {
         });
         mgrRef.current = mgr;
         await mgr.init(); // resume a persisted session + initial sync
+        // Back from the payment page in the browser version: the page was left for it, so the
+        // waiting starts here. Stripe's message to the server can be a little later than this.
+        if (alive && billingReturn() === "success") mgr.waitForPayment();
       } catch (e) {
         // Crypto/transport unavailable (e.g. corrupt bundle): leave sync off rather
         // than starting it on an unsafe path. The rest of the app works offline.
@@ -233,6 +256,8 @@ export function useSync(args: {
     notifySettingsChanged: (at, themeChanged) => mgrRef.current?.notifySettingsChanged(at, themeChanged),
     startCheckout: (plan) =>
       mgrRef.current?.startCheckout(plan) ?? Promise.reject(new Error("sync not ready")),
+    checkPayment: () => mgrRef.current?.checkPayment() ?? Promise.resolve(),
+    cancelPaymentWait: () => mgrRef.current?.cancelPaymentWait(),
     openPortal: () =>
       mgrRef.current?.openPortal() ?? Promise.reject(new Error("sync not ready")),
     listConflicts: () => mgrRef.current?.listConflicts() ?? Promise.resolve([]),

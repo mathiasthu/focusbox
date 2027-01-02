@@ -1,5 +1,6 @@
-//! The "Parked in Todoist" confirmation: a small click-through pill at the top centre of the
-//! screen, shown after every park (drift nudge and the main window's new-task prompt).
+//! The "Parked in Todoist" or "Saved in your tasks" confirmation: a small click-through pill at the
+//! top centre of the screen, shown after every park (drift nudge and the main window's new-task
+//! prompt; what that prompt puts in Focusbox's own list is confirmed in the window, with an Undo).
 //!
 //! It must never take focus: the user is usually on their way back to the task. So the
 //! window is built unfocused, Focusbox is not activated, and it ignores the cursor. Rust
@@ -28,7 +29,7 @@ const FADE_MS: u64 = 300;
 pub struct ToastPayload {
     /// Increments on every show, so the page can restart its timer on a replace.
     pub seq: u64,
-    /// The park result: "sent" | "queued" | "no_token" | "auth_blocked" | "rejected", or
+    /// The park result: "sent" | "local" | "queued" | "no_token" | "auth_blocked" | "rejected", or
     /// "no_tab_access" from the guard when a browser refused to share its tab.
     /// The page turns it into words (focusGuard.ts toastCopy).
     pub result: String,
@@ -38,7 +39,7 @@ pub struct ToastPayload {
 }
 
 pub fn duration_for(result: &str) -> u64 {
-    if result == "sent" {
+    if result == "sent" || result == "local" {
         2_500
     } else if result == "no_tab_access" {
         8_000
@@ -259,6 +260,7 @@ mod tests {
     #[test]
     fn non_sent_results_stay_longer() {
         assert_eq!(duration_for("sent"), 2_500);
+        assert_eq!(duration_for("local"), 2_500);
         for r in ["queued", "no_token", "auth_blocked", "rejected"] {
             assert_eq!(duration_for(r), 3_500);
         }

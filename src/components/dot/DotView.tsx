@@ -44,7 +44,10 @@ interface Props {
   day: string;
   /** The lines of the notes picked with "Do this". */
   picked: PickedLine[];
+  /** Focusbox's own list, empty while the tasks come from Todoist. */
   own: VisibleTask[];
+  /** Todoist is connected (until that is read: it was the last time). */
+  todoist: boolean;
   habits: Habit[] | null;
   onHabits: (next: Habit[]) => void;
   /** Deleted habits whose Undo is still on screen. */
@@ -149,12 +152,12 @@ export default function DotView(p: Props) {
       picked: p.picked.filter((l) => !l.done),
       ranked: ranked ?? [],
       three: threeIds ? threeIds.split(",") : [],
-      own: today ? [] : p.own,
+      own: p.own,
       typed: day.typed,
       asleep: day.asleep,
       why: (r) => cleanReason(r.reason) || r.task.project,
     });
-  }, [p.picked, rankedKey, threeIds, raw, today === null, p.own, day.typed, day.asleep]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p.picked, rankedKey, threeIds, raw, p.own, day.typed, day.asleep]); // eslint-disable-line react-hooks/exhaustive-deps
   // The task on top stays there when Claude's order comes in: nothing changes under your hand.
   const pinned = useRef<string | null>(null);
   if (waitingForClaude && !pinned.current && base[0]?.source === "todoist") pinned.current = base[0].key;
@@ -227,6 +230,15 @@ export default function DotView(p: Props) {
     setDrawer(null);
     setAsking(false);
   }, [quiet]);
+  // What the plan or a switch takes away can't stay open: everything behind it would be dead to the
+  // mouse, and it would be back on the screen by itself later.
+  const canWhole = !!p.whole;
+  const canAsk = !!p.ask;
+  useEffect(() => {
+    if (!canWhole) setWhole(false);
+    if (!canAsk) setAsking(false);
+    if (!showDay) setDrawer((d) => (d === "day" ? null : d));
+  }, [canWhole, canAsk, showDay]);
   // A drawer closes like the classic one: Escape, or a press beside it.
   const opener = useRef<HTMLElement | null>(null);
   const openDrawer = (which: "day" | "notes") => {
@@ -388,7 +400,9 @@ export default function DotView(p: Props) {
     else if (drawer === "notes") closeDrawer();
     else openDrawer("notes");
   };
-  const loading = !!today && !ranked && !today.error;
+  // Without a calendar or Todoist the page holds the habits alone, and a calendar button would promise more.
+  const habitsOnly = !!p.whole && !p.whole.calendar && !p.whole.tasks;
+  const loading = !!today && p.todoist && !ranked && !today.error;
 
   return (
     <div
@@ -407,8 +421,8 @@ export default function DotView(p: Props) {
             did={day.did}
             hold={hold}
             connect={connect}
-            habits={p.habits && <DayHabits habits={p.habits} onChange={p.onHabits} today={p.day} pendingIds={p.goneHabits} />}
-            onWhole={openWhole}
+            habits={p.habits && <DayHabits habits={p.habits} onChange={p.onHabits} today={p.day} pendingIds={p.goneHabits} onWeeks={habitsOnly ? openWhole : undefined} />}
+            onWhole={habitsOnly ? undefined : openWhole}
             onClose={drawer === "day" ? closeDrawer : undefined}
           />
         </section>
@@ -434,7 +448,7 @@ export default function DotView(p: Props) {
               <>
                 {p.notices}
                 {crossedPrompt}
-                {today?.status && !today.status.todoist && (
+                {today?.status && !today.status.todoist && !tasks.length && (
                   <p className="dt-note">
                     Connect Todoist to see your tasks here.{" "}
                     <button type="button" onClick={p.onConnections}>
@@ -477,12 +491,7 @@ export default function DotView(p: Props) {
             onLand={land}
             onThought={p.thought}
             guard={p.guard}
-            onAdd={async (text) => {
-              if (!today || today.status?.todoist) return p.add(text);
-              // The Today view is on but Todoist isn't connected: it stays here.
-              update((d) => ({ ...d, typed: [...d.typed.filter((x) => x !== text), text] }));
-              return { ok: true, note: "" };
-            }}
+            onAdd={p.add}
             onMode={setMode}
           />
         )}

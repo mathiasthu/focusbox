@@ -31,6 +31,8 @@ import {
   trimGuardProject,
   truncateForToast,
   parkResultMessage,
+  parkPrompt,
+  todoistHint,
   addedAllow,
   addOverride,
   projectsIn,
@@ -549,7 +551,9 @@ describe("park toast", () => {
   it("maps each park result to its copy", () => {
     expect(toastCopy("sent")).toEqual({ title: "Parked in Todoist", ok: true });
     expect(toastCopy("queued")).toEqual({ title: "Saved, goes to Todoist when you're online", ok: false });
-    expect(toastCopy("no_token")).toEqual({ title: "Saved. Add your Todoist key in Settings", ok: false });
+    expect(toastCopy("local")).toEqual({ title: "Saved in your tasks", ok: true });
+    // Without a key it goes to Focusbox's own list, so this one only means the key couldn't be read.
+    expect(toastCopy("no_token")).toEqual({ title: "Saved. Your Todoist key can't be read now", ok: false });
     expect(toastCopy("auth_blocked")).toEqual({ title: "Todoist key rejected. Saved until fixed", ok: false });
     expect(toastCopy("rejected").ok).toBe(false);
     expect(toastCopy("something new").title).toBe("Parked");
@@ -571,6 +575,44 @@ describe("parkResultMessage", () => {
   it("tells the user when the saved Todoist key was rejected", () => {
     expect(parkResultMessage("auth_blocked")).toMatch(/key rejected, check Settings/);
     expect(parkResultMessage("sent")).toBe("Parked in Todoist.");
+    expect(parkResultMessage("local")).toBe("Saved in your tasks.");
+  });
+  it("never sends anyone to Settings for a key they don't need", () => {
+    for (const r of ["local", "no_token"]) {
+      expect(`${toastCopy(r).title} ${parkResultMessage(r)}`).not.toMatch(/add|settings/i);
+    }
+  });
+});
+
+describe("where \"Save it for later\" says it goes", () => {
+  it("names the place, or none when it isn't known yet", () => {
+    expect(parkPrompt("tasks")).toBe("What came up? It goes to your task list, so you can let it go for now.");
+    expect(parkPrompt("todoist")).toBe("What came up? It goes to your Todoist inbox, so you can let it go for now.");
+    expect(parkPrompt("")).toBe("What came up? It's saved for later, so you can let it go for now.");
+  });
+});
+
+describe("the line about Todoist under the guard's settings", () => {
+  const status = { configured: true, queued: 0, authBlocked: false };
+  it("is silent when nothing waits, with or without a key", () => {
+    for (const plan of [true, false]) {
+      expect(todoistHint(status, plan)).toBeNull();
+      expect(todoistHint({ ...status, configured: false }, plan)).toBeNull();
+    }
+  });
+  it("says what still waits for Todoist", () => {
+    expect(todoistHint({ ...status, queued: 1 }, true)).toEqual({ text: "1 parked task is waiting to go to Todoist.", fix: false });
+    expect(todoistHint({ ...status, queued: 2 }, false)).toEqual({ text: "2 parked tasks are waiting to go to Todoist.", fix: false });
+  });
+  it("asks for a key only from someone with the plan, and only when something waits for it", () => {
+    expect(todoistHint({ ...status, configured: false, queued: 2 }, true)).toEqual({ text: "2 parked tasks are waiting for a Todoist key.", fix: true });
+    expect(todoistHint({ ...status, authBlocked: true }, true)).toMatchObject({ text: expect.stringMatching(/refused/), fix: true });
+    for (const s of [{ ...status, configured: false, queued: 2 }, { ...status, authBlocked: true, queued: 2 }]) {
+      const said = todoistHint(s, false)!;
+      expect(said.fix).toBe(false);
+      expect(said.text).not.toMatch(/key/);
+    }
+    expect(todoistHint({ ...status, authBlocked: true }, false)).toBeNull();
   });
 });
 

@@ -10,13 +10,15 @@ interface Props {
   today: string;
   /** Deleted a moment ago, Undo is still on screen. */
   pendingIds: ReadonlySet<string>;
+  /** Opens the weeks before, when there is no calendar whose button leads there too. */
+  onWeeks?: () => void;
 }
 
 const MAX_NAME = 80;
 
 // Today's habits under the day: the whole name, an empty ring until it is done, and a place to add
 // one. Renaming, deleting and the weeks before are on the page with the whole day.
-export default function DayHabits({ habits, onChange, today, pendingIds }: Props) {
+export default function DayHabits({ habits, onChange, today, pendingIds, onWeeks }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
   const shown = sortHabits(liveHabits(habits)).filter((h) => !pendingIds.has(h.id));
@@ -44,6 +46,11 @@ export default function DayHabits({ habits, onChange, today, pendingIds }: Props
     <section className="dt-habits" aria-label="Habits">
       <h3>
         Habits {shown.length > 0 && <small>{done} of {shown.length} today</small>}
+        {onWeeks && shown.length > 0 && (
+          <button type="button" className="dt-habits__weeks" title="Your habits by week, and where to rename or delete one" onClick={onWeeks}>
+            Weeks
+          </button>
+        )}
       </h3>
       {shown.length > 0 && (
         <ul ref={list}>

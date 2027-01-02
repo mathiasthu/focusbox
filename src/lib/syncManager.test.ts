@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { createAccount, initCrypto } from "./crypto";
+import { adkFromBase64, createAccount, initCrypto, ownerTagFromAdk } from "./crypto";
 import { appendNoteItem, setNoteItemDone } from "./mobileNotes";
 import {
   ApiError,
@@ -26,6 +26,7 @@ import {
 } from "./syncManager";
 import type { SyncPersist } from "./syncStore";
 import type { OwnerRecord } from "./syncOwner";
+import { PLAN_OFFLINE_MS, planState, type PlanRecord } from "./plan";
 import type { SyncedTask } from "./syncTypes";
 import { toggleDay, type Habit } from "./habits";
 
@@ -61,6 +62,9 @@ class FakeBackend implements SyncApi, AuthApi, BillingApi {
   expired = new Set<string>();
   copyLimit = 50;
   account: Partial<AccountInfo> = {};
+  /** the account question gets no usable answer */
+  accountError: Error | null = null;
+  accountAsked = 0;
   checkoutError: Error | null = null;
   /** carry the next matching call out, but lose the answer */
   loseAnswer: string | null = null;
@@ -209,6 +213,8 @@ class FakeBackend implements SyncApi, AuthApi, BillingApi {
     this.bf(email).delete(key);
   }
   async getAccount(token: string): Promise<AccountInfo> {
+    this.accountAsked++;
+    if (this.accountError) throw this.accountError;
     const email = this.auth(token);
     return {
       email,
@@ -281,8 +287,11 @@ interface Device {
   mgr: SyncManager;
   local: LocalSnapshot;
   persist: { value: SyncPersist | null };
+  plan: { value: PlanRecord | null; states: string[] };
   ctl: {
     failSave: boolean;
+    /** Reading the saved session fails. */
+    unreadable: boolean;
     /** the notes can't be saved on this device */
     failFlush: boolean;
     /** runs while the session is being saved, before the save is done */
@@ -299,6 +308,8 @@ interface Device {
 interface Install {
   state: LocalSnapshot;
   owner: { value: OwnerRecord | null; failLoad: boolean };
+  /** the remembered plan, and the state after every change of it */
+  plan?: { value: PlanRecord | null; states: string[] };
   /** what is really saved of `state`: the app writes it half a second later, or on request */
   disk?: LocalSnapshot;
 }
@@ -330,15 +341,21 @@ function makeDevice(
   const shared = install ?? makeInstall(local);
   const state: LocalSnapshot = shared.state;
   const ownerStore = shared.owner;
+  const plan = (shared.plan ??= { value: null, states: [] });
+  const putPlan = (r: PlanRecord | null) => {
+    plan.value = r;
+    plan.states.push(planState(r, clock));
+  };
   const persist = sharedSession ?? { value: null as SyncPersist | null };
-  const ctl: Device["ctl"] = { failSave: false, failFlush: false, duringSave: null, failErase: false, ownerSaved: null, erased: [], restarts: 0 };
+  const ctl: Device["ctl"] = { failSave: false, failFlush: false, duringSave: null, failErase: false, ownerSaved: null, erased: [], restarts: 0, unreadable: false };
   const mgr = new SyncManager({
     api,
     now,
     debounceMs,
     preserveRemoteTheme,
     persist: {
-      load: async () => persist.value,
+      load: async () => (ctl.unreadable ? null : persist.value),
+      unreadable: () => ctl.unreadable,
       save: async (p) => {
         if (ctl.failSave) throw new Error("disk full");
         const during = ctl.duringSave;
@@ -369,6 +386,7 @@ function makeDevice(
         ctl.ownerSaved?.(r);
       },
     },
+    plan: { load: () => plan.value, save: putPlan, forget: () => putPlan(null) },
     flushLocal: async () => {
       if (ctl.failFlush) return false;
       shared.disk = JSON.parse(JSON.stringify(state)) as LocalSnapshot;
@@ -384,7 +402,7 @@ function makeDevice(
     onChange: () => {},
     ...(scheduler ? { scheduler } : {}),
   });
-  return { mgr, local: state, persist, ctl };
+  return { mgr, local: state, persist, plan, ctl };
 }
 
 const task = (id: string, over: Partial<SyncedTask> = {}): SyncedTask => ({
@@ -3421,5 +3439,364 @@ describe("automatic phone updates", () => {
     a.ctl.failSave = false;
     await a.mgr.syncNow();
     expect(a.mgr.canAutoReload()).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The paid plan: what this computer remembers of the server's answer (plan.ts).
+// ---------------------------------------------------------------------------
+
+describe("SyncManager: the remembered plan", () => {
+  const tagOf = (d: Device) => ownerTagFromAdk(adkFromBase64(d.persist.value!.adk));
+  const offline = new TypeError("Failed to fetch");
+
+  /** A server that sells the plan. `none` with sync allowed is an account with free access. */
+  function shop(allowed: boolean, status = "none") {
+    const api = new FakeBackend();
+    api.billingEnabled = true;
+    api.syncAllowed = allowed;
+    api.subscriptionStatus = status;
+    return api;
+  }
+  /** The same computer, started again. */
+  function restart(api: FakeBackend, d: Device, install: Install) {
+    const next = makeDevice(api, "again", undefined, undefined, install);
+    next.persist.value = d.persist.value;
+    return next;
+  }
+
+  it("signing in remembers the answer, with whose it is and never the address", async () => {
+    const api = shop(true);
+    const a = makeDevice(api, "A");
+    await a.mgr.init();
+    expect(a.plan.value).toMatchObject({ account: "", active: false }); // nobody signed in
+    await a.mgr.signup("owner@e.com", "pw");
+    expect(a.plan.value).toMatchObject({ account: tagOf(a), active: true });
+    expect(JSON.stringify(a.plan.value)).not.toContain("owner");
+    expect(a.mgr.snapshot()).toMatchObject({ hasPlan: true, syncEnabled: true, subscriptionStatus: "none" });
+  });
+
+  it("a free account has no plan, also after a restart without a connection", async () => {
+    const api = shop(false);
+    const install = makeInstall();
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("free@e.com", "pw");
+    expect(a.plan.value).toMatchObject({ account: tagOf(a), active: false });
+    expect(a.mgr.snapshot().hasPlan).toBe(false);
+    api.accountError = offline;
+    await restart(api, a, install).mgr.init();
+    expect(planState(a.plan.value, clock)).toBe("no");
+  });
+
+  it("starting offline keeps the plan for 30 days after the last answer", async () => {
+    const api = shop(true);
+    const install = makeInstall();
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("away@e.com", "pw");
+    const before = a.plan.value!;
+    a.plan.states.length = 0;
+    api.accountError = offline;
+    api.transientFail = 1;
+    const b = restart(api, a, install);
+    await b.mgr.init();
+    expect(b.plan.value).toEqual(before); // not dated as if the server had answered
+    expect(b.plan.states).toEqual([]);
+    expect(b.mgr.snapshot().hasPlan).toBeNull();
+    expect(planState(b.plan.value, before.checkedAt + PLAN_OFFLINE_MS)).toBe("yes");
+    expect(planState(b.plan.value, before.checkedAt + PLAN_OFFLINE_MS + 1)).toBe("expired");
+    await b.mgr.logout(); // the retry timer
+  });
+
+  it("the first start after the update closes nothing while the answer is on its way", async () => {
+    const api = shop(true);
+    const install = makeInstall();
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("slow@e.com", "pw");
+    a.plan.value = null; // the version before this one remembered nothing
+    a.plan.states.length = 0;
+    const release = hold(api, "getAccount");
+    const b = restart(api, a, install);
+    const started = b.mgr.init();
+    await flush();
+    expect(planState(b.plan.value, clock)).toBe("unknown");
+    release();
+    await started;
+    expect(b.plan.states).toEqual(["yes"]);
+  });
+
+  it.each([
+    ["a server error", new ApiError(500, "down")],
+    ["no connection", offline],
+    ["a 402", new PaymentRequiredError()],
+    ["too many requests", new ApiError(429, "slow down")],
+  ])("%s is not an answer about the plan", async (_, error) => {
+    const api = shop(true);
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("odd@e.com", "pw");
+    a.plan.states.length = 0;
+    api.accountError = error;
+    await a.mgr.refreshAccount();
+    expect(a.plan.states).toEqual([]);
+    expect(a.mgr.snapshot().hasPlan).toBe(true);
+  });
+
+  it("a refused upload only makes it ask, and the answer decides", async () => {
+    const api = shop(true);
+    const a = makeDevice(api, "A", { tasks: [task("t1")] });
+    await a.mgr.signup("refused@e.com", "pw");
+    a.plan.states.length = 0;
+    const real = api.pushBlob.bind(api);
+    api.pushBlob = async () => {
+      throw new PaymentRequiredError();
+    };
+    api.accountError = new ApiError(500, "down");
+    const asked = api.accountAsked;
+    a.local.tasks = [...a.local.tasks, task("t2")];
+    a.mgr.notifyTasksChanged();
+    await a.mgr.syncNow();
+    await flush();
+    expect(api.accountAsked).toBe(asked + 1);
+    expect(a.plan.states).toEqual([]);
+    expect(a.mgr.snapshot()).toMatchObject({ status: "paused", hasPlan: true });
+    api.accountError = null;
+    api.pushBlob = real;
+    await a.mgr.refreshAccount();
+    expect(a.plan.states).toEqual(["yes"]);
+  });
+
+  it("a card that failed keeps the plan, and the end of it closes it at the next answer", async () => {
+    const api = shop(true, "active");
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("card@e.com", "pw");
+    api.syncAllowed = false;
+    api.subscriptionStatus = "past_due";
+    await a.mgr.refreshAccount();
+    await a.mgr.syncNow();
+    expect(planState(a.plan.value, clock)).toBe("yes");
+    expect(a.mgr.snapshot()).toMatchObject({ hasPlan: true, syncEnabled: false, status: "paused" });
+    api.subscriptionStatus = "unpaid";
+    await a.mgr.refreshAccount();
+    expect(planState(a.plan.value, clock)).toBe("no");
+    expect(a.mgr.snapshot().hasPlan).toBe(false);
+  });
+
+  it("logging out ends it, also when an answer was still on its way", async () => {
+    const api = shop(true);
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("leaves@e.com", "pw");
+    const release = hold(api, "getAccount");
+    const asking = a.mgr.refreshAccount();
+    await flush();
+    await a.mgr.logout();
+    release();
+    await asking;
+    expect(a.plan.value).toMatchObject({ account: "", active: false });
+    expect(a.mgr.snapshot().hasPlan).toBeNull();
+  });
+
+  it("deleting the account ends it too", async () => {
+    const a = makeDevice(shop(true), "A");
+    await a.mgr.signup("gone@e.com", "pw");
+    await a.mgr.deleteAccount();
+    expect(planState(a.plan.value, clock)).toBe("no");
+  });
+
+  it("an expired sign-in keeps it, and logging in again never closes it for a moment", async () => {
+    const api = shop(true);
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("expired@e.com", "pw");
+    a.plan.states.length = 0;
+    api.failAuthOnce = true;
+    api.breakRefresh = true;
+    await a.mgr.refreshAccount();
+    expect(a.mgr.snapshot().signInExpired).toBe(true);
+    expect(planState(a.plan.value, clock)).toBe("yes");
+    api.breakRefresh = false;
+    await a.mgr.login("expired@e.com", "pw");
+    expect(new Set(a.plan.states)).toEqual(new Set(["yes"]));
+  });
+
+  it("someone else signing in on an expired sign-in doesn't get it", async () => {
+    const api = shop(true);
+    const other = makeDevice(api, "other");
+    await other.mgr.signup("free2@e.com", "pw");
+    const a = makeDevice(api, "A");
+    await a.mgr.signup("paid@e.com", "pw");
+    const first = tagOf(a);
+    api.failAuthOnce = true;
+    api.breakRefresh = true;
+    await a.mgr.refreshAccount();
+    api.breakRefresh = false;
+    api.syncAllowed = false;
+    api.accountError = new ApiError(500, "down");
+    await a.mgr.login("free2@e.com", "pw");
+    expect(planState(a.plan.value, clock)).toBe("no"); // before its own answer
+    expect(a.mgr.snapshot()).toMatchObject({ hasPlan: null, billingEnabled: false });
+    api.accountError = null;
+    await a.mgr.refreshAccount();
+    expect(a.plan.value).toMatchObject({ account: tagOf(a), active: false });
+    expect(tagOf(a)).not.toBe(first);
+  });
+
+  it("a start that can't read the saved sign-in leaves the plan as it was", async () => {
+    const api = shop(true);
+    const install = makeInstall();
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("hiccup@e.com", "pw");
+    a.plan.states.length = 0;
+    const b = restart(api, a, install);
+    b.ctl.unreadable = true;
+    await b.mgr.init();
+    expect(b.mgr.snapshot().status).toBe("signed-out");
+    expect(planState(b.plan.value, clock)).toBe("yes");
+    expect(b.plan.states).toEqual([]); // nothing was written
+  });
+
+  it("a start that couldn't read the saved sign-in doesn't lock the next one", async () => {
+    const api = shop(true);
+    const install = makeInstall();
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("unlucky@e.com", "pw");
+    await makeDevice(api, "blind", undefined, undefined, install).mgr.init(); // finds nothing
+    expect(planState(install.plan!.value, clock)).toBe("no");
+    api.accountError = offline;
+    const b = restart(api, a, install);
+    await b.mgr.init();
+    expect(planState(b.plan.value, clock)).toBe("unknown"); // open until the server answers
+    api.accountError = null;
+    await b.mgr.refreshAccount();
+    expect(planState(b.plan.value, clock)).toBe("yes");
+  });
+
+  it("stays when start-up can't set another account's data aside: the sign-in is still saved", async () => {
+    const api = shop(true);
+    const install = makeInstall();
+    const a = makeDevice(api, "A", undefined, undefined, install);
+    await a.mgr.signup("shared@e.com", "pw");
+    a.plan.states.length = 0;
+    install.owner.value = { tag: "someone-else", stash: {} };
+    const b = restart(api, a, install);
+    b.ctl.ownerSaved = () => {
+      throw new Error("disk full");
+    };
+    await b.mgr.init();
+    expect(b.mgr.snapshot().status).toBe("signed-out");
+    expect(b.plan.states).toEqual([]);
+    expect(planState(b.plan.value, clock)).toBe("yes");
+  });
+});
+
+describe("SyncManager: waiting for a payment", () => {
+  const MINUTE = 60_000;
+
+  async function buyer() {
+    const api = new FakeBackend();
+    api.billingEnabled = true;
+    api.syncAllowed = false;
+    const timers = makeFakeScheduler();
+    const a = makeDevice(api, "A", { tasks: [task("t1")] }, timers.scheduler);
+    await a.mgr.signup("buyer@e.com", "pw");
+    await a.mgr.startCheckout("annual");
+    return { api, a, timers, wait: () => a.mgr.snapshot().paymentWait };
+  }
+
+  it("asks every five seconds, and stops at yes with the sync that was waiting", async () => {
+    const { api, a, timers, wait } = await buyer();
+    expect(wait()).toBe("waiting");
+    expect(timers.pending()).toBe(1);
+    expect(timers.lastMs()).toBe(5000);
+    const asked = api.accountAsked;
+    await timers.runNext();
+    expect(api.accountAsked).toBe(asked + 1);
+    expect(wait()).toBe("waiting");
+    api.syncAllowed = true;
+    api.subscriptionStatus = "trialing";
+    await timers.runNext();
+    expect(wait()).toBeNull();
+    expect(planState(a.plan.value, clock)).toBe("yes");
+    expect(timers.pending()).toBe(0);
+    expect(api.blobs.get("buyer@e.com")?.get("tasks")).toBeDefined();
+  });
+
+  it("goes on through errors", async () => {
+    const { api, timers, wait } = await buyer();
+    for (const error of [new TypeError("Failed to fetch"), new ApiError(500, "down"), new ApiError(429, "slow down")]) {
+      api.accountError = error;
+      await timers.runNext();
+      expect(wait()).toBe("waiting");
+      expect(timers.pending()).toBe(1);
+    }
+    api.accountError = null;
+    api.syncAllowed = true;
+    await timers.runNext();
+    expect(wait()).toBeNull();
+  });
+
+  it("gives up after ten minutes and says so, and asking once more still works", async () => {
+    const { api, a, timers, wait } = await buyer();
+    clock += 10 * MINUTE;
+    await timers.runNext();
+    expect(wait()).toBe("over");
+    expect(timers.pending()).toBe(0);
+    api.syncAllowed = true;
+    await a.mgr.checkPayment();
+    expect(wait()).toBeNull();
+    expect(a.mgr.snapshot().hasPlan).toBe(true);
+  });
+
+  it("Check again asks at once and leaves one timer behind", async () => {
+    const { api, a, timers, wait } = await buyer();
+    const asked = api.accountAsked;
+    await a.mgr.checkPayment();
+    expect(api.accountAsked).toBe(asked + 1);
+    expect(timers.pending()).toBe(1);
+    expect(wait()).toBe("waiting");
+  });
+
+  it("an answer that came another way ends it too", async () => {
+    const { api, a, timers, wait } = await buyer();
+    api.syncAllowed = true;
+    await a.mgr.refreshAccount(); // the window got the focus
+    expect(wait()).toBeNull();
+    expect(timers.pending()).toBe(0);
+  });
+
+  it("can be called off, also while an answer is on its way", async () => {
+    const { api, a, timers, wait } = await buyer();
+    const release = hold(api, "getAccount");
+    const round = a.mgr.checkPayment();
+    await flush();
+    a.mgr.cancelPaymentWait();
+    release();
+    await round;
+    expect(wait()).toBeNull();
+    expect(timers.pending()).toBe(0);
+  });
+
+  it("ends with the sign-in", async () => {
+    const one = await buyer();
+    await one.a.mgr.logout();
+    expect(one.wait()).toBeNull();
+    expect(one.timers.pending()).toBe(0);
+    const two = await buyer();
+    two.api.failAuthOnce = true;
+    two.api.breakRefresh = true;
+    await two.timers.runNext();
+    expect(two.a.mgr.snapshot().signInExpired).toBe(true);
+    expect(two.wait()).toBeNull();
+    expect(two.timers.pending()).toBe(0);
+  });
+
+  it("doesn't wait when there is nothing to wait for", async () => {
+    const api = new FakeBackend();
+    api.billingEnabled = true; // free access
+    const timers = makeFakeScheduler();
+    const a = makeDevice(api, "A", undefined, timers.scheduler);
+    a.mgr.waitForPayment(); // nobody signed in
+    expect(a.mgr.snapshot().paymentWait).toBeNull();
+    await a.mgr.signup("has@e.com", "pw");
+    a.mgr.waitForPayment();
+    expect(a.mgr.snapshot().paymentWait).toBeNull();
+    expect(timers.pending()).toBe(0);
   });
 });

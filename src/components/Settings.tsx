@@ -16,7 +16,10 @@ import AccountSync from "./AccountSync";
 import FocusGuardSettings from "./FocusGuardSettings";
 import DesignSetting from "./DesignSetting";
 import NotesAside from "./NotesAside";
-import TodaySettings, { ConnectionsSettings } from "./TodaySettings";
+import TodaySettings, { ConnectionsSettings, StillConnected } from "./TodaySettings";
+import PlanOffer from "./PlanOffer";
+import { PLAN_FREE } from "../lib/planTexts";
+import type { PlanState } from "../lib/plan";
 import {
   resolveSection,
   SETTINGS_SECTIONS,
@@ -80,8 +83,8 @@ interface Props {
   zoom: number | null;
   onZoomChange: (z: number) => void;
   showTasks: boolean;
-  /** Today view is on: the local Tasks list is hidden whatever this switch says. */
-  todayOn: boolean;
+  /** The tasks come from Todoist: the local Tasks list is hidden whatever this switch says. */
+  todoistShown: boolean;
   onShowTasksChange: (visible: boolean) => void;
   /** "Habit tracker" column (device-local, not synced; hidden in the demo). */
   habitsEnabled: boolean;
@@ -108,6 +111,9 @@ interface Props {
   /** Put notes back that were set aside on the recovery screen. */
   onRestoreAside: (at: number) => Promise<void>;
   demo: boolean;
+  plan: PlanState;
+  /** The paid parts are open. Without them Today and Connections stay in the list and show the plan. */
+  paidOpen: boolean;
   /** "Today view" section (desktop only; null hides it, e.g. in the web app). */
   today: ComponentProps<typeof TodaySettings> | null;
   /** The classic look is showing: some switches only mean something there. */
@@ -178,7 +184,7 @@ function SettingsDialog({
   zoom,
   onZoomChange,
   showTasks,
-  todayOn,
+  todoistShown,
   onShowTasksChange,
   habitsEnabled,
   onHabitsEnabledChange,
@@ -201,6 +207,8 @@ function SettingsDialog({
   sync,
   onRestoreAside,
   demo,
+  plan,
+  paidOpen,
   today,
   classic,
   circle,
@@ -223,6 +231,7 @@ function SettingsDialog({
 
   const visible = visibleSections({ todayAvailable: !!today, guardAvailable, demo, mobileWeb });
   const current = resolveSection(section, visible);
+  const offer = <PlanOffer plan={plan} sync={sync} onAccount={() => setSection("account")} />;
   const labelOf = (id: SettingsSectionId) => SETTINGS_SECTIONS.find((x) => x.id === id)?.label ?? id;
 
   // Arrow keys move between sections (the list is also reachable with Tab).
@@ -417,7 +426,7 @@ function SettingsDialog({
             )}
 
             {!mobileWeb && (
-              <div className={`setting${todayOn ? " setting--col" : ""}`}>
+              <div className={`setting${todoistShown ? " setting--col" : ""}`}>
                 <div className="setting__row">
                   <span className="setting__label">Tasks</span>
                   <div className="segmented" role="group" aria-label="Tasks">
@@ -439,7 +448,7 @@ function SettingsDialog({
                     </button>
                   </div>
                 </div>
-                {todayOn && <span className="setting__hint">Focusbox's own task list. With the Today view on, your Todoist tasks show instead.</span>}
+                {todoistShown && <span className="setting__hint">Focusbox's own task list. With the Today view on, your Todoist tasks show instead.</span>}
               </div>
             )}
 
@@ -493,14 +502,14 @@ function SettingsDialog({
                   <span className="support__heart">♥</span> Support Focusbox
                 </button>
                 <span className="setting__hint">
-                  The timer, tasks and notes stay free, and the code is public. Support is optional and always appreciated.
+                  {PLAN_FREE} The code is public. Support is optional and always appreciated.
                 </span>
               </div>
             )}
               </>
             )}
 
-            {current === "today" && today && !demo && <TodaySettings {...today} />}
+            {current === "today" && today && !demo && (paidOpen ? <TodaySettings {...today} /> : offer)}
 
             {current === "timer" && (
               <>
@@ -624,7 +633,14 @@ function SettingsDialog({
             )}
 
             {current === "connections" && today && !demo && (
-              <ConnectionsSettings onConnectionsChanged={today.onConnectionsChanged} atICloud={today.atICloud} />
+              paidOpen ? (
+                <ConnectionsSettings onConnectionsChanged={today.onConnectionsChanged} atICloud={today.atICloud} />
+              ) : (
+                <>
+                  {offer}
+                  <StillConnected />
+                </>
+              )
             )}
 
             {current === "account" && !demo && <AccountSync sync={sync} />}
