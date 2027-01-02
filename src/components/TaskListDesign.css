@@ -183,6 +183,11 @@
   border-top: 1px solid var(--line);
   z-index: 2;
 }
+/* The calendar of the date button is as tall as the smallest windows: over the header then, or its
+   month arrows are under it. */
+.tasks-footer:has(.schedule-menu) {
+  z-index: 4;
+}
 .tasks-compose {
   display: flex;
   align-items: center;

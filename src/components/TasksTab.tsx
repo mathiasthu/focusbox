@@ -13,13 +13,14 @@ import {
   parseView,
   projectCounts,
   QUICK_DATES,
+  addedNote,
   quickDateLabel,
   quickDay,
+  repeatsInWords,
   quickFallback,
   quickPatch,
   readQuick,
   dayKey,
-  dueParts,
   dueText,
   dueTone,
   uiPriority,
@@ -362,6 +363,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
     if (!canAdd) return;
     setAdding(true);
     setAddError(null);
+    setAdded(null);
     try {
       const b = await getBridge();
       let id = partial?.id;
@@ -421,7 +423,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
         : shownView.projectId === null
           ? "No open tasks."
           : `Nothing open in ${data?.projects.find((p) => p.id === shownView.projectId)?.name ?? "this project"}.`;
-  const unseen = added && shownView.kind === "upcoming" && !groups.some((g) => g.tasks.some((t) => t.id === added)) ? data?.tasks.find((t) => t.id === added) : undefined;
+  const unseen = added && !groups.some((g) => g.tasks.some((t) => t.id === added)) ? data?.tasks.find((t) => t.id === added) : undefined;
   const selected = data?.tasks.find(t => t.id === editing);
   const openedAt = useRef<{ x: number; y: number } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -570,6 +572,9 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
           aria-label="Add a task"
           title="Type a day (monday, tmr) or p1 to p4 right in the name, or use the buttons below"
           onChange={(e) => {
+            const day = readQuick(e.target.value).day;
+            // A day typed after one was picked is the one that counts.
+            if (day && day !== readQuick(addText).day) setPicks((p) => ({ ...p, due: null }));
             setAddText(e.target.value);
             requestId.current = null;
           }}
@@ -604,11 +609,6 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
         </p>
       )}
       {!data && !loadError && <p className="setting__hint tasks-tab__note">Loading tasks</p>}
-      {unseen && !composing && (
-        <p className="setting__hint tasks-tab__note" role="status">
-          {unseen.due ? `Added for ${quickDateLabel(dueParts(unseen.due.date)?.day ?? "", new Date(now))}. It shows up here a week before.` : "Added without a date. It's under No date."}
-        </p>
-      )}
       {data && groups.length === 0 && <p className="setting__hint tasks-tab__note">{emptyText}</p>}
       {data &&
         groups.map((g) => (
@@ -667,6 +667,11 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
       }} tasks={data?.tasks ?? []} projects={data?.projects ?? []} />
       {wholeDay ? <div className="day-task-list" ref={scroller}>{list}</div> : list}
       <div className="tasks-footer">
+        {unseen && !composing && (
+          <div className="tasks-undo" role="status">
+            <span>{addedNote(unseen, shownView, data?.projects ?? [], new Date(now))}</span>
+          </div>
+        )}
         {undo && (
           <div className="tasks-undo" role="status">
             <span>{undoError ?? (restoring ? "Reopening task…" : "Task completed")}</span>
@@ -921,7 +926,10 @@ function AddPills({
   const typed = readQuick(text);
   const now = new Date();
   const due = picks.due ?? fallback.due;
-  const dateLabel = typed.day ?? quickDateLabel(due, now);
+  const repeats = repeatsInWords(text);
+  // A picked day wins over one in the name, except over a repeat rule (quickPatch does the same).
+  const picked = picks.due !== null && !repeats;
+  const dateLabel = picked ? quickDateLabel(due, now) : (typed.day ?? (repeats ? "Repeats" : quickDateLabel(due, now)));
   const prio = typed.prio ?? picks.prio ?? 4;
   const projectName = projects.find((p) => p.id === (picks.projectId ?? fallback.projectId))?.name ?? "Inbox";
   return (
@@ -931,7 +939,7 @@ function AddPills({
         label="Due date"
         value={dateLabel}
         drop
-        triggerClass={`tasks-chip${typed.day ? " tasks-chip--typed" : ""}`}
+        triggerClass={`tasks-chip${!picked && (typed.day || repeats) ? " tasks-chip--typed" : ""}`}
         trigger={
           <>
             <CalendarIcon size={12} strokeWidth={2} />

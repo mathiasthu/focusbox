@@ -286,6 +286,12 @@ export function readQuick(text: string): { prio: UiPriority | null; day: string 
   return { prio: pm ? (Number(pm[1]) as UiPriority) : null, day };
 }
 
+const WHEN = "\\d|other|day|week|month|quarter|year|hour|morning|noon|afternoon|evening|night|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec";
+const REPEATS = new RegExp(`\\b(?:(?:every|ev|each)!?\\s+(?:${WHEN})|(?:daily|weekly|monthly|quarterly|yearly)\\b)`, "i");
+
+/** Whether the words make it a repeating task ("every monday"): a picked day would wipe out the rule. */
+export const repeatsInWords = (text: string): boolean => REPEATS.test(text);
+
 /** The date pill's choices: Todoist words, "" for no date. */
 export const QUICK_DATES: { label: string; due: string }[] = [
   { label: "Today", due: "today" },
@@ -334,22 +340,39 @@ export function quickFallback(view: TasksView): QuickFallback {
   return { due: "", projectId: view.kind === "project" ? view.projectId : null };
 }
 
+/** Where a task that was just added went, for a view that doesn't show it. */
+export function addedNote(task: ListTask, view: TasksView, projects: ProjectRef[], now: Date): string {
+  if (view.kind === "project" && view.projectId !== null && view.projectId !== task.projectId)
+    return `Added to ${projects.find((p) => p.id === task.projectId)?.name ?? "another project"}.`;
+  const day = task.due ? dueParts(task.due.date)?.day : null;
+  if (!day) return "Added without a date. It's under No date.";
+  const label = quickDateLabel(day, now);
+  const last = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7));
+  if (view.kind === "upcoming") return `Added for ${label}. It shows up here a week before.`;
+  return `Added for ${label}. It's under Upcoming${day > last ? " from a week before" : ""}.`;
+}
+
 /**
- * What to set on the task Todoist just created. The typed words win over the pills (they
- * were already applied); an untouched pill means the view's fallback.
+ * What to set on the task Todoist just created. A day that was picked wins over one in the
+ * words (the form forgets the pick when a day is typed after it), except over a repeat rule.
+ * For priority the words win: they were already applied. An untouched pill means the view's
+ * fallback.
  */
 export function quickPatch(
   typed: string,
   added: { hasDue: boolean },
   picks: QuickPicks,
   fallback: QuickFallback = { due: "today", projectId: null },
+  now = new Date(),
 ): TaskPatch {
   const words = readQuick(typed);
   const patch: TaskPatch = {};
+  // "next monday" can mean another week in Todoist, depending on the account's first weekday.
+  const exactDay = (due: string) => (due === "next monday" ? quickDay(due, now) : due);
   if (!added.hasDue) {
     const due = picks.due ?? fallback.due;
-    if (due !== "") patch.dueString = due;
-  }
+    if (due !== "") patch.dueString = exactDay(due);
+  } else if (picks.due !== null && !repeatsInWords(typed)) patch.dueString = exactDay(picks.due);
   if (picks.prio !== null && words.prio === null) patch.priority = apiPriority(picks.prio);
   // A "#Project" typed in the name was already applied by Todoist; the view doesn't override it.
   const project = picks.projectId ?? (/(^|\s)#\S/.test(typed) ? null : fallback.projectId);
