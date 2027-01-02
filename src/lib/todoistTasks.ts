@@ -294,8 +294,27 @@ export const QUICK_DATES: { label: string; due: string }[] = [
   { label: "No date", due: "" },
 ];
 
+/** The day a due word of the pill means, as a day key; "" for no date. */
+export function quickDay(due: string, now: Date): string {
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (due === "today") return dayKey(d);
+  if (due === "tomorrow") d.setDate(d.getDate() + 1);
+  else if (due === "next monday") d.setDate(d.getDate() + (((8 - d.getDay()) % 7) || 7));
+  else return due; // a picked day, or none
+  return dayKey(d);
+}
+
+/** What the date pill shows: one of its words, or the picked day ("Sat 20 Feb"). */
+export function quickDateLabel(due: string, now: Date): string {
+  const word = QUICK_DATES.find((d) => d.due === due || (due !== "" && quickDay(d.due, now) === due));
+  // Next week is a Monday: as a picked day it says which one.
+  if (word && (word.due === due || word.due !== "next monday")) return word.label;
+  const day = new Date(due + "T12:00:00");
+  return day.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", ...(day.getFullYear() !== now.getFullYear() && { year: "numeric" }) }).replace(",", "");
+}
+
 export interface QuickPicks {
-  /** A QUICK_DATES due word, or null for "whatever the words say, else the view's fallback". */
+  /** A QUICK_DATES due word, a picked day ("2027-02-20"), or null for "whatever the words say, else the view's fallback". */
   due: string | null;
   prio: UiPriority | null;
   projectId: string | null;

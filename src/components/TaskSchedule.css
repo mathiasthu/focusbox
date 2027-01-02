@@ -45,6 +45,7 @@
 }
 
 .schedule-picker { margin-top: 5px; }
+.tasks-add__pills .schedule-picker { margin: 0; }
 .schedule-picker + .task-schedule__label { margin-top: 16px; }
 .detail .schedule-picker .dropdown__btn:hover:not(:disabled) { background: var(--task-fill-hover); }
 .detail .schedule-picker .dropdown__btn[aria-expanded="true"] { border-color: var(--accent); }
@@ -113,10 +114,15 @@
 }
 .schedule-shortcuts button {
   padding: 0 9px;
+  white-space: nowrap;
   font-size: var(--text-sm);
   color: var(--ink-soft);
 }
 .schedule-shortcuts button:last-child { margin-left: auto; }
+/* Four of them (Add task) in the same width. */
+.schedule-shortcuts:has(> :nth-child(4)) { justify-content: space-between; gap: 0; }
+.schedule-shortcuts:has(> :nth-child(4)) button { padding: 0 7px; margin: 0; }
+.schedule-shortcuts button[aria-pressed="true"] { color: var(--accent-deep); font-weight: 600; }
 .schedule-clock { gap: 8px; margin-bottom: 10px; }
 .schedule-clock input { margin: 0; padding: 7px 10px; }
 .schedule-clock input::selection { background: var(--accent-soft); color: var(--ink); }

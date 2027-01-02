@@ -13,10 +13,13 @@ import {
   parseView,
   projectCounts,
   QUICK_DATES,
+  quickDateLabel,
+  quickDay,
   quickFallback,
   quickPatch,
   readQuick,
   dayKey,
+  dueParts,
   dueText,
   dueTone,
   uiPriority,
@@ -115,6 +118,13 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
   const [composing, setComposing] = useState(false);
   const [description, setDescription] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
+  /** The task that was just added: it may have a day this list doesn't reach. */
+  const [added, setAdded] = useState<string | null>(null);
+  useEffect(() => {
+    if (!added) return;
+    const t = window.setTimeout(() => setAdded(null), 10_000);
+    return () => window.clearTimeout(t);
+  }, [added]);
   const [undo, setUndo] = useState<{ task: ListTask; index: number; rid: string } | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
@@ -381,6 +391,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
       cancelAdd();
       await load();
       setFresh(id ?? null);
+      setAdded(id ?? null);
     } catch (e) {
       if (alive.current) setAddError(errorText(e, "Todoist"));
     } finally {
@@ -410,6 +421,7 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
         : shownView.projectId === null
           ? "No open tasks."
           : `Nothing open in ${data?.projects.find((p) => p.id === shownView.projectId)?.name ?? "this project"}.`;
+  const unseen = added && shownView.kind === "upcoming" && !groups.some((g) => g.tasks.some((t) => t.id === added)) ? data?.tasks.find((t) => t.id === added) : undefined;
   const selected = data?.tasks.find(t => t.id === editing);
   const openedAt = useRef<{ x: number; y: number } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -592,6 +604,11 @@ export default function TasksTab({ onChanged, now, onBusyChange, blocked = [], r
         </p>
       )}
       {!data && !loadError && <p className="setting__hint tasks-tab__note">Loading tasks</p>}
+      {unseen && !composing && (
+        <p className="setting__hint tasks-tab__note" role="status">
+          {unseen.due ? `Added for ${quickDateLabel(dueParts(unseen.due.date)?.day ?? "", new Date(now))}. It shows up here a week before.` : "Added without a date. It's under No date."}
+        </p>
+      )}
       {data && groups.length === 0 && <p className="setting__hint tasks-tab__note">{emptyText}</p>}
       {data &&
         groups.map((g) => (
@@ -902,37 +919,41 @@ function AddPills({
   fallback: QuickFallback;
 }) {
   const typed = readQuick(text);
-  const dateLabel = typed.day ?? QUICK_DATES.find((d) => d.due === (picks.due ?? fallback.due))?.label ?? "Today";
+  const now = new Date();
+  const due = picks.due ?? fallback.due;
+  const dateLabel = typed.day ?? quickDateLabel(due, now);
   const prio = typed.prio ?? picks.prio ?? 4;
   const projectName = projects.find((p) => p.id === (picks.projectId ?? fallback.projectId))?.name ?? "Inbox";
   return (
     <div className="tasks-add__pills">
-      <ChipMenu
-        label={dateLabel}
-        ariaLabel="Due date"
-        highlight={!!typed.day}
-        icon={
-          <CalendarIcon size={12} strokeWidth={2} />
+      <SchedulePicker
+        id="add-due"
+        label="Due date"
+        value={dateLabel}
+        drop
+        triggerClass={`tasks-chip${typed.day ? " tasks-chip--typed" : ""}`}
+        trigger={
+          <>
+            <CalendarIcon size={12} strokeWidth={2} />
+            <span className="tasks-chip__text">{dateLabel}</span>
+            <ChevronDownIcon className="tasks-chip__caret" size={9} strokeWidth={2} />
+          </>
         }
       >
-        {(close) =>
-          QUICK_DATES.map((d) => (
-            <button
-              key={d.label}
-              type="button"
-              role="menuitemradio"
-              aria-checked={picks.due === d.due}
-              className={`habit__menu-item tasks-chip-menu__item${picks.due === d.due ? " tasks-chip-menu__item--on" : ""}`}
-              onClick={() => {
-                onPicks({ ...picks, due: d.due });
-                close();
-              }}
-            >
-              {d.label}
-            </button>
-          ))
-        }
-      </ChipMenu>
+        {(close) => {
+          const pick = (due: string) => {
+            onPicks({ ...picks, due });
+            close();
+          };
+          return (
+            <Calendar
+              value={quickDay(due, now)}
+              choose={pick}
+              shortcuts={QUICK_DATES.map((d) => ({ label: d.label, on: due === d.due, pick: () => pick(d.due) }))}
+            />
+          );
+        }}
+      </SchedulePicker>
       <ChipMenu
         label={`P${prio}`}
         ariaLabel="Priority"

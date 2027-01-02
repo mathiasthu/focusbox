@@ -4927,7 +4927,8 @@ p.nudge__heading {
   transition: color 0.15s, border-color 0.15s, background-color 0.15s;
 }
 .tasks-chip:hover,
-.tasks-chip--open {
+.tasks-chip--open,
+.tasks-chip[aria-expanded="true"] {
   color: var(--ink);
   border-color: var(--ink-faint);
 }

@@ -19,10 +19,12 @@ interface PickerProps {
   /** The trigger's class when it is not the small icon button (a heading that opens the picker). */
   triggerClass?: string;
   title?: string;
+  /** Opens under the trigger from its left edge, like a menu. Otherwise it goes beside it when there is room. */
+  drop?: boolean;
   children: (close: () => void) => ReactNode;
 }
 
-export function SchedulePicker({ id, label, value, disabled, trigger, triggerClass, title, children }: PickerProps) {
+export function SchedulePicker({ id, label, value, disabled, trigger, triggerClass, title, drop = false, children }: PickerProps) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -37,11 +39,11 @@ export function SchedulePicker({ id, label, value, disabled, trigger, triggerCla
     const position = () => {
       const rect = button.getBoundingClientRect();
       const { offsetHeight: h, offsetWidth: w } = menu;
-      const beside = rect.left >= w + 20;
+      const beside = !drop && rect.left >= w + 20;
       const below = rect.bottom + 6;
       const above = rect.top - h - 6;
       const top = beside ? rect.top + (rect.height - h) / 2 : below + h <= innerHeight - 8 ? below : above;
-      const left = beside ? rect.left - w - 10 : rect.right - w;
+      const left = beside ? rect.left - w - 10 : drop ? rect.left : rect.right - w;
       const bounds = button.closest("dialog")?.getBoundingClientRect();
       const fit = bounds && bounds.height >= h + 24;
       const min = fit ? bounds.top + 12 : 8;
@@ -69,7 +71,7 @@ export function SchedulePicker({ id, label, value, disabled, trigger, triggerCla
       document.removeEventListener("pointerdown", away);
       document.removeEventListener("focusin", away);
     };
-  }, [open]);
+  }, [open, drop]);
 
   return <div className="schedule-picker" onKeyDown={e => {
     if (open && e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); }
@@ -94,7 +96,8 @@ interface Choices {
   choose: (value: string) => void;
 }
 
-export function Calendar({ value, choose }: Choices) {
+/** `shortcuts`: what is under the days instead of Today, Tomorrow and Clear. */
+export function Calendar({ value, choose, shortcuts }: Choices & { shortcuts?: { label: string; on: boolean; pick: () => void }[] }) {
   const today = dayKey(new Date());
   const [cursor, setCursor] = useState(value || today);
   const current = asDate(cursor);
@@ -125,12 +128,12 @@ export function Calendar({ value, choose }: Choices) {
   return <>
     <div className="schedule-month">
       <strong aria-live="polite">{current.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</strong>
-      <button aria-label="Previous month" onClick={() => move(0, -1)}><Chevron direction="left" /></button>
-      <button aria-label="Next month" onClick={() => move(0, 1)}><Chevron direction="right" /></button>
+      <button type="button" aria-label="Previous month" onClick={() => move(0, -1)}><Chevron direction="left" /></button>
+      <button type="button" aria-label="Next month" onClick={() => move(0, 1)}><Chevron direction="right" /></button>
     </div>
     <div className="schedule-days" onKeyDown={navigate}>
       {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map(name => <span key={name}>{name}</span>)}
-      {monthGrid(cursor).map(key => <button key={key} aria-label={displayDay(key)} aria-pressed={key === value}
+      {monthGrid(cursor).map(key => <button type="button" key={key} aria-label={displayDay(key)} aria-pressed={key === value}
         ref={key === cursor ? focused : null} tabIndex={key === cursor ? 0 : -1}
         aria-current={key === today ? "date" : undefined} disabled={key.length !== 10}
         className={key.slice(0, 7) === cursor.slice(0, 7) ? "" : "outside"} onClick={() => choose(key)}>
@@ -138,9 +141,11 @@ export function Calendar({ value, choose }: Choices) {
       </button>)}
     </div>
     <div className="schedule-shortcuts">
-      <button onClick={() => choose(today)}>Today</button>
-      <button onClick={() => choose(dayKey(tomorrow))}>Tomorrow</button>
-      <button disabled={!value} onClick={() => choose("")}>Clear</button>
+      {shortcuts ? shortcuts.map(s => <button type="button" key={s.label} aria-pressed={s.on} onClick={s.pick}>{s.label}</button>) : <>
+        <button type="button" onClick={() => choose(today)}>Today</button>
+        <button type="button" onClick={() => choose(dayKey(tomorrow))}>Tomorrow</button>
+        <button type="button" disabled={!value} onClick={() => choose("")}>Clear</button>
+      </>}
     </div>
   </>;
 }
