@@ -66,7 +66,7 @@ const HARMLESS = [
   "focusbox-reload", "focusbox-task-panel", "focusbox-tasks", "focusbox-timer",
 ];
 /** Cleared by the sync manager and by eraseNotesAside. */
-const OWN = ["focusbox-sync", "focusbox-sync-owner", "focusbox-notes-aside"];
+const OWN = ["focusbox-sync", "focusbox-sync-owner", "focusbox-notes-aside", "focusbox-plan"];
 
 describe("eraseDevice", () => {
   it.each([false, true])("notes set aside: takes this account's and leaves another one's (desktop: %s)", async (desktop) => {
